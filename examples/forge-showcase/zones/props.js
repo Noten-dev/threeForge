@@ -9,7 +9,8 @@ import {
 	createBushGeometry,
 	createGrassGeometry,
 	createStylizedMaterial,
-	createGradientMap
+	createGradientMap,
+	createModel
 } from 'threeforge';
 
 export {
@@ -22,7 +23,8 @@ export {
 	createBushGeometry,
 	createGrassGeometry,
 	createStylizedMaterial,
-	createGradientMap
+	createGradientMap,
+	createModel
 };
 
 export const meta = {
@@ -112,106 +114,38 @@ export function build(ctx) {
 	floating.attach(engine);
 
 	// ---------------------------------------------------------------- галерея
-	const gradient = TF.createGradientMap(3);
-
 	const galleryGroup = new THREE.Group();
 	galleryGroup.name = 'props-gallery';
 	scene.add(galleryGroup);
 
-	const galleryMeshes = [];
+	const galleryModels = [];
 	const galleryDefs = [
+		{ type: 'sword', geometry: { bladeLength: 1.25, bladeWidth: 0.11 }, scale: 2.4, rotation: [Math.PI, 0, 0] },
+		{ type: 'flower', geometry: { petals: 6, headRadius: 0.18, stemHeight: 0.9, seed: 21 }, scale: 1.8 },
+		{ type: 'tree', geometry: { height: 4.2, tiers: 3 } },
+		{ type: 'rock', geometry: { radius: 0.9, seed: 5, detail: 1 }, scale: 1.4 },
+		{ type: 'bush', geometry: { radius: 0.55, blobs: 4, seed: 31 }, scale: 1.6 },
+		{ type: 'grass', geometry: { blades: 12, height: 0.9, seed: 7 }, scale: 2 },
 		{
-			geometry: TF.createSwordGeometry({ bladeLength: 1.25, bladeWidth: 0.11 }),
-			material: TF.createStylizedMaterial({
-				color: 0xb9c2cf,
-				steps: 3,
-				rim: 0.4,
-				gradientMap: gradient
-			}),
-			scale: 2.4,
-			rotX: Math.PI,
-			height: (s) => 1.25 * s - 0.15
-		},
-		{
-			geometry: TF.createFlowerGeometry({ petals: 6, headRadius: 0.18, stemHeight: 0.9, seed: 21 }),
-			material: TF.createStylizedMaterial({
-				color: 0xe8b7d0,
-				steps: 3,
-				rim: 0.4,
-				gradientMap: gradient,
-				side: THREE.DoubleSide
-			}),
-			scale: 1.8,
-			rotX: 0,
-			height: () => 0
-		},
-		{
-			geometry: TF.createTreeGeometry({ height: 4.2, tiers: 3 }),
-			material: TF.createStylizedMaterial({
-				color: 0x4f7c37,
-				steps: 3,
-				rim: 0.4,
-				gradientMap: gradient,
-				side: THREE.DoubleSide
-			}),
-			scale: 1,
-			rotX: 0,
-			height: () => 0
-		},
-		{
-			geometry: TF.createRockGeometry({ radius: 0.9, seed: 5, detail: 1 }),
-			material: TF.createStylizedMaterial({
-				color: 0x6d6a63,
-				steps: 3,
-				rim: 0.4,
-				gradientMap: gradient
-			}),
-			scale: 1.4,
-			rotX: 0,
-			height: (s) => 0.9 * s
-		},
-		{
-			geometry: TF.createBushGeometry({ radius: 0.55, blobs: 4, seed: 31 }),
-			material: TF.createStylizedMaterial({
-				color: 0x5a8a3f,
-				steps: 3,
-				rim: 0.4,
-				gradientMap: gradient,
-				side: THREE.DoubleSide
-			}),
-			scale: 1.6,
-			rotX: 0,
-			height: (s) => 0.35 * s
-		},
-		{
-			geometry: TF.createGrassGeometry({ blades: 12, height: 0.9, seed: 7 }),
-			material: TF.createStylizedMaterial({
-				color: 0x6f9a48,
-				steps: 3,
-				rim: 0.4,
-				gradientMap: gradient,
-				side: THREE.DoubleSide
-			}),
-			scale: 2,
-			rotX: 0,
-			height: () => 0
+			name: 'rounded-chest', scale: 1.5,
+			parts: [
+				{ name: 'body', type: 'box', geometry: { width: 1.5, height: 0.8, depth: 1, bevel: 0.08 }, material: { color: 0x754528 } },
+				{ name: 'lid', type: 'box', geometry: { width: 1.6, height: 0.3, depth: 1.1, bevel: 0.12 }, position: [0, 0.52, 0], material: { color: 0x975d30 } },
+				{ name: 'lock', type: 'box', geometry: { width: 0.22, height: 0.32, depth: 0.09, bevel: 0.03 }, position: [0, 0.29, 0.55], material: { color: 0xd6b561, metalness: 0.65, roughness: 0.3 } }
+			]
 		}
 	];
 
 	for (let i = 0; i < galleryDefs.length; i++) {
-		const def = galleryDefs[i];
 		const angle = GALLERY_CENTER + (i / (galleryDefs.length - 1) - 0.5) * GALLERY_SPREAD;
 		const x = SPAWN_X + Math.cos(angle) * GALLERY_RADIUS;
 		const z = SPAWN_Z + Math.sin(angle) * GALLERY_RADIUS;
-
-		const mesh = new THREE.Mesh(def.geometry, def.material);
-		mesh.position.set(x, ctx.ground(x, z) + def.height(def.scale), z);
-		mesh.rotation.set(def.rotX, i * 0.9, 0.05);
-		mesh.scale.setScalar(def.scale);
-		mesh.castShadow = true;
-		mesh.receiveShadow = true;
-		galleryGroup.add(mesh);
-		galleryMeshes.push(mesh);
+		const model = TF.createModel({ ...galleryDefs[i], anchor: 'base', sunShadow: true, fog: ctx.fog });
+		// Сначала учитываем поворот/масштаб, затем ставим модель на видимую поверхность.
+		const bounds = new THREE.Box3().setFromObject(model, true);
+		model.position.set(x, ctx.ground(x, z) - bounds.min.y, z);
+		galleryGroup.add(model);
+		galleryModels.push(model);
 	}
 
 	// ---------------------------------------------------------------- UI
@@ -219,7 +153,7 @@ export function build(ctx) {
 
 	const hint = document.createElement('div');
 	hint.className = 'ui-hint';
-	hint.textContent = 'Гигантские мечи, парящие камни и галерея процедурных геометрий.';
+	hint.textContent = 'Готовые модели через createModel: мечи, растения, камни и сундук из скруглённых деталей.';
 	propsBody.appendChild(hint);
 
 	const actionRow = document.createElement('div');
@@ -247,7 +181,7 @@ export function build(ctx) {
 		floating.enabled = on;
 	});
 
-	const propCount = swords.count + rocks.length + galleryMeshes.length;
+	const propCount = swords.count + rocks.length + galleryModels.length;
 	const statEl = ctx.registerStat(() => 'Props: ' + propCount);
 
 	// ---------------------------------------------------------------- teardown
@@ -279,14 +213,10 @@ export function build(ctx) {
 				giantGradient.dispose();
 			}
 
-			// Галерея: меши, их геометрии/материалы и общая toon-карта.
+			// createModel освобождает принадлежащие ему геометрии и материалы.
 			scene.remove(galleryGroup);
-			for (const mesh of galleryMeshes) {
-				mesh.geometry.dispose();
-				mesh.material.dispose();
-			}
-			galleryMeshes.length = 0;
-			gradient.dispose();
+			for (const model of galleryModels) model.dispose();
+			galleryModels.length = 0;
 
 			if (statEl !== null && statEl !== undefined && typeof statEl.remove === 'function') statEl.remove();
 

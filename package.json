@@ -4,6 +4,8 @@
   "type": "module",
   "description": "ThreeForge Engine \u2014 single-file three.js r186 game engine",
   "scripts": {
+    "test:models": "node --test src/tools/dev/models.test.mjs",
+    "test:models:webgl": "node src/tools/dev/models-webgl.mjs",
     "test:weather": "node --test src/tools/dev/weather.test.mjs",
     "test:weather:webgl": "node src/tools/dev/weather-webgl.mjs",
     "test:server": "node --test src/tools/dev/serve.test.mjs",

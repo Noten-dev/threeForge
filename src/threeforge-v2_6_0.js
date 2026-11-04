@@ -12660,7 +12660,29 @@ function createTreeGeometry(options = {}) {
 	return _tfMergeGeometries(parts);
 }
 
-/** Валун: икосаэдр с гранёным шумовым displacement'ом (плоские фасеты). */
+// Дубли на гранях и UV-швах должны получать одну и ту же деформацию.
+function _tfDeformSharedVertices(geo, deform) {
+	const pos = geo.attributes.position;
+	geo.computeBoundingBox();
+	const size = geo.boundingBox.getSize(new Vector3());
+	const precision = 1e6 / (Math.max(size.x, size.y, size.z) || 1);
+	const shared = new Map();
+	for (let i = 0; i < pos.count; i++) {
+		const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+		const key = Math.round(x * precision) + ',' + Math.round(y * precision) + ',' + Math.round(z * precision);
+		let point = shared.get(key);
+		if (point === undefined) {
+			point = deform(x, y, z);
+			shared.set(key, point);
+		}
+		pos.setXYZ(i, point[0], point[1], point[2]);
+	}
+	pos.needsUpdate = true;
+	geo.computeVertexNormals();
+	geo.computeBoundingBox();
+}
+
+/** Валун: замкнутый икосаэдр с шумовым displacement'ом (плоские фасеты). */
 function createRockGeometry(options = {}) {
 	const r = options.radius !== undefined ? options.radius : 0.5;
 	const seed = options.seed !== undefined ? options.seed : 7;
@@ -12668,23 +12690,18 @@ function createRockGeometry(options = {}) {
 	const g = base.index !== null ? base.toNonIndexed() : base;
 	const pos = g.attributes.position;
 	const rnd = createPRNG(seed);
-	for (let i = 0; i < pos.count; i += 3) {
-		const k = 0.72 + rnd() * 0.55;
-		const kx = k * (0.85 + rnd() * 0.3);
-		const ky = k * (0.55 + rnd() * 0.4);
-		const kz = k * (0.85 + rnd() * 0.3);
-		for (let j = 0; j < 3; j++) {
-			const ix = i + j;
-			pos.setXYZ(ix, pos.getX(ix) * kx, pos.getY(ix) * ky, pos.getZ(ix) * kz);
-		}
-	}
-	pos.needsUpdate = true;
-	g.computeVertexNormals();
+	_tfDeformSharedVertices(g, (x, y, z) => {
+		const k = 0.82 + rnd() * 0.36;
+		return [x * k, y * k * 0.75, z * k];
+	});
 	const c = new Color(options.color !== undefined ? options.color : 0x6d6a63);
 	const col = new Float32Array(pos.count * 3);
-	for (let i = 0; i < pos.count; i++) {
+	for (let i = 0; i < pos.count; i += 3) {
 		const s = 0.82 + rnd() * 0.36;
-		col[i * 3] = c.r * s; col[i * 3 + 1] = c.g * s; col[i * 3 + 2] = c.b * s * 0.96;
+		for (let j = 0; j < 3; j++) {
+			const offset = (i + j) * 3;
+			col[offset] = c.r * s; col[offset + 1] = c.g * s; col[offset + 2] = c.b * s * 0.96;
+		}
 	}
 	g.setAttribute('color', new BufferAttribute(col, 3));
 	g.computeBoundingSphere();
@@ -12703,16 +12720,10 @@ function createBushGeometry(options = {}) {
 	for (let b = 0; b < blobs; b++) {
 		const ico = new THREE.IcosahedronGeometry(r * (0.7 + rnd() * 0.55), 1);
 		const g = ico.index !== null ? ico.toNonIndexed() : ico;
-		const pos = g.attributes.position;
-		for (let i = 0; i < pos.count; i += 3) {
+		_tfDeformSharedVertices(g, (x, y, z) => {
 			const k = 0.85 + rnd() * 0.3;
-			for (let j = 0; j < 3; j++) {
-				const ix = i + j;
-				pos.setXYZ(ix, pos.getX(ix) * k, pos.getY(ix) * k * 0.8, pos.getZ(ix) * k);
-			}
-		}
-		pos.needsUpdate = true;
-		g.computeVertexNormals();
+			return [x * k, y * k * 0.8, z * k];
+		});
 		g.translate((rnd() - 0.5) * r * 1.7, r * (0.5 + rnd() * 0.35), (rnd() - 0.5) * r * 1.7);
 		_tfColorize(g, base.clone().lerp(lite, rnd() * 0.75));
 		parts.push(g);
@@ -12925,6 +12936,157 @@ function createFlowerGeometry(options = {}) {
 	return geo;
 }
 
+
+function _tfModelNumber(value, fallback, name, min = 0, max = Infinity) {
+	const n = value === undefined ? fallback : value;
+	if (!Number.isFinite(n) || n < min || n > max) throw new RangeError('createModel: ' + name);
+	return n;
+}
+
+// Скругление опционально: у обычного box остаются 12 треугольников.
+function _tfModelBox(options) {
+	const w = _tfModelNumber(options.width, 1, 'width', 1e-6);
+	const h = _tfModelNumber(options.height, 1, 'height', 1e-6);
+	const d = _tfModelNumber(options.depth, 1, 'depth', 1e-6);
+	const radius = Math.min(_tfModelNumber(options.bevel, 0, 'bevel'), Math.min(w, h, d) * 0.4999);
+	if (radius === 0) return new THREE.BoxGeometry(w, h, d);
+	const segments = Math.floor(_tfModelNumber(options.bevelSegments, 3, 'bevelSegments', 1, 12)) * 2 + 1;
+	const geo = new THREE.BoxGeometry(1, 1, 1, segments, segments, segments);
+	const pos = geo.attributes.position, nrm = geo.attributes.normal, uv = geo.attributes.uv;
+	const point = new Vector3(), normal = new Vector3();
+	const inset = 0.5 / segments;
+	for (let i = 0; i < pos.count; i++) {
+		point.fromBufferAttribute(pos, i);
+		normal.set(
+			Math.sign(point.x) * Math.max(0, Math.abs(point.x) - inset - 1e-8),
+			Math.sign(point.y) * Math.max(0, Math.abs(point.y) - inset - 1e-8),
+			Math.sign(point.z) * Math.max(0, Math.abs(point.z) - inset - 1e-8)
+		).normalize();
+		point.set(
+			Math.sign(point.x) * (w / 2 - radius) + normal.x * radius,
+			Math.sign(point.y) * (h / 2 - radius) + normal.y * radius,
+			Math.sign(point.z) * (d / 2 - radius) + normal.z * radius
+		);
+		// Планарная UV-проекция на каждую грань, согласованная с BoxGeometry.
+		if (nrm.getX(i) !== 0) uv.setXY(i, 0.5 - nrm.getX(i) * point.z / d, 0.5 + point.y / h);
+		else if (nrm.getY(i) !== 0) uv.setXY(i, 0.5 + point.x / w, 0.5 - nrm.getY(i) * point.z / d);
+		else uv.setXY(i, 0.5 + nrm.getZ(i) * point.x / w, 0.5 + point.y / h);
+		pos.setXYZ(i, point.x, point.y, point.z);
+		nrm.setXYZ(i, normal.x, normal.y, normal.z);
+	}
+	return geo;
+}
+
+function _tfModelGeometry(type, options) {
+	const factories = {
+		tree: createTreeGeometry, rock: createRockGeometry, bush: createBushGeometry,
+		grass: createGrassGeometry, flower: createFlowerGeometry,
+		sword: createSwordGeometry, fist: createFistGeometry, box: _tfModelBox
+	};
+	if (Object.hasOwn(factories, type)) return factories[type](options);
+	const segments = Math.floor(_tfModelNumber(options.segments, 24, 'segments', 3, 128));
+	const radius = _tfModelNumber(options.radius, 0.5, 'radius', 1e-6);
+	if (type === 'sphere') return new THREE.SphereGeometry(radius, segments, Math.max(2, Math.floor(segments / 2)));
+	const height = _tfModelNumber(options.height, 1, 'height', 1e-6);
+	if (type === 'cone') return new THREE.ConeGeometry(radius, height, segments);
+	if (type === 'cylinder') {
+		const top = _tfModelNumber(options.radiusTop, radius, 'radiusTop');
+		const bottom = _tfModelNumber(options.radiusBottom, radius, 'radiusBottom');
+		if (top === 0 && bottom === 0) throw new RangeError('createModel: cylinder radii');
+		return new THREE.CylinderGeometry(top, bottom, height, segments);
+	}
+	throw new Error('createModel: неизвестный type ' + type);
+}
+
+function _tfModelTransform(object, options) {
+	for (const key of ['position', 'rotation', 'scale']) {
+		let value = options[key];
+		if (value === undefined) continue;
+		if (key === 'scale' && typeof value === 'number') value = [value, value, value];
+		if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
+			throw new TypeError('createModel: ' + key + ' должен быть [x, y, z]');
+		}
+		object[key].set(value[0], value[1], value[2]);
+	}
+}
+
+/**
+ * Создать готовую модель или сборку из деталей без ручного Mesh/Material.
+ * @param {object} [options]
+ * @param {string} [options.type='box'] box/sphere/cylinder/cone или tree/rock/bush/grass/flower/sword/fist.
+ * @param {object} [options.geometry] Параметры соответствующей геометрии; box: bevel/bevelSegments.
+ * @param {object[]} [options.parts] Детали: {name, type, geometry, material, position, rotation, scale}.
+ * @param {THREE.Material|object} [options.material] Общий материал или параметры MeshStandardMaterial.
+ * @param {'origin'|'base'|'center'} [options.anchor='origin'] Локальный pivot до корневой трансформации.
+ * @param {number[]} [options.position] [x,y,z]; rotation — Euler XYZ в радианах; scale — число или [x,y,z].
+ * @param {boolean} [options.castShadow=true] / receiveShadow — общие настройки, переопределяемые деталью.
+ * @param {FogManager} [options.fog] Патч только для создаваемых материалов.
+ * @param {boolean} [options.sunShadow=false] CSM-патч только для создаваемых материалов.
+ * @returns {THREE.Group & {dispose: Function}} Именованные Mesh доступны через getObjectByName().
+ * dispose() освобождает собственные геометрии/материалы; переданные материалы и текстуры остаются у вызывающего.
+ */
+function createModel(options = {}) {
+	const group = new Group();
+	group.name = options.name !== undefined ? options.name : 'tfModel';
+	const geometries = new Set(), materials = new Set();
+	let disposed = false;
+	group.dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		group.removeFromParent();
+		group.clear();
+		for (const geometry of geometries) geometry.dispose();
+		for (const material of materials) material.dispose();
+		geometries.clear(); materials.clear();
+	};
+	try {
+		const anchor = options.anchor === undefined ? 'origin' : options.anchor;
+		if (!['origin', 'base', 'center'].includes(anchor)) throw new Error('createModel: неизвестный anchor ' + anchor);
+		// У одиночной модели position/rotation/scale относятся только к корневой группе.
+		const parts = options.parts === undefined
+			? [{ type: options.type, geometry: options.geometry, material: options.material }]
+			: options.parts;
+		if (!Array.isArray(parts) || parts.length === 0) throw new TypeError('createModel: parts должен быть непустым массивом');
+		for (let i = 0; i < parts.length; i++) {
+			const part = parts[i];
+			const type = part.type === undefined ? 'box' : part.type;
+			const geometry = _tfModelGeometry(type, part.geometry || {});
+			geometries.add(geometry);
+			geometry.computeBoundingBox();
+			geometry.computeBoundingSphere();
+			const source = part.material === undefined ? options.material : part.material;
+			let material;
+			if (source && source.isMaterial === true) material = source;
+			else {
+				material = new MeshStandardMaterial(Object.assign({
+					vertexColors: geometry.hasAttribute('color'), roughness: 0.75,
+					side: type === 'grass' || type === 'flower' ? DoubleSide : THREE.FrontSide
+				}, source));
+				materials.add(material);
+				if (options.fog) installFogPatch(material, options.fog);
+				if (options.sunShadow === true) installSunShadowPatch(material);
+			}
+			const mesh = new Mesh(geometry, material);
+			mesh.name = part.name === undefined ? type + '_' + i : part.name;
+			mesh.castShadow = (part.castShadow === undefined ? options.castShadow : part.castShadow) !== false;
+			mesh.receiveShadow = (part.receiveShadow === undefined ? options.receiveShadow : part.receiveShadow) !== false;
+			_tfModelTransform(mesh, part);
+			group.add(mesh);
+		}
+		if (anchor !== 'origin') {
+			const bounds = new Box3().setFromObject(group, true);
+			const offset = bounds.getCenter(new Vector3());
+			if (anchor === 'base') offset.y = bounds.min.y;
+			for (const mesh of group.children) mesh.position.sub(offset);
+		}
+		_tfModelTransform(group, options);
+		group.updateMatrixWorld(true);
+		return group;
+	} catch (error) {
+		group.dispose();
+		throw error;
+	}
+}
 
 const TF_DETAIL_DEFAULTS = {
 	tree: { enabled: true, maxRing: 4, density: 1, castShadow: true, pageSize: 1024, budget: 12000, scale: 1, sway: { strength: 0.06, speed: 1.05, freq: 0.22, maskHeight: 3.6 } },
@@ -16831,7 +16993,7 @@ export {
 	createTerrainDetailUniforms, installTerrainDetailPatch, createTerrainMaterial,
 	TF_SWAY_TIME, TF_SWAY_GLSL, TF_SWAY_VERT, installSwayPatch,
 	createTreeGeometry, createRockGeometry, createBushGeometry, createGrassGeometry,
-	createSwordGeometry, createFistGeometry, createFlowerGeometry, scatterProps,
+	createSwordGeometry, createFistGeometry, createFlowerGeometry, scatterProps, createModel,
 	createDetailMaterial, TF_DETAIL_DEFAULTS, TF_DETAIL_TYPES, TerrainDetailManager,
 	TF_WATER_WAVES_GLSL, TF_WATER_REFLECTION_GLSL, TF_WATER_VERT, TF_WATER_FRAG, TF_WATER_DEFAULT_WAVES,
 	createShoreHeightTexture, WaterSurface, PlanarReflection,

@@ -428,10 +428,10 @@ section('InputManager: кнопки геймпада и выбор контро�
 section('Экспорты v2.8');
 {
 	const need = ['FirstPersonController', 'ViewModel', 'FloatingProps', 'Hud', 'scatterProps',
-		'createSwordGeometry', 'createFistGeometry', 'createFlowerGeometry',
+		'createSwordGeometry', 'createFistGeometry', 'createFlowerGeometry', 'createModel',
 		'installStylizedPatch', 'createStylizedMaterial', 'createGradientMap'];
 	for (const n of need) ok(typeof TF[n] !== 'undefined', 'экспорт ' + n);
-	ok(Object.keys(TF).length === 194, 'всего экспортов 194', Object.keys(TF).length);
+	ok(Object.keys(TF).length === 195, 'всего экспортов 195', Object.keys(TF).length);
 }
 
 console.log(`\nGameplay Kit smoke: ${checks - failures}/${checks} проверок пройдено`);

@@ -530,6 +530,41 @@ scene.add(swords.group);
 | `createFistGeometry({scale, color, cuffColor})` | кулак-перчатка для вьюмодели | центр ладони |
 | `createFlowerGeometry({petals: 5, headRadius, stemHeight, seed, *Color})` | цветок: стебель-крест, лепестки, сердцевина | основание стебля |
 
+### createModel(options = {})
+
+Создаёт `THREE.Group` с готовыми мешами. Один объект задаётся через `type` и
+`geometry`; составная модель — через непустой `parts: [{name, type, geometry,
+material, position, rotation, scale, castShadow, receiveShadow}]`.
+Именованная деталь доступна через `model.getObjectByName(name)`.
+
+| Опция | Поведение |
+|---|---|
+| `type` | `box` (по умолчанию), `sphere`, `cylinder`, `cone`, `sword`, `fist`, `tree`, `rock`, `bush`, `grass`, `flower` |
+| `geometry` | Параметры соответствующего `create…Geometry`; у примитивов — параметры ниже |
+| `material` | Экземпляр `THREE.Material` либо параметры нового `MeshStandardMaterial`. Общий материал переопределяется в детали целиком |
+| `anchor` | `origin` (исходные pivot), `base` (центр XZ, низ Y=0), `center` (центр bounds). Вычисляется после трансформаций деталей, **до** трансформации корня |
+| `position`, `rotation`, `scale` | `[x,y,z]`; вращение Euler XYZ в радианах; масштаб также принимает число. На корне преобразуется вся сборка |
+| `castShadow`, `receiveShadow` | `true`; можно переопределить для детали |
+| `fog`, `sunShadow` | Опциональные патчи тумана и CSM (`sunShadow: true`) для созданных материалов |
+
+Материал по умолчанию: белый, `roughness: 0.75`, автоматические `vertexColors`
+при наличии палитры геометрии, `DoubleSide` для травы и цветка. Переданный
+экземпляр материала используется без изменений и автоматических патчей.
+
+Примитивы:
+
+- `box`: `width/height/depth` (1), `bevel` (0), `bevelSegments` (3, диапазон 1–12).
+  Скругление сохраняет внешние размеры, гладкие нормали и планарные UV;
+  радиус ограничен чуть меньше половины минимального размера.
+- `sphere`: `radius` (0.5), `segments` (24, диапазон 3–128).
+- `cylinder`: `radius` (0.5), `radiusTop/radiusBottom` (наследуют radius), `height` (1), `segments` (24).
+- `cone`: `radius` (0.5), `height` (1), `segments` (24).
+
+`model.dispose()` удаляет группу из родителя и однократно освобождает созданные
+геометрии и материалы. Внешние материалы и текстуры остаются у вызывающего.
+Детали остаются отдельными мешами для анимации; автоматического объединения
+draw calls нет. Для массового размещения одной геометрии используйте `scatterProps`.
+
 ### Тип детали `flower`
 
 `TF_DETAIL_TYPES` теперь `['tree', 'rock', 'bush', 'grass', 'flower']`. В

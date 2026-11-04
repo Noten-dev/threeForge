@@ -522,6 +522,39 @@ MeshToonMaterial со ступенчатым светом и rim-френеле�
 поднимаются из Blob. Пересобрать после правок движка/демо: `npm run standalone`.
 Проверка бандла встроена в сборку (acorn-парсинг + headless-прогон three+движок в node vm).
 
+## 8.7. Создание моделей одним вызовом
+
+```js
+import { createModel } from 'threeforge';
+
+const rock = createModel({
+  type: 'rock', geometry: { radius: 1, seed: 7 }, anchor: 'base',
+  position: [10, world.groundHeight(10, 5), 5], fog, sunShadow: true
+});
+scene.add(rock);
+
+const chest = createModel({
+  anchor: 'base',
+  parts: [
+    { name: 'body', type: 'box',
+      geometry: { width: 1.5, height: 0.8, depth: 1, bevel: 0.08 },
+      material: { color: 0x754528 } },
+    { name: 'lid', type: 'box', position: [0, 0.52, 0],
+      geometry: { width: 1.6, height: 0.3, depth: 1.1, bevel: 0.12 },
+      material: { color: 0x975d30 } }
+  ]
+});
+scene.add(chest);
+const lid = chest.getObjectByName('lid'); // обычный Mesh, доступен для анимации
+// При удалении: chest.dispose(); rock.dispose();
+```
+
+Доступны также `sphere`, `cylinder`, `cone`, `sword`, `fist`, `tree`, `bush`,
+`grass`, `flower`. Материалы создаются автоматически с вершинной палитрой.
+`anchor: 'base'` выравнивает локальную геометрию до поворота/масштаба всей модели.
+Переданные материалы и текстуры `dispose()` не освобождает.
+Рабочая галерея и сундук — зона «Пропсы и парение» в Showcase.
+
 ## 9. Чек-лист типичных ошибок
 
 | Симптом | Причина / решение |
