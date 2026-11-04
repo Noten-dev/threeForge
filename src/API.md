@@ -3,7 +3,7 @@
 Единый **ESM-модуль** для **three.js r186** (единственный импорт — `three`, других зависимостей нет).
 Файл: `threeforge-v2_6_0.js`. Все системы **опциональны**: подключайте только то, что нужно.
 
-**Экспортов: 194** — 42 класса, 50 функций, 43 GLSL-чанка, 59 констант/пресетов.
+**Экспортов: 200** — 42 класса, 56 функций, 45 GLSL-чанка, 57 констант/пресетов.
 
 > **v2.7 Shadow Overhaul**: каскады 1–4 (`setSunCascadeCount`), тиры PCF и soft-режим
 > (`setShadowQuality`), пресеты (`applyShadowQuality`), лунные тени, бюджет обновлений
@@ -98,14 +98,15 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 1: ядро** (3): `Engine`, `InstancedBatcher`, `CullGroup`
 - **часть 1.5: свет и тени** (17): `SunLight`, `SunLightShadow`, `PointLight`, `SunCycle`, `SUN_CASCADE_COUNT`, `SUN_CASCADE_FADE`, `getSunCascadeCount`, `setSunCascadeCount`, `getShadowQuality`, `setShadowQuality`, `SHADOW_QUALITY_PRESETS`, `SHADOW_QUALITY_ORDER`, `applyShadowQuality`, `SunShadowHelper`, `installSunShadowPatch`, `TF_SUN_SHADOW_FN`, `TF_SHADOW_UNIFORMS`
 - **часть 1.55: гигиена шейдерных патчей** (4): `tfAddProgramCacheKey`, `tfRecordPatch`, `tfChainOnBeforeCompile`, `cloneMaterialPatched`
-- **часть 1.58: Gameplay Kit** (11): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`
+- **часть 1.58: Gameplay Kit** (12): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`, `createModel`
+- **модели v2: рецепты и инструменты агента** (5): `createModelSchema`, `validateModelRecipe`, `getModelPresets`, `getModelPreset`, `TF_MODEL_PRESETS`
 - **часть 1.6: источники света, LightManager, emissive** (14): `DirectionalLight`, `SpotLight`, `LightManager`, `LIGHT_FLICKER`, `tfFlickerValue`, `createLightRig`, `installEmissivePatch`, `applyEmissiveOptions`, `EmissiveManager`, `TF_EMISSIVE_GLSL`, `TF_EMISSIVE_TIME`, `createEmissiveTexture`, `createEmissiveMaterial`, `EMISSIVE_TEXTURE_KINDS`
 - **часть 1.75: туман** (5): `FogManager`, `installFogPatch`, `TF_FOG_GLSL`, `FOG_PRESETS`, `FOG_PRESET_ORDER`
 - **часть 1.9: частицы и погода** (41): `ParticleManager`, `ParticleField`, `ParticleSystem`, `WeatherManager`, `createParticleAtlas`, `createParticleMaterial`, `TFInstancedBufferGeometry`, `TF_TILE_PAD`, `TF_TILE_SCALE`, `TF_TILE_PAD_UV`, `TF_PARTICLES_GLSL_COMMON_VERT`, `TF_PARTICLES_SPRITE_VERT`, `TF_PARTICLES_STREAK_VERT`, `TF_PARTICLES_CPU_VERT`, `TF_PARTICLES_FRAG`, `TF_PSTRIDE`, `TF_P_POS`, `TF_P_VEL`, `TF_P_AGE`, `TF_P_INVLIFE`, `TF_P_SIZE0`, `TF_P_SIZE1`, `TF_P_ROT0`, `TF_P_ROTV`, `TF_P_C0`, `TF_P_C1`, `TF_P_ALPHA`, `TF_P_FADEIN`, `TF_P_DRAG`, `TF_P_GSCALE`, `TF_P_TILE`, `TF_P_STRETCH`, `TF_P_WINDF`, `TF_P_TURBA`, `TF_P_TURBF`, `TF_QUALITY_MUL`, `TF_QUALITY_ORDER`, `TF_QUALITY_TIERS`, `WEATHER_MODES`, `WEATHER_ORDER`, `defaultFogUniforms`
 - **часть 2: шум, террейн, физика, ввод, звук** (18): `createPRNG`, `SimplexNoise`, `fbm`, `SIMPLEX_GRAD3`, `SIMPLEX_F2`, `SIMPLEX_G2`, `Terrain`, `TerrainHeightfield`, `TERRAIN_SAND`, `TERRAIN_SNOW`, `TERRAIN_ROCK`, `TERRAIN_GRASS_A`, `TERRAIN_GRASS_B`, `RigidBody`, `SpatialHashGrid`, `PhysicsWorld`, `InputManager`, `AudioManager`
 - **часть 3: продвинутый рендеринг** (33): `TF_FS_VERT`, `TF_AO_FRAG`, `TF_AO_BLUR_FRAG`, `TF_COMPOSITE_FRAG`, `TF_DEBUG_FRAG`, `TF_FXAA_FRAG`, `TF_NORMAL_VERT`, `TF_NORMAL_FRAG`, `PostPipeline`, `TF_VELOCITY_VERT`, `TF_VELOCITY_FRAG`, `TF_TAA_RESOLVE_FRAG`, `TF_TAA_BLIT_FRAG`, `TF_VELOCITY_LAYER`, `tfHalton`, `TF_RAYS_BRIGHT_FRAG`, `TF_RAYS_BLUR_FRAG`, `TF_FINAL_FRAG`, `TF_BLOOM_BRIGHT_FRAG`, `TF_BLOOM_BLUR_FRAG`, `TF_DITHER_PARS_GLSL`, `TF_DITHER_MAIN_GLSL`, `installDitherLODPatch`, `LODGroup`, `computeWorldSphere`, `CullBVH`, `SceneCuller`, `OcclusionCuller`, `MeshBVH`, `raycastMesh`, `StaticBatcher`, `buildTerrainWorkerSource`, `TerrainStreamer`
 - **часть 4: игровой террейн** (37): `TERRAIN_TEXTURE_KINDS`, `TF_TERRAIN_TEX_STYLE`, `createTerrainTexture`, `createTerrainNormalMap`, `createTerrainTextureSet`, `createTerrainSplatmap`, `tfNormalMapFromHeight`, `TF_TERRAIN_DETAIL_GLSL`, `TF_TERRAIN_DETAIL_VERT`, `TF_TERRAIN_SPLAT_GLSL`, `TF_TERRAIN_DETAIL_COLOR`, `TF_TERRAIN_DETAIL_ROUGH`, `TF_TERRAIN_DETAIL_NORMAL`, `createTerrainDetailUniforms`, `installTerrainDetailPatch`, `createTerrainMaterial`, `TF_SWAY_TIME`, `TF_SWAY_GLSL`, `TF_SWAY_VERT`, `installSwayPatch`, `createTreeGeometry`, `createRockGeometry`, `createBushGeometry`, `createGrassGeometry`, `createDetailMaterial`, `TF_DETAIL_DEFAULTS`, `TF_DETAIL_TYPES`, `TerrainDetailManager`, `TF_WATER_WAVES_GLSL`, `TF_WATER_REFLECTION_GLSL`, `TF_WATER_VERT`, `TF_WATER_FRAG`, `TF_WATER_DEFAULT_WAVES`, `createShoreHeightTexture`, `WaterSurface`, `PlanarReflection`, `createTerrainSystem`
-- **часть 5: небо** (10): `TF_SKY_VERT`, `TF_SKY_FRAG`, `TF_ATMOSPHERE_GLSL`, `SkyDome`, `TF_CLOUD_WRAP`, `TF_CLOUD_VERT`, `TF_CLOUD_FRAG`, `TF_CLOUD_DENSITY_GLSL`, `CloudLayer`, `createSkySystem`
+- **часть 5: небо** (11): `TF_SKY_VERT`, `TF_SKY_FRAG`, `TF_ATMOSPHERE_GLSL`, `SkyDome`, `TF_CLOUD_WRAP`, `TF_CLOUD_VERT`, `TF_CLOUD_FRAG`, `TF_CLOUD_DENSITY_GLSL`, `CloudLayer`, `createSkySystem`, `SKY_LOOK_PRESETS`
 
 ## Часть 1: ядро
 
@@ -532,38 +533,73 @@ scene.add(swords.group);
 
 ### createModel(options = {})
 
-Создаёт `THREE.Group` с готовыми мешами. Один объект задаётся через `type` и
-`geometry`; составная модель — через непустой `parts: [{name, type, geometry,
-material, position, rotation, scale, castShadow, receiveShadow}]`.
-Именованная деталь доступна через `model.getObjectByName(name)`.
+Создаёт `THREE.Group` по рецепту — чистым данным, без ручного `Mesh`/`Material`.
+Один объект задаётся через `type` и `geometry`; составная модель — через непустой
+`parts`; готовые сложные модели — через `preset`. Именованный узел доступен через
+`model.getObjectByName(name)`. Формат целиком описывает `createModelSchema()`,
+проверка без сборки — `validateModelRecipe(recipe)`; подробное руководство для
+агента — [MODELS.md](MODELS.md), витрина — `examples/models-gallery.html`.
 
 | Опция | Поведение |
 |---|---|
-| `type` | `box` (по умолчанию), `sphere`, `cylinder`, `cone`, `sword`, `fist`, `tree`, `rock`, `bush`, `grass`, `flower` |
-| `geometry` | Параметры соответствующего `create…Geometry`; у примитивов — параметры ниже |
-| `material` | Экземпляр `THREE.Material` либо параметры нового `MeshStandardMaterial`. Общий материал переопределяется в детали целиком |
+| `preset` | Имя из `TF_MODEL_PRESETS` (`house`, `windmill`, `well`, `cart`, `character`, `torch`, `tower`, `campfire`); остальные поля переопределяют пресет, `materials` сливается по именам |
+| `type` | Одиночная модель: `box` (по умолчанию), `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `lathe`, `extrude`, `tube`, `sword`, `fist`, `tree`, `rock`, `bush`, `grass`, `flower`. Игнорируется при `parts` |
+| `geometry` | Параметры типа (см. ниже и `createModelSchema().types`) |
+| `materials` | Палитра: имя → параметры `MeshStandardMaterial` или экземпляр; детали ссылаются через `material: 'имя'`. Одно имя — один экземпляр на модель |
+| `material` | Общий материал деталей без собственного: имя палитры, параметры или экземпляр |
+| `color` | Быстрый цвет одиночной модели (шорткат материала) |
+| `parts` | Детали: `{name, type, geometry, material, color, parts, position, rotation, scale, mirror, repeat, castShadow, receiveShadow}`. Деталь с `parts` — подгруппа-«сустав» (без собственной геометрии); `material`/тени наследуются потомками |
+| `mirror` | В детали: `'x' | 'y' | 'z'` или массив осей — зеркальные копии относительно плоскости axis=0 родителя; имена `_mirror[_ось]` |
+| `repeat` | В детали: `{count, mode: 'line', step, rotateStep?}` или `{count, mode: 'circle', axis?, center?, arc?, orient?, step?}`; имена копий `_1..N`; `step` в `circle` даёт спираль |
 | `anchor` | `origin` (исходные pivot), `base` (центр XZ, низ Y=0), `center` (центр bounds). Вычисляется после трансформаций деталей, **до** трансформации корня |
 | `position`, `rotation`, `scale` | `[x,y,z]`; вращение Euler XYZ в радианах; масштаб также принимает число. На корне преобразуется вся сборка |
-| `castShadow`, `receiveShadow` | `true`; можно переопределить для детали |
-| `fog`, `sunShadow` | Опциональные патчи тумана и CSM (`sunShadow: true`) для созданных материалов |
+| `castShadow`, `receiveShadow` | `true`; наследуются деталями и переопределяются ими |
+| `merge` | `false`; при `true` статические детали с одинаковым материалом и теневыми флагами сливаются в один меш (имена деталей теряются; зеркальные копии получают корректный winding) |
+| `fog`, `sunShadow` | Опциональные патчи тумана и CSM (`sunShadow: true`) для создаваемых материалов |
 
 Материал по умолчанию: белый, `roughness: 0.75`, автоматические `vertexColors`
-при наличии палитры геометрии, `DoubleSide` для травы и цветка. Переданный
-экземпляр материала используется без изменений и автоматических патчей.
+при вершинных цветах геометрии, `DoubleSide` для травы, цветка и `plane`.
+Переданный экземпляр материала используется без изменений и автоматических
+патчей; `color` детали к экземпляру не применяется (ошибка). Палитра учитывает
+геометрию: одно имя даёт отдельные экземпляры для пар «vertexColors/side»,
+поэтому корректно работает и с примитивами, и с процедурными типами.
 
-Примитивы:
+Примитивы (значения по умолчанию):
 
 - `box`: `width/height/depth` (1), `bevel` (0), `bevelSegments` (3, диапазон 1–12).
   Скругление сохраняет внешние размеры, гладкие нормали и планарные UV;
   радиус ограничен чуть меньше половины минимального размера.
 - `sphere`: `radius` (0.5), `segments` (24, диапазон 3–128).
-- `cylinder`: `radius` (0.5), `radiusTop/radiusBottom` (наследуют radius), `height` (1), `segments` (24).
+- `cylinder`: `radius` (0.5), `radiusTop/radiusBottom` (наследуют radius; один может быть 0), `height` (1), `segments` (24).
 - `cone`: `radius` (0.5), `height` (1), `segments` (24).
+- `torus`: `radius` (0.5), `tube` (0.125), `radialSegments` (10), `tubularSegments` (24), `arc` (2π). Кольцо в плоскости XY.
+- `capsule`: `radius` (0.25), `length` (0.5) — высота цилиндрической части; итог `length + 2·radius`, ось Y.
+- `plane`: `width/height` (1), `widthSegments/heightSegments` (1). Плоскость XY, нормаль +Z, материал автоматически `DoubleSide`.
+- `lathe`: `points` — профиль `[[x ≥ 0, y], …]` (2–128 точек), `segments` (20), `phiStart` (0), `phiLength` (2π). Тело вращения вокруг Y: вазы, башни, кубки.
+- `extrude`: `points` — плоский контур `[[x, y], …]` (3–256, замыкается сам), `depth` (1) вдоль +Z, `bevel` (0), `bevelSegments` (2), `curveSegments` (4).
+- `tube`: `points` — `[[x, y, z], …]` (2–256), `radius` (0.05), `tubularSegments` (32), `radialSegments` (8), `closed` (false). Труба вдоль сглаженной кривой Catmull-Rom.
 
-`model.dispose()` удаляет группу из родителя и однократно освобождает созданные
-геометрии и материалы. Внешние материалы и текстуры остаются у вызывающего.
-Детали остаются отдельными мешами для анимации; автоматического объединения
-draw calls нет. Для массового размещения одной геометрии используйте `scatterProps`.
+Ошибки рецепта бросаются с путём детали (`createModel: parts[2](lid): …`) и
+освобождают уже созданные ресурсы. `model.dispose()` удаляет группу из родителя
+и однократно освобождает созданные геометрии/материалы; внешние материалы и
+текстуры остаются у вызывающего. Копии `repeat`/`mirror` разделяют геометрию и
+материал с оригиналом. Детали остаются отдельными мешами для анимации, кроме
+`merge: true`. Для массового размещения одной геометрии используйте `scatterProps`.
+
+### Инструменты рецепта (агентский цикл)
+
+| Экспорт | Назначение |
+|---|---|
+| `createModelSchema()` | Замороженный JSON-безопасный объект: поля корня/детали, все типы геометрий с параметрами/дефолтами/диапазонами, описания пресетов |
+| `validateModelRecipe(recipe)` | `{ ok, errors: string[] }` без создания геометрий: неизвестные поля и типы, диапазоны, ссылки на палитру, `mirror`/`repeat`; при `preset` проверяется merged-рецепт. Строже сборщика |
+| `getModelPresets()` | `[{ name, description }]` — список пресетов |
+| `getModelPreset(name)` | Копия рецепта пресета (чистые данные) для изучения и модификации |
+| `TF_MODEL_PRESETS` | Замороженная таблица рецептов пресетов |
+
+Рекомендуемый цикл: `createModelSchema()`/`getModelPresets()` → рецепт →
+`validateModelRecipe(recipe)` → `createModel(recipe)` → анимация узлов по именам
+→ `model.dispose()`.
+
 
 ### Тип детали `flower`
 

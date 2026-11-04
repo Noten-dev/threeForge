@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThreeForge — Галерея моделей</title>
+<style>
+	html, body { width: 100%; height: 100%; margin: 0; }
+	body {
+		overflow: hidden;
+		background: #0a0d14;
+		font-family: ui-monospace, Menlo, Consolas, monospace;
+		color: #aeb8d6;
+	}
+	canvas { display: block; }
+	#hint {
+		position: fixed;
+		left: 0; right: 0; bottom: 0;
+		padding: 8px 12px;
+		background: rgba(8, 11, 20, 0.62);
+		border-top: 1px solid rgba(255, 255, 255, 0.14);
+		font-size: 12px;
+		letter-spacing: 0.02em;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+</style>
+</head>
+<body>
+<div id="hint">Пресеты: house · windmill · tower · well · cart · campfire · character · torch — и примитивы torus/capsule/lathe/extrude/tube + лестница (repeat + mirror). Орбитальная камера; ?shot=1 — статичный кадр.</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "threeforge": "/src/threeforge-v2_6_0.js"
+  }
+}
+</script>
+<script type="module" src="./models-gallery.js"></script>
+</body>
+</html>

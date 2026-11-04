@@ -5,9 +5,12 @@
 - `src/threeforge-v2_6_0.js` — единый ESM-модуль поверх `three@0.186.0`.
   Имя историческое: package.json содержит v2.9, рабочий код — также расширения v3.0.
 - `src/QUICKSTART.md` — подключение; `src/API.md` — справочник;
-  `src/CHANGELOG.md` — история. Сигнатуры уточняйте в коде: номера строк могут устареть.
+  `src/CHANGELOG.md` — история; `src/MODELS.md` — руководство по рецептам
+  `createModel` (формат, пресеты, цикл агента). Сигнатуры уточняйте в коде:
+  номера строк могут устареть.
 - `examples/forge-showcase.html` + `.js` — основное демо;
   `examples/forge-showcase/zones/` — пять зон. `examples/sword-field.html` — Gameplay Kit.
+  `examples/models-gallery.html` — витрина моделей и пресетов (`?shot=1` — кадр).
 - `src/tools/dev/` — сервер, проверки, скриншоты.
 - `ENGINE_ROADMAP.md`, `PLAN-fixes.md`, `.bob/plans/` — исторические планы;
   пункт в плане не доказывает отсутствие реализации.

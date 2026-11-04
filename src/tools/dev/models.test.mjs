@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { createModel, createRockGeometry, createBushGeometry } from '../../threeforge-v2_6_0.js';
+import {
+	createModel, createRockGeometry, createBushGeometry,
+	createModelSchema, validateModelRecipe, getModelPresets, getModelPreset
+} from '../../threeforge-v2_6_0.js';
 
 // Проверка топологии по позициям, независимо от дублирования UV/нормалей.
 function closedSurface(geometry) {
@@ -118,4 +121,325 @@ test('ошибки рецепта освобождают уже созданны
 	assert.throws(() => createModel({ anchor: 'unknown' }), /anchor/);
 	assert.throws(() => createModel({ geometry: { bevel: NaN } }), /bevel/);
 	assert.throws(() => createModel({ type: 'sphere', geometry: { segments: Infinity } }), /segments/);
+});
+
+test('вложенные parts: иерархия, имена, мировые трансформации, каскад теней и материалов', () => {
+	const model = createModel({
+		castShadow: false,
+		materials: { wood: { color: 0x8a6238 } },
+		parts: [
+			{
+				name: 'root', position: [0, 1, 0], material: 'wood', parts: [
+					{
+						name: 'child', position: [0, 0.5, 0], parts: [
+							{ name: 'leaf', type: 'sphere', geometry: { radius: 0.2 }, position: [0, 0.4, 0], castShadow: true }
+						]
+					}
+				]
+			}
+		]
+	});
+	const root = model.getObjectByName('root');
+	const child = model.getObjectByName('child');
+	const leaf = model.getObjectByName('leaf');
+	assert.ok(root.isGroup === true && child.isGroup === true && leaf.isMesh === true);
+	assert.equal(leaf.parent, child);
+	assert.equal(child.parent, root);
+	assert.ok(child.isGroup === true, 'деталь с parts — подгруппа без собственной геометрии');
+	const wp = new THREE.Vector3();
+	leaf.getWorldPosition(wp);
+	assert.deepEqual(wp.toArray().map(v => +v.toFixed(6)), [0, 1.9, 0]);
+	assert.equal(leaf.material.color.getHex(), 0x8a6238, 'материал палитры унаследован от предка');
+	assert.equal(leaf.castShadow, true, 'деталь переопределила каскад');
+	assert.equal(model.children.length, 1);
+	model.dispose();
+	assert.throws(() => createModel({ parts: [{ name: 'g', type: 'box', parts: [{}] }] }), /type\/geometry/);
+	assert.throws(() => createModel({ parts: [{ parts: [] }] }), /непустым/);
+});
+
+test('mirror: точное отражение позиции/euler/масштаба, общие ресурсы, имена осей', () => {
+	const model = createModel({
+		parts: [
+			{ name: 'eye', type: 'box', position: [0.2, 0.5, 0.3], rotation: [0.3, 0.5, 0.7], mirror: 'x' },
+			{ name: 'pair', type: 'box', position: [0.2, 0, 0], mirror: ['x', 'z'] }
+		]
+	});
+	const eye = model.getObjectByName('eye');
+	const mirrored = model.getObjectByName('eye_mirror');
+	assert.deepEqual(mirrored.position.toArray(), [-0.2, 0.5, 0.3]);
+	assert.deepEqual(mirrored.rotation.toArray().slice(0, 3).map(v => +v.toFixed(6)), [0.3, -0.5, -0.7]);
+	assert.deepEqual(mirrored.scale.toArray(), [-1, 1, 1]);
+	assert.ok(mirrored.matrixWorld.determinant() < 0, 'отрицательный детерминант — three учтёт winding');
+	assert.equal(mirrored.geometry, eye.geometry);
+	assert.equal(mirrored.material, eye.material);
+	assert.ok(model.getObjectByName('pair_mirror_x') !== undefined);
+	assert.ok(model.getObjectByName('pair_mirror_z') !== undefined);
+	assert.equal(model.getObjectByName('pair_mirror_x_mirror_z'), undefined, 'одна копия на ось');
+	model.dispose();
+});
+
+test('repeat line/circle: количество, шаги, ориентация, спираль, общие ресурсы', () => {
+	const line = createModel({
+		parts: [{ name: 'step', type: 'box', repeat: { count: 4, mode: 'line', step: [0, 0.25, 0.3] } }]
+	});
+	assert.equal(line.children.length, 4);
+	const last = line.getObjectByName('step_3');
+	assert.ok(Math.abs(last.position.y - 0.75) < 1e-9 && Math.abs(last.position.z - 0.9) < 1e-9);
+	assert.equal(last.geometry, line.getObjectByName('step').geometry);
+	line.dispose();
+
+	const ring = createModel({
+		parts: [{ name: 'tooth', type: 'box', position: [1, 0, 0], repeat: { count: 4, mode: 'circle', axis: 'y' } }]
+	});
+	const t1 = ring.getObjectByName('tooth_1');
+	assert.ok(Math.abs(t1.position.x) < 1e-6 && Math.abs(t1.position.z + 1) < 1e-6, 'поворот на 90° вокруг Y');
+	assert.ok(Math.abs(t1.rotation.y - Math.PI / 2) < 1e-6, 'orient доворачивает копию');
+	ring.dispose();
+
+	const helix = createModel({
+		parts: [{ name: 'h', type: 'box', position: [1, 0, 0], repeat: { count: 3, mode: 'circle', axis: 'y', step: [0, 0.5, 0] } }]
+	});
+	const h2 = helix.getObjectByName('h_2');
+	assert.ok(Math.abs(h2.position.y - 1) < 1e-9, 'step в circle даёт спираль');
+	helix.dispose();
+
+	assert.throws(() => createModel({ parts: [{ repeat: { count: 3 } }] }), /repeat\.step/);
+	assert.throws(() => createModel({ parts: [{ repeat: { count: 2, mode: 'circle', arc: 0 } }] }), /repeat\.arc/);
+	assert.throws(() => createModel({ parts: [{ repeat: { count: 2, mode: 'line', step: [0, 1, 0], foo: 1 } }] }), /неизвестное поле/);
+});
+
+test('палитра materials: разделение, color-уточнение, шорткат color, dispose без дублей', () => {
+	const model = createModel({
+		materials: { wood: { color: 0x8a6238, roughness: 0.9 } },
+		parts: [
+			{ name: 'a', material: 'wood' },
+			{ name: 'b', material: 'wood' },
+			{ name: 'c', material: 'wood', color: 0xff0000 }
+		]
+	});
+	const a = model.getObjectByName('a'), b = model.getObjectByName('b'), c = model.getObjectByName('c');
+	assert.equal(a.material, b.material, 'одно имя палитры — один экземпляр');
+	assert.notEqual(a.material, c.material, 'color создаёт отдельный материал');
+	assert.equal(a.material.color.getHex(), 0x8a6238);
+	assert.equal(c.material.color.getHex(), 0xff0000);
+	let disposedMaterials = 0;
+	a.material.addEventListener('dispose', () => disposedMaterials++);
+	c.material.addEventListener('dispose', () => disposedMaterials++);
+	model.dispose();
+	assert.equal(disposedMaterials, 2, 'каждый созданный материал освобождён один раз');
+
+	const single = createModel({ type: 'sphere', color: 0x00ff00 });
+	assert.equal(single.children[0].material.color.getHex(), 0x00ff00);
+	single.dispose();
+
+	const external = new THREE.MeshStandardMaterial();
+	assert.throws(() => createModel({ material: external, parts: [{ color: 0xff0000 }] }), /color/);
+	external.dispose();
+	assert.throws(() => createModel({ parts: [{ material: 'missing' }] }), /materials/);
+});
+
+test('новые примитивы: torus/capsule/plane/lathe/extrude/tube — размеры, нормали, ошибки', () => {
+	const torus = createModel({ type: 'torus', geometry: { radius: 1, tube: 0.2, radialSegments: 8 } });
+	const tb = new THREE.Box3().setFromObject(torus, true);
+	assert.ok(Math.abs(tb.max.x - 1.2) < 1e-6 && Math.abs(tb.max.y - 1.2) < 1e-6, 'кольцо в плоскости XY радиус+tube');
+	assert.ok(Math.abs(tb.max.z - 0.2) < 1e-6, 'толщина tube по Z');
+	torus.dispose();
+
+	const capsule = createModel({ type: 'capsule', geometry: { radius: 0.25, length: 0.5 } });
+	assert.ok(Math.abs(new THREE.Box3().setFromObject(capsule, true).max.y - 0.5) < 1e-6, 'высота = length + 2·radius');
+	capsule.dispose();
+
+	const plane = createModel({ type: 'plane' });
+	assert.equal(plane.children[0].material.side, THREE.DoubleSide, 'plane автоматически DoubleSide');
+	plane.dispose();
+
+	const lathe = createModel({ type: 'lathe', geometry: { points: [[0, 0], [0.5, 0], [0.4, 1]] } });
+	const lb = new THREE.Box3().setFromObject(lathe, true);
+	assert.ok(Math.abs(lb.max.y - 1) < 1e-6 && Math.abs(lb.max.z - 0.5) < 1e-6);
+	lathe.dispose();
+
+	const extrude = createModel({ type: 'extrude', geometry: { points: [[0, 0], [1, 0], [0.5, 0.8]], depth: 0.5 } });
+	const eb = new THREE.Box3().setFromObject(extrude, true);
+	assert.ok(Math.abs(eb.max.z - 0.5) < 1e-6 && Math.abs(eb.max.x - 1) < 1e-6);
+	extrude.dispose();
+
+	const tube = createModel({ type: 'tube', geometry: { points: [[0, 0, 0], [1, 0.5, 0], [2, 0, 0.3]], radius: 0.05 } });
+	const tug = tube.children[0].geometry;
+	assert.ok(Array.from(tug.attributes.normal.array).every(Number.isFinite));
+	assert.ok(new THREE.Box3().setFromObject(tube, true).max.x > 1.9);
+	tube.dispose();
+
+	assert.throws(() => createModel({ type: 'lathe', geometry: { points: [[-1, 0], [0.5, 1]] } }), /отрицательным/);
+	assert.throws(() => createModel({ type: 'lathe' }), /points/);
+	assert.throws(() => createModel({ type: 'extrude', geometry: { points: [[0, 0], [1, 1]] } }), /3\.\.256/);
+	assert.throws(() => createModel({ type: 'tube', geometry: { points: [[0, 0, 0], [1, NaN, 0]] } }), /points\[1\]/);
+	assert.throws(() => createModel({ type: 'torus', geometry: { tube: 0 } }), /tube/);
+});
+
+// Объём замкнутой поверхности через сумму ориентированных тетраэдров:
+// при вывернутом winding зеркальных копий знак части треугольников меняется.
+function signedVolume(geometry) {
+	const p = geometry.attributes.position;
+	const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), cross = new THREE.Vector3();
+	let total = 0;
+	for (let i = 0; i < p.count; i += 3) {
+		v0.fromBufferAttribute(p, i); v1.fromBufferAttribute(p, i + 1); v2.fromBufferAttribute(p, i + 2);
+		cross.crossVectors(v1, v2);
+		total += v0.dot(cross) / 6;
+	}
+	return total;
+}
+
+test('merge: один меш на материал, winding зеркальных копий, bounds и dispose', () => {
+	const recipe = {
+		materials: { m: { color: 0xff0000 } },
+		parts: [
+			{ name: 'a', type: 'box', material: 'm' },
+			{ name: 'b', type: 'sphere', position: [1.5, 0, 0], material: 'm' },
+			{ name: 'c', type: 'box', position: [-1.5, 0, 0], material: 'm', mirror: 'x' },
+			{ name: 'd', type: 'cone', position: [0, 2, 0] }
+		]
+	};
+	const plain = createModel(recipe);
+	const merged = createModel({ ...recipe, merge: true });
+	assert.equal(merged.children.length, 2, 'два материала — два меша');
+	assert.deepEqual(merged.children.map(m => m.name), ['a', 'd'], 'имя первого меша бакета');
+	const b1 = new THREE.Box3().setFromObject(plain, true);
+	const b2 = new THREE.Box3().setFromObject(merged, true);
+	for (const key of ['min', 'max']) {
+		assert.deepEqual(b2[key].toArray().map(v => +v.toFixed(6)), b1[key].toArray().map(v => +v.toFixed(6)));
+	}
+	plain.dispose(); merged.dispose();
+
+	const mirroredBox = createModel({
+		merge: true,
+		parts: [{ name: 'q', type: 'box', geometry: { width: 2, height: 2, depth: 2 }, position: [1, 0, 0], mirror: 'x' }]
+	});
+	assert.equal(mirroredBox.children.length, 1);
+	const volume = signedVolume(mirroredBox.children[0].geometry);
+	assert.ok(Math.abs(volume - 16) < 1e-3, 'два куба 2×2×2 = 16, winding корректен: ' + volume);
+	mirroredBox.dispose();
+
+	const withAnchor = createModel({ merge: true, anchor: 'base', parts: [{ type: 'box', position: [0, 3, 0] }, { type: 'sphere', position: [1, 3, 0] }] });
+	assert.ok(Math.abs(new THREE.Box3().setFromObject(withAnchor, true).min.y) < 1e-6, 'anchor применяется до слияния');
+	withAnchor.dispose();
+});
+
+test('createModelSchema: JSON-safe, заморожена, покрывает типы и пресеты', () => {
+	const schema = createModelSchema();
+	const json = JSON.stringify(schema);
+	assert.ok(json.length > 1000);
+	assert.equal(schema.version, 1);
+	for (const type of ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'plane', 'lathe', 'extrude', 'tube', 'tree', 'rock', 'bush', 'grass', 'flower', 'sword', 'fist']) {
+		assert.ok(schema.types[type] !== undefined, 'тип ' + type);
+	}
+	assert.equal(schema.types.box.params.width.default, 1);
+	assert.equal(schema.types.lathe.params.points.type, 'points[x,y]');
+	assert.equal(schema.types.lathe.params.points.nonNegativeX, true);
+	for (const { name } of getModelPresets()) assert.ok(schema.presets[name] !== undefined, 'описание пресета ' + name);
+	assert.throws(() => { schema.types.box.params.width.default = 5; }, TypeError);
+	assert.equal(getModelPreset('house').name, 'house');
+	assert.throws(() => getModelPreset('nope'), /preset/);
+	const copy = getModelPreset('house');
+	copy.name = 'changed';
+	assert.equal(getModelPreset('house').name, 'house', 'getModelPreset возвращает копию');
+});
+
+test('validateModelRecipe: собирает все ошибки с путями, ok для валидных рецептов', () => {
+	assert.equal(validateModelRecipe({}).ok, true);
+	assert.equal(validateModelRecipe({ type: 'box', geometry: { width: 2 }, color: 0xff0000 }).ok, true);
+	assert.equal(validateModelRecipe({ preset: 'windmill' }).ok, true);
+	assert.equal(validateModelRecipe({ materials: { m: {} }, parts: [{ material: 'm', mirror: 'x', repeat: { count: 3, mode: 'line', step: [1, 0, 0] } }] }).ok, true);
+	assert.deepEqual(validateModelRecipe([]), { ok: false, errors: ['recipe: ожидается объект'] });
+
+	const r = validateModelRecipe({
+		unknown: 1,
+		parts: [
+			{ type: 'nope' },
+			{ geometry: { bevel: -1 } },
+			{ mirror: 'q' },
+			{ repeat: { count: 2, mode: 'circle', arc: 0 } },
+			{ scale: [1, 2] },
+			{ material: 'wood' },
+			{ parts: [] },
+			{ type: 'lathe', geometry: { points: [[-1, 0], [0.5, 1]] } }
+		]
+	});
+	assert.equal(r.ok, false);
+	const joined = r.errors.join('\n');
+	for (const needle of ['неизвестное поле "unknown"', 'parts[0].type', 'parts[1].geometry.bevel', 'parts[2].mirror', 'parts[3].repeat.arc', 'parts[4].scale', 'parts[5].material', 'parts[6].parts', 'parts[7].geometry.points[0].x']) {
+		assert.ok(joined.includes(needle), 'ошибка для ' + needle + ' в:\n' + joined);
+	}
+
+	const presetBad = validateModelRecipe({ preset: 'house', materials: { wall: 5 } });
+	assert.equal(presetBad.ok, false);
+	assert.ok(presetBad.errors.join('\n').includes('materials.wall'));
+	assert.deepEqual(validateModelRecipe({ preset: 'nope' }).errors.length, 1);
+});
+
+test('пресеты: валидны, детерминированы, стоят на земле, переопределяются', () => {
+	const presets = getModelPresets();
+	assert.ok(presets.length >= 8);
+	for (const { name } of presets) {
+		assert.equal(validateModelRecipe({ preset: name }).ok, true, 'рецепт ' + name);
+		const a = createModel({ preset: name });
+		const b = createModel({ preset: name });
+		const va = [], vb = [];
+		a.traverse(o => { if (o.isMesh === true) va.push(...o.geometry.attributes.position.array.slice(0, 9)); });
+		b.traverse(o => { if (o.isMesh === true) vb.push(...o.geometry.attributes.position.array.slice(0, 9)); });
+		assert.deepEqual(va, vb, name + ' детерминирован');
+		assert.ok(Math.abs(new THREE.Box3().setFromObject(a, true).min.y) < 1e-6, name + ' стоит на y=0');
+		a.dispose(); b.dispose();
+	}
+
+	const house = createModel({ preset: 'house', materials: { wall: { roughness: 0.5 } }, scale: 2 });
+	const walls = house.getObjectByName('walls');
+	assert.equal(walls.material.color.getHex(), 0xd9c9a8, 'палитра пресета сохранена');
+	assert.equal(walls.material.roughness, 0.5, 'переопределение палитры применено');
+	assert.deepEqual(house.scale.toArray(), [2, 2, 2]);
+	house.dispose();
+
+	const stub = createModel({ preset: 'house', parts: [{ name: 'only', type: 'sphere' }] });
+	assert.equal(stub.children.length, 1, 'parts заменяют пресет целиком');
+	stub.dispose();
+
+	const original = getModelPreset('torch');
+	original.parts.length = 1;
+	assert.equal(getModelPreset('torch').parts.length, 5, 'правка копии не влияет на пресет');
+});
+
+test('ошибки сборки содержат путь детали', () => {
+	assert.throws(() => createModel({ parts: [{ name: 'ok' }, { name: 'bad', type: 'unknown' }] }), /parts\[1\]\(bad\).*type/);
+	assert.throws(() => createModel({ parts: [{ name: 'g', parts: [{ geometry: { bevel: NaN } }] }] }), /parts\[0\]\(g\)\.parts\[0\].*bevel/);
+	assert.throws(() => createModel({ preset: 'nope' }), /preset/);
+	assert.throws(() => createModel({ parts: [{ name: 'x', repeat: { count: 3 } }] }), /repeat\.step/);
+	assert.throws(() => createModel({ parts: [{ mirror: [] }] }), /mirror/);
+});
+
+test('ревизия: дефолты типов совпадают со схемой; mirror без дублей осей; color против экземпляра в палитре', () => {
+	// lathe: дефолт segments = 20 и в сборщике, и в схеме → (20+1) * точек вершин.
+	const lathe = createModel({ type: 'lathe', geometry: { points: [[0, 0], [0.5, 0], [0.4, 1]] } });
+	assert.equal(lathe.children[0].geometry.attributes.position.count, 21 * 3);
+	lathe.dispose();
+	assert.equal(createModelSchema().types.lathe.params.segments.default, 20);
+	assert.throws(() => createModel({ type: 'lathe', geometry: { points: [[0, 0], [1, 1]], segments: 999 } }), /segments/);
+
+	// Сборщик терпит чужие поля геометрии процедурных типов, валидатор — нет.
+	const ignored = createModel({ type: 'extrude', geometry: { points: [[0, 0], [1, 0], [0.5, 1]], segments: 8 } });
+	assert.ok(ignored.children[0].geometry.attributes.position.count > 0);
+	ignored.dispose();
+	const strict = validateModelRecipe({ type: 'extrude', geometry: { points: [[0, 0], [1, 0], [0.5, 1]], segments: 8 } });
+	assert.equal(strict.ok, false);
+	assert.ok(strict.errors.join('\n').includes('geometry.segments'));
+
+	// Дубли осей mirror не создают одинаковых копий.
+	const dup = createModel({ parts: [{ name: 'p', mirror: ['x', 'x'] }] });
+	assert.equal(dup.children.length, 2);
+	assert.equal(dup.children[1].name, 'p_mirror');
+	dup.dispose();
+
+	// color против экземпляра THREE.Material в палитре — ошибка, а не тихий игнор.
+	const instance = new THREE.MeshStandardMaterial();
+	assert.throws(() => createModel({ materials: { m: instance }, parts: [{ material: 'm', color: 0xff0000 }] }), /color/);
+	instance.dispose();
 });

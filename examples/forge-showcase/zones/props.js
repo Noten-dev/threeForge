@@ -133,7 +133,10 @@ export function build(ctx) {
 				{ name: 'lid', type: 'box', geometry: { width: 1.6, height: 0.3, depth: 1.1, bevel: 0.12 }, position: [0, 0.52, 0], material: { color: 0x975d30 } },
 				{ name: 'lock', type: 'box', geometry: { width: 0.22, height: 0.32, depth: 0.09, bevel: 0.03 }, position: [0, 0.29, 0.55], material: { color: 0xd6b561, metalness: 0.65, roughness: 0.3 } }
 			]
-		}
+		},
+		// Пресеты v2-рецептов: иерархия, repeat, mirror, lathe/extrude/torus.
+		{ preset: 'windmill', scale: 1.05 },
+		{ preset: 'character', scale: 1.15 }
 	];
 
 	for (let i = 0; i < galleryDefs.length; i++) {
@@ -148,12 +151,25 @@ export function build(ctx) {
 		galleryModels.push(model);
 	}
 
+	// Суставы пресетов «живые»: вращаем лопасти мельницы (узел "blades") системой движка.
+	const spinners = [];
+	for (const model of galleryModels) {
+		const blades = model.getObjectByName('blades');
+		if (blades !== null && blades !== undefined) spinners.push(blades);
+	}
+	const spinSystem = {
+		update: (dt) => {
+			for (const blades of spinners) blades.rotation.z += dt * 0.7;
+		}
+	};
+	if (spinners.length > 0) engine.addSystem(spinSystem);
+
 	// ---------------------------------------------------------------- UI
 	const propsBody = ctx.addSection('props', 'Пропсы и парение');
 
 	const hint = document.createElement('div');
 	hint.className = 'ui-hint';
-	hint.textContent = 'Готовые модели через createModel: мечи, растения, камни и сундук из скруглённых деталей.';
+	hint.textContent = 'Модели через createModel: примитивы, растения, сундук из деталей и пресеты — мельница с вращающимися лопастями, персонаж.';
 	propsBody.appendChild(hint);
 
 	const actionRow = document.createElement('div');
@@ -214,6 +230,7 @@ export function build(ctx) {
 			}
 
 			// createModel освобождает принадлежащие ему геометрии и материалы.
+			engine.removeSystem(spinSystem);
 			scene.remove(galleryGroup);
 			for (const model of galleryModels) model.dispose();
 			galleryModels.length = 0;

@@ -549,11 +549,19 @@ const lid = chest.getObjectByName('lid'); // обычный Mesh, доступе
 // При удалении: chest.dispose(); rock.dispose();
 ```
 
-Доступны также `sphere`, `cylinder`, `cone`, `sword`, `fist`, `tree`, `bush`,
-`grass`, `flower`. Материалы создаются автоматически с вершинной палитрой.
+Доступны также `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`,
+`lathe`, `extrude`, `tube`, `sword`, `fist`, `tree`, `bush`, `grass`, `flower`.
+Материалы создаются автоматически с вершинной палитрой; палитра рецепта
+(`materials: { wood: {...} }` + `material: 'wood'` в деталях) разделяет
+экземпляры. Деталь с собственными `parts` — подгруппа-«сустав»; `mirror` и
+`repeat` дают зеркальные копии и ряды/кольца без ручного дублирования;
+готовые сложные модели — `preset: 'house' | 'windmill' | …` (см.
+`getModelPresets()`). Формат проверяется до сборки: `validateModelRecipe(recipe)`;
+машиночитаемое описание — `createModelSchema()`.
 `anchor: 'base'` выравнивает локальную геометрию до поворота/масштаба всей модели.
 Переданные материалы и текстуры `dispose()` не освобождает.
-Рабочая галерея и сундук — зона «Пропсы и парение» в Showcase.
+Рабочая галерея и сундук — зона «Пропсы и парение» в Showcase; витрина пресетов —
+`examples/models-gallery.html`. Полное руководство — `src/MODELS.md`.
 
 ## 9. Чек-лист типичных ошибок
 

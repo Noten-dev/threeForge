@@ -1,0 +1,186 @@
+# ThreeForge — модели: руководство по рецептам `createModel`
+
+> Справочник по формату — [API.md](API.md) (раздел `createModel`); история —
+> [CHANGELOG.md](CHANGELOG.md). Витрина всех возможностей —
+> `examples/models-gallery.html` (`npm run serve`, затем
+> `/examples/models-gallery.html`). Проверки — `npm run test:models`.
+
+## 1. Идея
+
+Модель — это **чистые данные** (рецепт), а не код three.js. Рецепт описывает
+иерархию деталей, материалы-палитру, симметрию и повторы; движок сам создаёт
+геометрии, материалы, тени и освобождение ресурсов. Рецепты сериализуемы в JSON
+(кроме опциональных runtime-объектов: экземпляров `THREE.Material` и `FogManager`),
+поэтому их может составлять, хранить и передавать агент.
+
+**Цикл агента:**
+
+```js
+import { createModel, createModelSchema, validateModelRecipe, getModelPresets, getModelPreset } from 'threeforge';
+
+// 1. Изучить формат и образцы (один раз на сессию).
+const schema = createModelSchema();          // типы, параметры, дефолты, поля
+const presets = getModelPresets();           // [{ name, description }]
+
+// 2. Составить рецепт (или взять пресет и модифицировать).
+const recipe = getModelPreset('windmill');
+recipe.materials.sail = { color: 0x88aaff }; // точечная правка палитры
+
+// 3. Проверить без сборки — все ошибки сразу, с путями деталей.
+const check = validateModelRecipe(recipe);
+if (!check.ok) throw new Error(check.errors.join('\n'));
+
+// 4. Собрать, поставить в сцену, анимировать узлы по именам.
+const mill = createModel(recipe);
+scene.add(mill);
+engine.addSystem({ update: dt => { mill.getObjectByName('blades').rotation.z += dt * 0.7; } });
+
+// 5. Освободить, когда модель не нужна.
+mill.dispose();
+```
+
+## 2. Корень рецепта
+
+| Поле | Тип | Смысл |
+|---|---|---|
+| `name` | string | Имя группы (`getObjectByName` сработает и на неё) |
+| `preset` | string | Имя пресета; остальные поля переопределяют его, `materials` сливается по именам, `parts` заменяет детали целиком |
+| `type`, `geometry` | string, object | Одиночная модель без `parts` |
+| `materials` | object | Палитра: имя → параметры `MeshStandardMaterial` или экземпляр |
+| `material` | string/object/Material | Материал по умолчанию для деталей без собственного |
+| `color` | number/string | Быстрый цвет одиночной модели |
+| `parts` | array | Детали сборки (см. §3) |
+| `anchor` | `'origin' \| 'base' \| 'center'` | Pivot до корневой трансформации. `'base'` — модель «стоит на земле»: низ bounds = Y0 |
+| `position`, `rotation`, `scale` | `[x,y,z]` / число | Трансформация всей сборки (после anchor) |
+| `castShadow`, `receiveShadow` | boolean | Дефолт теней, наследуется и переопределяется деталями |
+| `merge` | boolean | Слить статические детали с одинаковым материалом в один меш (меньше draw calls; имена деталей теряются) |
+| `fog`, `sunShadow` | FogManager / boolean | Патчи создаваемых материалов |
+
+## 3. Деталь (`parts`)
+
+| Поле | Тип | Смысл |
+|---|---|---|
+| `name` | string | Имя узла. Копии: `repeat` → `имя_1..N`, `mirror` → `имя_mirror[_ось]` |
+| `type` | string | Тип геометрии (§4). Несовместим с `parts` |
+| `geometry` | object | Параметры типа |
+| `material` | string/object/Material | Имя палитры / параметры / экземпляр |
+| `color` | number/string | Перекрасить материал детали (создаёт отдельный экземпляр палитры) |
+| `parts` | array | **Вложенные детали** — подгруппа-«сустав»: отдельный `THREE.Group` с собственным pivot. Наследует `material`/тени. Основа иерархий и анимаций |
+| `position`, `rotation`, `scale` | `[x,y,z]` / число | Локальная трансформация (у «сустава» — точка вращения) |
+| `mirror` | `'x'\|'y'\|'z'` / массив | Зеркальные копии относительно плоскости axis=0 **родителя** (глаза, колёса, конечности). Отражение точное: winding и нормали корректны |
+| `repeat` | object | Копии: `line` — `{count, step, rotateStep?}`; `circle` — `{count, axis?, center?, arc?, orient?, step?}` (радиус задаётся самим `position` относительно `center`; `step` добавляет спираль; `orient: true` доворачивает копии) |
+| `castShadow`, `receiveShadow` | boolean | Переопределение наследуемого |
+
+Порядок применения: геометрия → материал → собственная трансформация →
+`repeat` → `mirror`. Копии разделяют геометрию и материал с оригиналом
+(`dispose` без дублей).
+
+## 4. Типы геометрий
+
+Примитивы: `box` (со скруглением `bevel`), `sphere`, `cylinder`, `cone`,
+`torus`, `capsule`, `plane` (авто-`DoubleSide`), `lathe` (тело вращения профиля
+`[[x ≥ 0, y], …]`), `extrude` (контур `[[x, y], …]` вдоль +Z), `tube` (труба по
+точкам `[[x, y, z], …]`, Catmull-Rom).
+
+Процедурные (вершинные цвета): `tree`, `rock`, `bush`, `grass`, `flower`,
+`sword`, `fist`.
+
+Полные параметры, дефолты и диапазоны — `createModelSchema().types`
+(единый источник для валидатора). Приёмы: пирамида = `cone` с `segments: 4` +
+`rotation.y: π/4`; брус вдоль оси = `cylinder` с поворотом `π/2`; труба-кольцо =
+`torus`; силуэт крыши/фронтона = `extrude` треугольника; ваза/башня/кубок =
+`lathe`; верёвка/хвост/пружина = `tube`.
+
+## 5. Материалы
+
+- Палитра на корне: `materials: { wood: { color: 0x7a5636, roughness: 0.85 }, metal: { …, metalness: 0.7 } }`; в деталях — `material: 'wood'`. Одно имя — один экземпляр на модель (экономия и единообразие).
+- Параметры — любые поля `MeshStandardMaterial`: `color`, `roughness`, `metalness`, `emissive`, `emissiveIntensity`, `flatShading`, `side`, `map`…
+- Авто-свойства создаваемых материалов: `roughness: 0.75`; `vertexColors` включается при вершинных цветах геометрии; `DoubleSide` для `grass`/`flower`/`plane`. Палитра учитывает геометрию: для пары «имя + вершинные цвета» создаётся отдельный экземпляр автоматически.
+- `color` в детали — шорткат перекраски (не работает с экземплярами `THREE.Material` — ошибка).
+- Экземпляры материалов и текстур принадлежат вызывающему: `dispose()` модели их не трогает.
+- Светящееся пламя/окна: `emissive` + `emissiveIntensity` + `castShadow: false` у детали.
+
+## 6. Пресеты
+
+`house`, `windmill`, `well`, `cart`, `character`, `torch`, `tower`, `campfire`.
+Все — чистые рецепты с палитрой и `anchor: 'base'`; демонстрируют иерархию,
+`mirror`, `repeat`, `lathe`/`extrude`/`torus`/`tube`.
+
+- `getModelPreset(name)` — копия для модификации; `TF_MODEL_PRESETS` — таблица.
+- Точки анимации: `windmill` → узел `blades` (`rotation.z`); `character` → узлы `arm`/`arm_mirror`, `leg`/`leg_mirror` (`rotation.x` — шаг); `cart` → узлы `wheel*` (вращение вокруг локальной X после поворота колеса).
+- Переопределения: `{ preset: 'house', materials: { roof: { color: 0x226644 } }, scale: 1.2 }`; свои `parts` заменяют детали пресета целиком.
+
+## 7. Примеры: от простого к сложному
+
+**Стол** (палитра + `mirror` по двум осям = 4 ноги):
+
+```js
+createModel({
+  anchor: 'base',
+  materials: { wood: { color: 0x8a6238, roughness: 0.85 } },
+  parts: [
+    { name: 'top', type: 'box', geometry: { width: 1.6, height: 0.08, depth: 0.9, bevel: 0.02 }, position: [0, 0.74, 0], material: 'wood' },
+    { name: 'leg', type: 'box', geometry: { width: 0.08, height: 0.7, depth: 0.08 }, position: [0.7, 0.35, 0.36], mirror: ['x', 'z'], material: 'wood' }
+  ]
+});
+```
+
+**Лестница с перилами** (`repeat` + `mirror`):
+
+```js
+createModel({
+  anchor: 'base',
+  materials: { stone: { color: 0x9a958c }, wood: { color: 0x7a5636 } },
+  parts: [
+    { name: 'step', type: 'box', geometry: { width: 1.5, height: 0.16, depth: 0.34, bevel: 0.02 }, position: [0, 0.08, 0], repeat: { count: 6, mode: 'line', step: [0, 0.16, 0.3] }, material: 'stone' },
+    { name: 'post', type: 'box', geometry: { width: 0.07, height: 0.7, depth: 0.07 }, position: [0.78, 0.45, 0.1], repeat: { count: 2, mode: 'line', step: [0, 0.8, 1.5] }, mirror: 'x', material: 'wood' },
+    { name: 'rail', type: 'box', geometry: { width: 0.05, height: 0.05, depth: 1.95 }, position: [0.78, 1.17, 0.85], rotation: [-0.49, 0, 0], mirror: 'x', material: 'wood' }
+  ]
+});
+```
+
+**Ваза** (`lathe`) и **пружина** (`tube`):
+
+```js
+createModel({ type: 'lathe', anchor: 'base', material: { color: 0x7a4a8a, roughness: 0.35 },
+  geometry: { points: [[0.02, 0], [0.34, 0.04], [0.42, 0.34], [0.26, 0.72], [0.3, 0.98], [0.2, 1.06]], segments: 18 } });
+createModel({ type: 'tube', anchor: 'base', material: { color: 0x8a8f98, metalness: 0.7, roughness: 0.3 },
+  geometry: { radius: 0.055, points: Array.from({ length: 26 }, (_, i) => [Math.cos(i * 0.52) * 0.42, 0.1 + i * 0.075, Math.sin(i * 0.52) * 0.42]) } });
+```
+
+**Персонаж с суставами** — см. пресет `character`: группы `arm`/`leg` стоят в
+плечах/бёдрах, внутренние детали заданы относительно сустава; анимация шага —
+поворот этих групп, копии `_mirror` качаются в противофазе.
+
+## 8. Чек-лист качества
+
+1. `anchor: 'base'` для всего, что стоит на земле/полу.
+2. Палитра из 3–6 имён вместо литеральных цветов в каждой детали.
+3. `bevel: 0.02…0.1` у заметных крупных box — силуэт без «бумажных» рёбер.
+4. `segments` по дистанции: 6–10 для дальних/мелких, 12–20 для близких крупных; `lathe`/`torus`/`tube` — главные источники полигонов, держите `tubularSegments` ≤ 32 для фона.
+5. Симметрия — `mirror`, ряды/кольца — `repeat`, а не копии вручную.
+6. Имена у всего, что будете анимировать; суставы — вложенные `parts`.
+7. `castShadow: false` для пламени, свечений, тонких квадов; `plane` уже `DoubleSide`.
+8. Статичный мелкий реквизит одной модели — `merge: true` (1 draw call на материал).
+9. Перед сборкой — `validateModelRecipe`: ловит опечатки до траты кадров.
+10. После удаления из сцены — `model.dispose()`.
+
+## 9. Частые ошибки
+
+| Ошибка | Сообщение валидатора/сборки |
+|---|---|
+| Опечатка в типе | `parts[N].type: неизвестный тип "…" (доступны: …)` |
+| Имени нет в палитре | `parts[N].material: в materials нет палитры "…"` |
+| `type`/`geometry` вместе с `parts` | `…: type недопустим вместе с parts` |
+| `repeat` `line` без `step` | `parts[N].repeat.step: обязателен для mode "line"` |
+| `lathe` с `x < 0` | `points[i].x: не может быть отрицательным` |
+| `position`/`scale` не из трёх чисел | `…position: [x, y, z] из конечных чисел` |
+| `color` при материале-экземпляре | `…: color не применяется к материалу-экземпляру` |
+| Неизвестное поле рецепта | `parts[N]: неизвестное поле "…"` |
+
+## 10. Производительность
+
+- Копии `repeat`/`mirror` не дублируют геометрию и материал (clone делит ресурсы).
+- `merge: true` уменьшает draw calls ценой имён деталей и раздельной анимации.
+- Для сотен одинаковых моделей в мире — не `createModel` в цикле, а одна
+  геометрия (`create…Geometry` или merged-меш) + `scatterProps`/инстансинг.
