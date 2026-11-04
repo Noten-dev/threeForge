@@ -1,0 +1,32 @@
+{
+  "name": "threeforge",
+  "version": "2.9.0",
+  "type": "module",
+  "description": "ThreeForge Engine \u2014 single-file three.js r186 game engine",
+  "scripts": {
+    "test:weather": "node --test src/tools/dev/weather.test.mjs",
+    "test:weather:webgl": "node src/tools/dev/weather-webgl.mjs",
+    "test:server": "node --test src/tools/dev/serve.test.mjs",
+    "serve": "node src/tools/dev/serve.mjs",
+    "smoke": "node src/tools/smoke.mjs && node src/tools/dev/smoke-game.mjs && node src/tools/dev/smoke-atmosphere.mjs",
+    "game": "node src/tools/dev/smoke-game.mjs",
+    "showcase": "node src/tools/dev/smoke-showcase.mjs",
+    "shadow": "node src/tools/dev/smoke-shadow.mjs",
+    "shaders": "node src/tools/dev/validate-shaders.mjs",
+    "test:lighting": "node src/tools/dev/lighting-webgl.mjs",
+    "test:sunset": "node src/tools/dev/sunset-webgl.mjs",
+    "shot": "node src/tools/dev/shot.mjs",
+    "standalone": "node src/tools/dev/build-standalone.mjs",
+    "test:echo": "node --test src/tools/dev/echo-forge.test.mjs",
+    "test:echo:webgl": "node src/tools/dev/echo-forge-webgl.mjs"
+  },
+  "dependencies": {
+    "agent-browser": "^0.41.1",
+    "three": "0.186.0"
+  },
+  "devDependencies": {
+    "acorn": "^8.11.0",
+    "playwright": "^1.64.1",
+    "playwright-core": "^1.40.0"
+  }
+}

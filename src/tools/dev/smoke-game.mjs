@@ -299,6 +299,36 @@ section('GK10: Hud без DOM');
 }
 
 // ------------------------------------------------------------- 8. PostPipeline grade
+section('Terrain: прямое подключение к контроллеру и scatterProps');
+{
+	const terrain = new TF.Terrain({ seed: 42 });
+	const controller = new TF.FirstPersonController({ camera: new THREE.PerspectiveCamera(), terrain });
+	controller.teleport(3, undefined, 4);
+	ok(near(controller.feet.y, terrain.height(3, 4)), 'FP: terrain задаёт высоту teleport');
+	controller.update(1 / 60);
+	ok(Number.isFinite(controller.feet.y), 'FP: update с реальным Terrain');
+	const override = new TF.FirstPersonController({ terrain, groundFn: () => 42 });
+	ok(override.groundHeightAt(3, 4) === 42, 'FP: groundFn приоритетнее terrain');
+	const geometry = new THREE.BoxGeometry();
+	const material = new THREE.MeshStandardMaterial();
+	const props = TF.scatterProps({ geometry, material, terrain, count: 8, radius: 10, seed: 7 });
+	ok(props.count === 8, 'scatter: прямой Terrain создаёт все экземпляры');
+	const matrix = new THREE.Matrix4();
+	let followsTerrain = true;
+	for (const mesh of props.meshes) {
+		for (let i = 0; i < mesh.count; i++) {
+			mesh.getMatrixAt(i, matrix);
+			const [x, y, z] = [matrix.elements[12], matrix.elements[13], matrix.elements[14]];
+			if (!near(y, terrain.height(x, z), 1e-4)) followsTerrain = false;
+		}
+	}
+	ok(followsTerrain, 'scatter: экземпляры лежат на Terrain.height');
+	const custom = TF.scatterProps({ geometry, material, terrain, heightFn: () => 42, count: 1 });
+	ok(custom.meshes[0].instanceMatrix.array[13] === 42, 'scatter: heightFn приоритетнее terrain');
+	props.dispose(); custom.dispose(); geometry.dispose(); material.dispose();
+}
+
+// ------------------------------------------------------------- 8. PostPipeline grade
 section('GK9: grade финального пасса');
 {
 	const fakeRenderer = {
@@ -324,13 +354,84 @@ section('GK9: grade финального пасса');
 }
 
 // ------------------------------------------------------------- 9. экспорт
+section('InputManager: кнопки геймпада и выбор контроллера');
+{
+	const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+	let polls = 0;
+	const first = { connected: true, axes: [0.75], buttons: [{ pressed: false }, { pressed: false }] };
+	const second = { connected: true, axes: [-0.5], buttons: [{ pressed: false }] };
+	const pads = [null, first, second];
+	Object.defineProperty(globalThis, 'navigator', {
+		configurable: true, value: { getGamepads: () => { polls++; return pads; } }
+	});
+	const input = new TF.InputManager();
+	try {
+		input.bind('jump', 'Space', 'Gamepad0').bind('fire', 'Mouse0', 'Gamepad1');
+		input.bindAxis('move', 'KeyA', 'KeyD', 0);
+		ok(input.gamepad() === first && near(input.axis('move'), 0.75), 'input: первый подключённый и его оси');
+		ok(!input.isDown('jump') && !input.isPressed('jump'), 'input: кнопка изначально отпущена');
+		input.endFrame();
+		first.buttons[0].pressed = true;
+		const before = polls;
+		ok(input.isPressed('jump') && input.isDown('jump') && input.isPressed('jump'), 'input: нажатие стабильно внутри кадра');
+		ok(polls === before + 1, 'input: один опрос на кадр');
+		first.buttons[1].pressed = true;
+		ok(!input.isDown('fire'), 'input: кнопки сохраняют снимок кадра');
+		input.endFrame();
+		ok(input.isDown('jump') && !input.isPressed('jump'), 'input: удержание без повторного нажатия');
+		ok(input.isPressed('fire'), 'input: вторая кнопка');
+		input.endFrame();
+		first.buttons[0].pressed = false;
+		ok(input.isReleased('jump') && !input.isDown('jump') && !input.isPressed('jump'), 'input: отпускание');
+		input.endFrame();
+		ok(!input.isReleased('jump'), 'input: отпускание только на один кадр');
+		input.endFrame();
+		first.connected = false;
+		input.gamepadIndex = 1;
+		ok(input.gamepad() === null && input.isReleased('fire'), 'input: отключение выбранного контроллера отпускает кнопки');
+		ok(input.axis('move') === 0, 'input: выбранный отключённый контроллер не заменяется другим');
+		input.endFrame();
+		input.gamepadIndex = 2;
+		second.buttons[0].pressed = true;
+		ok(input.isPressed('jump') && near(input.axis('move'), -0.5), 'input: выбор второго контроллера');
+		input.setEnabled(false);
+		ok(input.gamepad() === null && !input.isDown('jump') && !input.isPressed('jump') && input.axis('move') === 0,
+			'input: выключение очищает кнопки и оси');
+		input.setEnabled(true);
+		ok(input.isPressed('jump'), 'input: включение заново опрашивает кнопки в том же кадре');
+		input._onBlur();
+		ok(input._gamepadButtons.size === 0 && !input._gamepadCached, 'input: blur очищает снимок геймпада');
+		second.buttons[0].pressed = false;
+		input._onKeyDown({ code: 'Space', repeat: false });
+		input._onMouseDown({ button: 0 });
+		ok(input.isDown('jump') && input.isPressed('jump') && input.isDown('fire') && input.isPressed('fire'),
+			'input: клавиатура и мышь работают с общими привязками');
+		input.endFrame();
+		input._onKeyUp({ code: 'Space' });
+		input._onMouseUp({ button: 0 });
+		ok(input.isReleased('jump') && input.isReleased('fire'), 'input: отпускания клавиатуры и мыши сохранены');
+		input.endFrame();
+		second.buttons[0].pressed = true;
+		input.endFrame();
+		ok(input.isDown('jump') && !input.isPressed('jump'), 'input: пропуск чтения действий не задерживает нажатие');
+		input.disconnect();
+		ok(input._gamepadButtons.size === 0 && !input._gamepadCached, 'input: disconnect сбрасывает состояние без DOM');
+		Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+		ok(input.gamepad() === null && !input.isDown('jump'), 'input: отсутствие Gamepad API безопасно');
+	} finally {
+		input.dispose();
+		if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+		else delete globalThis.navigator;
+	}
+}
+
 section('Экспорты v2.8');
 {
 	const need = ['FirstPersonController', 'ViewModel', 'FloatingProps', 'Hud', 'scatterProps',
 		'createSwordGeometry', 'createFistGeometry', 'createFlowerGeometry',
 		'installStylizedPatch', 'createStylizedMaterial', 'createGradientMap'];
 	for (const n of need) ok(typeof TF[n] !== 'undefined', 'экспорт ' + n);
-	ok(Object.keys(TF).length === 186, 'всего экспортов 186', Object.keys(TF).length);
+	ok(Object.keys(TF).length === 194, 'всего экспортов 194', Object.keys(TF).length);
 }
 
 console.log(`\nGameplay Kit smoke: ${checks - failures}/${checks} проверок пройдено`);

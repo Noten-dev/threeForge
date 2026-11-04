@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThreeForge — эталон освещения L1</title>
+<style>
+body { margin: 0; background: #151922; color: #eee; font: 15px system-ui; }
+header { padding: 12px 20px; } a { color: #acd4ff; }
+canvas { display: block; margin: auto; max-width: 100%; }
+select, button { font: inherit; margin-right: 8px; }
+</style>
+<header>
+<select id="preset" aria-label="Сцена">
+<option value="day">День</option><option value="night">Ночь</option><option value="interior">Интерьер</option>
+</select>
+<select id="aa" aria-label="Сглаживание">
+<option value="none">Без AA</option><option value="fxaa" selected>FXAA</option><option value="taa">TAA</option>
+</select>
+<button id="save">Сохранить параметры</button>
+<span id="status"></span>
+<p>Слева направо: серый 18%, металл, шероховатый диэлектрик, emissive, прозрачность.
+Металл без IBL отражает только прямой свет. <a href="../src/LIGHTING.md">Контракт освещения</a></p>
+</header>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<script type="module" src="./lighting-reference.js"></script>
+</html>

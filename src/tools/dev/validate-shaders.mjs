@@ -52,6 +52,8 @@ export function validateFragment(label, glsl) {
 		passed++;
 		return true;
 	} catch (e) {
+		// Ошибка запуска валидатора не является ошибкой GLSL.
+		if (e.code) throw e;
 		failures++;
 		console.error('✗ ' + label);
 		const out = String(e.stdout || '') + String(e.stderr || '');
@@ -176,6 +178,102 @@ async function main() {
 				numSpotLightShadowsWithMaps: 0,
 				numPointLights: 0, numPointLightShadows: 0, numHemiLights: 0, numRectAreaLights: 0 },
 			[]));
+	}
+
+	// 4. Emissive: область объявления GLSL и локальная normal во всех lit-материалах.
+	const emissiveVariants = {
+		plain: {},
+		map: { map: new THREE.Texture(), mask: 'alpha' },
+		fresnel: { fresnel: { amount: 0.5 } },
+		all: { map: new THREE.Texture(), fresnel: { amount: 0.5 }, instancePhase: true }
+	};
+	for (const [name, Constructor, lib] of [
+		['standard', THREE.MeshStandardMaterial, 'physical'],
+		['physical', THREE.MeshPhysicalMaterial, 'physical'],
+		['lambert', THREE.MeshLambertMaterial, 'lambert'],
+		['phong', THREE.MeshPhongMaterial, 'phong'],
+		['toon', THREE.MeshToonMaterial, 'toon']
+	]) {
+		for (const [variant, options] of Object.entries(emissiveVariants)) {
+			const material = new Constructor();
+			TF.installEmissivePatch(material, options);
+			const shader = { uniforms: {}, fragmentShader: rawLibFragment(lib),
+				vertexShader: THREE.ShaderLib[lib].vertexShader };
+			material.onBeforeCompile(shader, null);
+			const defines = Object.entries(material.defines).map(([key, value]) => `${key} ${value}`);
+			validateFragment(`tf-emissive-${name}-${variant}`,
+				assembleFragment(shader.fragmentShader, { numDirLights: 1 }, defines));
+			material.dispose();
+		}
+	}
+	{
+		const material = TF.createEmissiveMaterial({ fresnel: { amount: 0.4 }, instancePhase: true });
+		TF.installSunShadowPatch(material);
+		TF.installFogPatch(material, new TF.FogManager({}));
+		TF.installDitherLODPatch(material);
+		const shader = { uniforms: {}, fragmentShader: rawLibFragment(),
+			vertexShader: THREE.ShaderLib.physical.vertexShader };
+		material.onBeforeCompile(shader, null);
+		validateFragment('tf-emissive-chain-fog-dither-csm', assembleFragment(shader.fragmentShader,
+			{ numSunLights: 1, numSunLightShadows: 1 },
+			[...Object.keys(material.defines), 'USE_SHADOWMAP', SHADOWMAP_TYPE_DEFINES.pcf, 'USE_FOG', 'FOG_LINEAR']));
+		material.dispose();
+	}
+	for (const options of Object.values(emissiveVariants)) options.map?.dispose();
+
+	// Закат × атмосфера × фазы луны; облака × streaks × shadow uniforms.
+	for (const sunset of [false, true]) for (const atmosphere of [false, true]) for (const moonPhase of [false, true]) {
+		const sky = new TF.SkyDome({ sunset: { enabled: sunset }, atmosphere: { enabled: atmosphere }, moonPhase: { enabled: moonPhase } });
+		validateFragment(`sky-s${sunset}-a${atmosphere}-m${moonPhase}`, assembleFragment(sky.material.fragmentShader, {},
+			Object.entries(sky.material.defines).map(([key, value]) => `${key} ${value}`)));
+		sky.dispose();
+	}
+	for (const sunset of [false, true]) for (const streaks of [false, true]) for (const shadows of [false, true]) {
+		const cloud = new TF.CloudLayer({ sunset: { enabled: sunset }, streaks: { enabled: streaks }, castShadows: shadows });
+		validateFragment(`cloud-s${sunset}-st${streaks}-sh${shadows}`, assembleFragment(cloud.material.fragmentShader, {},
+			Object.entries(cloud.material.defines).map(([key, value]) => `${key} ${value}`)));
+		const mat = TF.createTerrainMaterial({ textures: false, fog: new TF.FogManager(),
+			cloudShadows: { enabled: true, cloudLayer: cloud } });
+		const shader = { uniforms: {}, fragmentShader: rawLibFragment(), vertexShader: THREE.ShaderLib.physical.vertexShader };
+		TF.installDitherLODPatch(mat);
+		mat.onBeforeCompile(shader, null);
+		validateFragment(`terrain-cloud-s${sunset}-st${streaks}-sh${shadows}`, assembleFragment(shader.fragmentShader,
+			{ numSunLights: 1, numSunLightShadows: 1 },
+			[...Object.entries(mat.defines).map(([key, value]) => `${key} ${value}`), 'USE_FOG', 'USE_SHADOWMAP', SHADOWMAP_TYPE_DEFINES.pcf]));
+		mat.dispose();
+		cloud.dispose();
+	}
+
+	for (const sunset of [false, true]) {
+		const cloud = new TF.CloudLayer({ style: 'lowpoly', sunset: { enabled: sunset } });
+		validateFragment(`cloud-lowpoly-s${sunset}`, assembleFragment(cloud.material.fragmentShader, {},
+			Object.entries(cloud.material.defines).map(([key, value]) => `${key} ${value}`)));
+		cloud.dispose();
+	}
+
+	for (const sunset of [false, true]) {
+		const cloud = new TF.CloudLayer({ style: 'lowpoly', sunset: { enabled: sunset } });
+		cloud.bindWeather({ mode: 'storm', rain: 1, snow: 0 });
+		cloud.update(0.25);
+		const canopy = cloud._weatherCanopy.material;
+		validateFragment(`cloud-lowpoly-weather-s${sunset}`, assembleFragment(canopy.fragmentShader, {},
+			Object.entries(canopy.defines).map(([key, value]) => `${key} ${value}`)));
+		cloud.dispose();
+	}
+
+	// L1: композит использует tone mapping вручную, вне автоматического TONE_MAPPING.
+	for (const mode of [0, 1, 2, 3, 4, 6, 7]) for (const ao of [false, true]) {
+		validateFragment(`post-composite-tone-${mode}-ao-${ao}`,
+			assembleFragment(TF.TF_COMPOSITE_FRAG, {},
+				[`TF_TONE_MODE ${mode}`, ...(ao ? ['TF_COMP_AO'] : [])]));
+	}
+	validateFragment('post-final-grade', assembleFragment(TF.TF_FINAL_FRAG));
+	validateFragment('post-fxaa', assembleFragment(TF.TF_FXAA_FRAG));
+	for (const mode of ['gpu-sprite', 'gpu-streak', 'cpu']) for (const additive of [false, true]) for (const ground of [false, true]) {
+		const material = TF.createParticleMaterial({ mode, additive, ground });
+		validateFragment(`particles-${mode}-add${additive}-ground${ground}`, assembleFragment(material.fragmentShader, {},
+			Object.entries(material.defines).map(([key, value]) => `${key} ${value}`)));
+		material.dispose();
 	}
 
 	console.log(`\nGLSL validation: ${passed} passed, ${failures} failed`);

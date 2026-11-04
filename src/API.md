@@ -1,13 +1,20 @@
-# ThreeForge Engine v2.6.0 — справочник API
+# ThreeForge Engine — справочник API
 
 Единый **ESM-модуль** для **three.js r186** (единственный импорт — `three`, других зависимостей нет).
 Файл: `threeforge-v2_6_0.js`. Все системы **опциональны**: подключайте только то, что нужно.
 
-**Экспортов: 186** — 40 классов, 49 функций, 39 GLSL-чанков, 58 констант/пресетов.
+**Экспортов: 194** — 42 класса, 50 функций, 43 GLSL-чанка, 59 констант/пресетов.
 
 > **v2.7 Shadow Overhaul**: каскады 1–4 (`setSunCascadeCount`), тиры PCF и soft-режим
 > (`setShadowQuality`), пресеты (`applyShadowQuality`), лунные тени, бюджет обновлений
 > `LightManager`, отладочный `SunShadowHelper`. Дефолты совпадают с v2.6 — см. [CHANGELOG.md](CHANGELOG.md).
+
+> **v3.0 Terrain, Water, Sky**: рантайм-правки высот (`Terrain.editHeight`), сеточный
+> heightfield-коллайдер (`TerrainHeightfield`, `PhysicsWorld.setHeightfieldGrid`),
+> splat-карты покрытий (`createTerrainSplatmap`, `TF_TERRAIN_SPLAT_GLSL`), planar-отражение
+> (`PlanarReflection`, `TF_WATER_REFLECTION_GLSL`) и depth-based преломление воды,
+> Preetham-атмосфера (`TF_ATMOSPHERE_GLSL`), фазы луны и тени облаков
+> (`TF_CLOUD_DENSITY_GLSL`). Все фичи **нейтральны по умолчанию (off)** — см. [CHANGELOG.md](CHANGELOG.md).
 
 > **v2.8 Gameplay Kit**: стилизованный toon-материал с rim (`createStylizedMaterial`),
 > FP-контроллер (`FirstPersonController`), вьюмодель (`ViewModel`), рассеивание пропсов
@@ -91,13 +98,14 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 1: ядро** (3): `Engine`, `InstancedBatcher`, `CullGroup`
 - **часть 1.5: свет и тени** (17): `SunLight`, `SunLightShadow`, `PointLight`, `SunCycle`, `SUN_CASCADE_COUNT`, `SUN_CASCADE_FADE`, `getSunCascadeCount`, `setSunCascadeCount`, `getShadowQuality`, `setShadowQuality`, `SHADOW_QUALITY_PRESETS`, `SHADOW_QUALITY_ORDER`, `applyShadowQuality`, `SunShadowHelper`, `installSunShadowPatch`, `TF_SUN_SHADOW_FN`, `TF_SHADOW_UNIFORMS`
 - **часть 1.55: гигиена шейдерных патчей** (4): `tfAddProgramCacheKey`, `tfRecordPatch`, `tfChainOnBeforeCompile`, `cloneMaterialPatched`
+- **часть 1.58: Gameplay Kit** (11): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`
 - **часть 1.6: источники света, LightManager, emissive** (14): `DirectionalLight`, `SpotLight`, `LightManager`, `LIGHT_FLICKER`, `tfFlickerValue`, `createLightRig`, `installEmissivePatch`, `applyEmissiveOptions`, `EmissiveManager`, `TF_EMISSIVE_GLSL`, `TF_EMISSIVE_TIME`, `createEmissiveTexture`, `createEmissiveMaterial`, `EMISSIVE_TEXTURE_KINDS`
 - **часть 1.75: туман** (5): `FogManager`, `installFogPatch`, `TF_FOG_GLSL`, `FOG_PRESETS`, `FOG_PRESET_ORDER`
 - **часть 1.9: частицы и погода** (41): `ParticleManager`, `ParticleField`, `ParticleSystem`, `WeatherManager`, `createParticleAtlas`, `createParticleMaterial`, `TFInstancedBufferGeometry`, `TF_TILE_PAD`, `TF_TILE_SCALE`, `TF_TILE_PAD_UV`, `TF_PARTICLES_GLSL_COMMON_VERT`, `TF_PARTICLES_SPRITE_VERT`, `TF_PARTICLES_STREAK_VERT`, `TF_PARTICLES_CPU_VERT`, `TF_PARTICLES_FRAG`, `TF_PSTRIDE`, `TF_P_POS`, `TF_P_VEL`, `TF_P_AGE`, `TF_P_INVLIFE`, `TF_P_SIZE0`, `TF_P_SIZE1`, `TF_P_ROT0`, `TF_P_ROTV`, `TF_P_C0`, `TF_P_C1`, `TF_P_ALPHA`, `TF_P_FADEIN`, `TF_P_DRAG`, `TF_P_GSCALE`, `TF_P_TILE`, `TF_P_STRETCH`, `TF_P_WINDF`, `TF_P_TURBA`, `TF_P_TURBF`, `TF_QUALITY_MUL`, `TF_QUALITY_ORDER`, `TF_QUALITY_TIERS`, `WEATHER_MODES`, `WEATHER_ORDER`, `defaultFogUniforms`
-- **часть 2: шум, террейн, физика, ввод, звук** (17): `createPRNG`, `SimplexNoise`, `fbm`, `SIMPLEX_GRAD3`, `SIMPLEX_F2`, `SIMPLEX_G2`, `Terrain`, `TERRAIN_SAND`, `TERRAIN_SNOW`, `TERRAIN_ROCK`, `TERRAIN_GRASS_A`, `TERRAIN_GRASS_B`, `RigidBody`, `SpatialHashGrid`, `PhysicsWorld`, `InputManager`, `AudioManager`
+- **часть 2: шум, террейн, физика, ввод, звук** (18): `createPRNG`, `SimplexNoise`, `fbm`, `SIMPLEX_GRAD3`, `SIMPLEX_F2`, `SIMPLEX_G2`, `Terrain`, `TerrainHeightfield`, `TERRAIN_SAND`, `TERRAIN_SNOW`, `TERRAIN_ROCK`, `TERRAIN_GRASS_A`, `TERRAIN_GRASS_B`, `RigidBody`, `SpatialHashGrid`, `PhysicsWorld`, `InputManager`, `AudioManager`
 - **часть 3: продвинутый рендеринг** (33): `TF_FS_VERT`, `TF_AO_FRAG`, `TF_AO_BLUR_FRAG`, `TF_COMPOSITE_FRAG`, `TF_DEBUG_FRAG`, `TF_FXAA_FRAG`, `TF_NORMAL_VERT`, `TF_NORMAL_FRAG`, `PostPipeline`, `TF_VELOCITY_VERT`, `TF_VELOCITY_FRAG`, `TF_TAA_RESOLVE_FRAG`, `TF_TAA_BLIT_FRAG`, `TF_VELOCITY_LAYER`, `tfHalton`, `TF_RAYS_BRIGHT_FRAG`, `TF_RAYS_BLUR_FRAG`, `TF_FINAL_FRAG`, `TF_BLOOM_BRIGHT_FRAG`, `TF_BLOOM_BLUR_FRAG`, `TF_DITHER_PARS_GLSL`, `TF_DITHER_MAIN_GLSL`, `installDitherLODPatch`, `LODGroup`, `computeWorldSphere`, `CullBVH`, `SceneCuller`, `OcclusionCuller`, `MeshBVH`, `raycastMesh`, `StaticBatcher`, `buildTerrainWorkerSource`, `TerrainStreamer`
-- **часть 4: игровой террейн** (33): `TERRAIN_TEXTURE_KINDS`, `TF_TERRAIN_TEX_STYLE`, `createTerrainTexture`, `createTerrainNormalMap`, `createTerrainTextureSet`, `tfNormalMapFromHeight`, `TF_TERRAIN_DETAIL_GLSL`, `TF_TERRAIN_DETAIL_VERT`, `TF_TERRAIN_DETAIL_COLOR`, `TF_TERRAIN_DETAIL_ROUGH`, `TF_TERRAIN_DETAIL_NORMAL`, `createTerrainDetailUniforms`, `installTerrainDetailPatch`, `createTerrainMaterial`, `TF_SWAY_TIME`, `TF_SWAY_GLSL`, `TF_SWAY_VERT`, `installSwayPatch`, `createTreeGeometry`, `createRockGeometry`, `createBushGeometry`, `createGrassGeometry`, `createDetailMaterial`, `TF_DETAIL_DEFAULTS`, `TF_DETAIL_TYPES`, `TerrainDetailManager`, `TF_WATER_WAVES_GLSL`, `TF_WATER_VERT`, `TF_WATER_FRAG`, `TF_WATER_DEFAULT_WAVES`, `createShoreHeightTexture`, `WaterSurface`, `createTerrainSystem`
-- **часть 5: небо** (8): `TF_SKY_VERT`, `TF_SKY_FRAG`, `SkyDome`, `TF_CLOUD_WRAP`, `TF_CLOUD_VERT`, `TF_CLOUD_FRAG`, `CloudLayer`, `createSkySystem`
+- **часть 4: игровой террейн** (37): `TERRAIN_TEXTURE_KINDS`, `TF_TERRAIN_TEX_STYLE`, `createTerrainTexture`, `createTerrainNormalMap`, `createTerrainTextureSet`, `createTerrainSplatmap`, `tfNormalMapFromHeight`, `TF_TERRAIN_DETAIL_GLSL`, `TF_TERRAIN_DETAIL_VERT`, `TF_TERRAIN_SPLAT_GLSL`, `TF_TERRAIN_DETAIL_COLOR`, `TF_TERRAIN_DETAIL_ROUGH`, `TF_TERRAIN_DETAIL_NORMAL`, `createTerrainDetailUniforms`, `installTerrainDetailPatch`, `createTerrainMaterial`, `TF_SWAY_TIME`, `TF_SWAY_GLSL`, `TF_SWAY_VERT`, `installSwayPatch`, `createTreeGeometry`, `createRockGeometry`, `createBushGeometry`, `createGrassGeometry`, `createDetailMaterial`, `TF_DETAIL_DEFAULTS`, `TF_DETAIL_TYPES`, `TerrainDetailManager`, `TF_WATER_WAVES_GLSL`, `TF_WATER_REFLECTION_GLSL`, `TF_WATER_VERT`, `TF_WATER_FRAG`, `TF_WATER_DEFAULT_WAVES`, `createShoreHeightTexture`, `WaterSurface`, `PlanarReflection`, `createTerrainSystem`
+- **часть 5: небо** (10): `TF_SKY_VERT`, `TF_SKY_FRAG`, `TF_ATMOSPHERE_GLSL`, `SkyDome`, `TF_CLOUD_WRAP`, `TF_CLOUD_VERT`, `TF_CLOUD_FRAG`, `TF_CLOUD_DENSITY_GLSL`, `CloudLayer`, `createSkySystem`
 
 ## Часть 1: ядро
 
@@ -308,9 +316,11 @@ SunCycle — директор времени суток. Считает поло
 | `fogColor` | `null` | — |
 | `skyUniforms` | `null` | — |
 | `waterUniforms` | `null` | — |
+| `moonPhase` | `null` | Фиксированная фаза луны `0..1` (`0`/`1` — новолуние, `0.5` — полнолуние). `null` — фаза считается из `moonPeriod`. |
+| `moonPeriod` | `29.53` | Период смены фаз луны, сутки (> 0). |
 | `lights` | — | часть 1.6: LightManager (или любой объект с setDayFactor) |
 
-**Поля состояния (читаются после update):** `dayFactor`, `nightFactor`, `sunsetFactor`, `sunIntensity`, `hemiIntensity`, `moonIntensity`, `elevation`, **v2.7:** `shadowFactor` (0 ночь → 1 день; пишется в `sun.shadow.intensity`), `moonShadowFactor` (наоборот).
+**Поля состояния (читаются после update):** `dayFactor`, `nightFactor`, `sunsetFactor`, `sunIntensity`, `hemiIntensity`, `moonIntensity`, `elevation`, **v2.7:** `shadowFactor` (0 ночь → 1 день; пишется в `sun.shadow.intensity`), `moonShadowFactor` (наоборот), **v3.0:** `moonPhase` (0..1), `moonPhaseAngle` (та же фаза в радианах, `moonPhase * 2π` — для терминатора луны в `SkyDome`).
 
 **Методы:**
 
@@ -439,7 +449,7 @@ SunCycle — директор времени суток. Считает поло
 ### FirstPersonController
 
 Walker от первого лица: pointer-lock обзор, WASD, спринт, прыжок, гравитация, опора на
-`groundFn`/`terrain.heightAt`, head-bob. Без `document`/`input` — чистая кинематика (тестируется headless).
+`groundFn`/`terrain.height`, head-bob. Без `document`/`input` — чистая кинематика (тестируется headless).
 
 ```js
 const input = new InputManager(renderer.domElement);
@@ -812,6 +822,8 @@ FogManager — система Engine (update(dt)). Связи (всё опцио
 | `responseTime` | `0.9` | предел camera.far |
 | `adaptiveFar` | `true` | — |
 | `inscatterBoost` | `1` | художественный множитель инсаттеринга солнца в тумане (золотая дымка против солнца «как в жизни» на закате/рассвете, но сильнее) |
+| `enabled` | `true` | Общий туман материалов, неба и облаков. Менять через `setEnabled()`. |
+| `distanceScale` | `1` | Масштаб near/far и обратный масштаб density/heightDensity; конечное число >0. Подводные расстояния сохраняются. |
 | `scene` | `null` | — |
 | `camera` | `null` | — |
 | `sunCycle` | `null` | — |
@@ -828,6 +840,8 @@ FogManager — система Engine (update(dt)). Связи (всё опцио
 | `get presetLabel()` |  |
 | `get isUnderwater()` |  |
 | `setShaderColorSpace(mode)` | (униформы перезаписываются каждый _commit). |
+| `setEnabled(value)` | Включить/выключить туман и вуаль горизонта без изменения пресета. Возвращает `this`. |
+| `setDistanceScale(value)` | Масштаб атмосферы под размеры мира; применяет сразу, возвращает `this`. Некорректное значение — `RangeError`. |
 | `setPreset(name, immediate = false)` |  |
 | `cyclePreset()` |  |
 | `update(dt)` |  |
@@ -860,7 +874,7 @@ installFogPatch — единый туман в стандартных матер
 
 ## Часть 1.9: частицы и погода
 
-> ThreeForge Engine — часть 1.9: частицы (GPU-поля, CPU-пул, менеджер, погода) Подсистема частиц для ОГРОМНЫХ количеств — два дополняющих друг друга пути: 1. ParticleField — GPU-поле (погода: дождь/снег). Вся анимация считается в вершинном шейдере из статических seed-атрибутов и uTime: позиция частицы — «виртуальная» точка в мире, завёрнутая (mod) в бокс вокруг камеры. Стоимость на CPU — НОЛЬ байт аплоадов и ~6 униформ на кадр; десятки тысяч частиц (30k+) в одном draw call. Время заворачивается по осям отдельно (период = box/|v|), поэтому float32-точность не деградирует часами. Интенсивность/бокс/ветер — униформы: переключение погоды и кроссфейды БЕЗ рекомпиляции шейдеров и без рывков. 2.…
+> GPU-поля используют статические seed-атрибуты и интегралы перемещения в uniforms: изменение ветра/скорости не переносит частицы скачком. CPU-пул обслуживает эмиттеры и брызги. Карта поверхности опциональна.
 
 ### ParticleManager
 
@@ -902,7 +916,7 @@ ParticleManager — система Engine (fixedUpdate: симуляция CPU-�
 
 *строка 3399*
 
-ParticleField — GPU-поле (погода и любые «фоновые» частицы). Статические seed-атрибуты заполняются один раз (детерминированный PRNG — миры воспроизводимы); каждый кадр менеджер пишет только uTime/uCenter/uWind. setIntensity/setBudget/setBox — униформы и instanceCount, без реаллокаций. Прогрев: первые 2 тика mesh виден даже при нулевой интенсивности — программа компилируется на старте (instanceCount может быть 0 — draw call остаётся «пустым», но шейдеры собираются).
+ParticleField — GPU-поле со статическими seed-атрибутами. Менеджер обновляет время, мировую позицию камеры и интегралы перемещения; standalone-поле делает это через `update(dt, camera)`. `configure`, `setIntensity`, `setBudget`, `setBox` сохраняют материал и буферы. Изменение размера бокса перераспределяет частицы; погода использует фиксированный объём.
 
 **`new ParticleField(options)`**
 
@@ -927,13 +941,18 @@ ParticleField — GPU-поле (погода и любые «фоновые» ч
 | `edgeFade` | — | — |
 | `box` | — | — |
 | `parent` | — | — |
+| `flutter` | `0` | Покачивание плоскости снежинки, 0..1. |
+| `rotation` | `1` | Множитель вращения спрайта. |
+| `nearFade` | `0` | Радиус затухания у камеры, м; 0 отключает. |
+| `exposure` | `0` | Добавка к длине streak: скорость × экспозиция (с). |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
+| `configure(options)` | Частичные `fall`, `opacity`, `color`, `size`, `sway`, `flutter`, `rotation`, `nearFade`, `exposure`. |
 | `setIntensity(v)` |  |
-| `setBudget(n)` | Бюджет (до множителя качества) — погода масштабирует его по видимости. |
+| `setBudget(n)` | Бюджет до множителя качества, ограниченный capacity. |
 | `setBox(x, y, z)` |  |
 | `update(dt, camera = null)` | ручное обновление standalone-поля (без ParticleManager): |
 | `dispose()` |  |
@@ -978,7 +997,7 @@ ParticleSystem — CPU-пул частиц (один draw call на систем
 
 *extends `EventDispatcher`; строка 3992*
 
-WeatherManager — погода как игровая система (часть 1.9). Режимы: clear/rain/snow/storm (цикл — клавиша R в игре). Интенсивности сглаживаются экспоненциально (~1.1 с) и уходят в униформу uIntensity — кроссфейд дождь↔снег↔ясно без рекомпиляций и попов. Ветер: медленно дрейфующее направление + порывы (две синусоиды) — пишет в общий uWind ParticleManager (наклон капель, занос снега, снос дыма/искр синхронны). Экономия: размеры wrap-боксов следуют за видимостью тумана (FogManager. visibility) — частицы НЕ спавнятся дальше стены тумана; бюджет полей масштабируется той же видимостью. Под водой…
+WeatherManager — режимы clear/rain/snow/storm, плавные переходы, общий ветер для GPU- и CPU-частиц. Интенсивность управляет плотностью осадков; прозрачность настраивается отдельно. Дождь — ориентированные по скорости тонкие следы, снег — спрайты с разбросом размера, скорости, вращением и дрейфом. Под водой осадки и эмиттер брызг отключаются. Регистрируйте погоду перед ParticleManager: `engine.addSystem(weather, -1)`.
 
 **`new WeatherManager(options)`**
 
@@ -992,13 +1011,50 @@ WeatherManager — погода как игровая система (часть
 | `terrain` | `null` | — |
 | `skyUniforms` | `null` | — |
 | `lightning` | `null` | — |
-| `splashSystem` | `null` | DirectionalLight (intensity=0 на старте) |
-| `mode` | `'clear', true` | — |
+| `splashSystem` | `null` | Внешний ParticleSystem для брызг; погода не уничтожает его. |
+| `mode` | `'clear'` | Начальный режим. |
+| `groundFn` | `null` | Высота видимой поверхности; при отсутствии используется `terrain.height`. |
+| `splashes` | `false` | Создать собственный CPU-пул брызг (512 частиц), если нет `splashSystem`. |
+
+Конструктор также принимает все параметры `configure(options)`:
+
+| Параметр | По умолчанию | Диапазон / единицы |
+|---|---|---|
+| `intensity` | `1` | 0..1; rain дополнительно ×0.85, storm/snow ×1 |
+| `transition` | `1.1` | 0..60 с, постоянная экспоненциального перехода; 0 — сразу |
+| `wind.speed` | `null` | 0..60 м/с; null — по погоде |
+| `wind.direction` | `null` | Градусы: 0 — +X, 90 — +Z; null — автоматический дрейф |
+| `wind.gusts` | `0.35` | 0..1, амплитуда порывов; 0 — постоянная скорость |
+| `rain.density`, `snow.density` | `0.028`, `0.045` | 0..1 частиц/м³, ограничено capacity и качеством |
+| `rain.speed`, `snow.speed` | `18`, `1.15` | 0..80 м/с, индивидуальный разброс ±25% |
+| `rain.opacity`, `snow.opacity` | `0.55`, `0.9` | 0..1 |
+| `rain.radius`, `snow.radius` | `45`, `35` | 5..100 м, половина ширины/глубины бокса |
+| `rain.height`, `snow.height` | `40`, `32` | 5..100 м, полная высота бокса |
+| `rain.width` | `0.045` | 0.001..1 м |
+| `rain.length` | `0.55` | 0..10 м, базовая длина следа |
+| `rain.exposure` | `0.018` | 0..0.1 с, добавка к длине от скорости |
+| `snow.size` | `[0.08, 0.24]` | Два размера, 0.005..2 м |
+| `snow.sway`, `snow.frequency` | `0.65`, `0.9` | 0..5 м и 0..10 рад/с |
+| `snow.flutter` | `0.75` | 0..1, покачивание плоскости |
+| `splashRate` | `150` | 0..1000 частиц/с при rain=1; требует пул и groundFn/terrain |
+
+`configure` меняет только переданные параметры, ограничивает числа допустимым диапазоном,
+игнорирует NaN/Infinity. `getSettings()` возвращает независимую копию.
+Брызги рассеяны около камеры по поверхности суши; это статистический эффект, не
+индивидуальные столкновения GPU-капель. Опциональная карта высот 64×64 обновляется
+раз в 0.25 с или при перемещении камеры на 2 м и отсекает дождь/снег ниже земли/воды.
+Это приближение высотной поверхности, без накопления снега и геометрии навесов.
+Для фасада мира передавайте `(x,z) => world.groundHeight(x,z)`; `setGround(null)`
+отключает отсечение и появление новых брызг. Размеры бокса/плотность меняют бюджет
+без пересоздания буферов. Экспорты и CPU-пул совместимы с прежними вызовами.
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
+| `configure(options)` | Частично настроить осадки и ветер; возвращает this. |
+| `getSettings()` | Копия текущей конфигурации. |
+| `setGround(groundFn)` | Заменить функцию поверхности или отключить через null. |
 | `get modeLabel()` |  |
 | `setMode(name, immediate = false)` |  |
 | `cycleMode()` |  |
@@ -1117,18 +1173,48 @@ Terrain — процедурный высотный ландшафт: height(x,z
 | `waterLevel` | `-6` | — |
 | `seed` | `0` | — |
 | `palette` | — | переопределение палитры числами [r,g,b] (линейные): { sand, snow, rock, grassA, grassB } |
+| `editCellSize` | `1` | v3.0 (T1): размер ячейки sparse-сетки рантайм-правок высот (мировые единицы, > 0). |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `height(x, z)` | Базовый fbm + примесь «хребтов» (ridge noise). |
+| `height(x, z)` | Базовый fbm + примесь «хребтов» (ridge noise). При наличии правок возвращает базовую высоту + `getEditDelta(x, z)`. |
 | `normal(x, z, out, eps = 0.5)` | Нормаль поверхности центральными разностями (eps — шаг выборки). |
+| `editHeight(x, z, radius, amount, mode = 'raise')` | v3.0 (T1): радиальная кисть правки высот. `mode` — `'raise'` \| `'lower'` \| `'flatten'` \| `'smooth'`; для raise/lower `amount` — величина, для flatten/smooth — сила `0..1`. Правки хранятся sparse-сеткой `editCellSize` и плавно интерполируются. Возвращает `this`. |
+| `getEditDelta(x, z)` | v3.0 (T1): билинейная дельта высоты из sparse-сетки правок (`0`, если правок нет). |
+| `clearEdits()` | v3.0 (T1): очистить все рантайм-правки — возврат к bit-for-bit базовому рельефу. Возвращает `this`. |
 | `buildChunkArrays(chunkX, chunkZ, size, segments = 24, options = null)` | buildChunkGeometry (тот же порядок float-операций). |
 | `buildChunkGeometry(chunkX, chunkZ, size, segments = 24, options = null)` | options.skirt добавляет юбку для LOD-стыков). |
 | `scatter(chunkX, chunkZ, size, count = 512)` | Возвращает массив {type: |
 
 *Приватные (`_…`, не часть публичного контракта): 2 — `_terrainColorRGB`, `_terrainColor`*
+
+### TerrainHeightfield
+
+*строка 6492*
+
+Сеточный кэш высот для физики (v3.0, T2). Источник — функция `height(x, z)`; значения сэмплируются лениво в узлах сетки `cellSize` и интерполируются билинейно. `refreshRegion()` перечитывает кэш в мировом прямоугольнике после правок террейна, `clear()` сбрасывает кэш целиком. Используется как коллайдер: `PhysicsWorld.setHeightfieldGrid(collider)`.
+
+**`new TerrainHeightfield(options)`**
+
+| Опция | По умолчанию | Описание |
+|---|---|---|
+| `cellSize` | `8` | шаг кэш-сетки, мировые единицы (> 0) |
+| `source` | `null` | функция `height(x, z)`; при передаче сразу вызывает `setSource(source, options)` |
+
+**Методы:**
+
+| Сигнатура | Описание |
+|---|---|
+| `setSource(fn, options = {})` | Задать функцию высот (и опционально `cellSize`); сбрасывает кэш. Возвращает `this`. |
+| `height(x, z)` | Билинейная высота из кэш-сетки; пропуски досэмплируются лениво. Без источника — `0` (однократный warning). |
+| `refreshRegion(minX, minZ, maxX, maxZ)` | Перечитать кэш в мировом прямоугольнике (после правок). Возвращает `this`. |
+| `clear()` | Полный сброс кэша; следующий `height()` снова сэмплирует источник. Возвращает `this`. |
+
+**Поля:** `cellSize`, `source`, `bounds` (последний прямоугольник `refreshRegion` или `null`).
+
+*Приватные (`_…`, не часть публичного контракта): 1 — `_sample`*
 
 ### RigidBody
 
@@ -1206,6 +1292,7 @@ Terrain — процедурный высотный ландшафт: height(x,z
 | `addBody(options)` |  |
 | `removeBody(body)` |  |
 | `setHeightfield(fn)` |  |
+| `setHeightfieldGrid(collider)` | v3.0 (T2): сеточный heightfield-коллайдер — `TerrainHeightfield` или объект с `height(x, z)` (можно передать и функцию). При наличии grid имеет приоритет над `setHeightfield`; `null` — вернуться к heightfield-функции. Возвращает `this`. |
 | `step(dt)` |  |
 | `raycast(origin, direction, maxDistance = Infinity, out = null)` | Ближайшее попадание луча по телам (сферы — точно, боксы — по AABB). |
 | `explode(position, radius, strength)` | Радиальный импульс: |
@@ -1217,7 +1304,7 @@ Terrain — процедурный высотный ландшафт: height(x,z
 
 *extends `EventDispatcher`; строка 5255*
 
-скретч consumeMouseDelta()
+Клавиатура, мышь и геймпад с общими привязками действий.
 
 **Конструктор:** `new InputManager(domElement = null)`
 
@@ -1227,16 +1314,16 @@ Terrain — процедурный высотный ландшафт: height(x,z
 |---|---|
 | `connect()` |  |
 | `disconnect()` |  |
-| `bind(action, ...codes)` |  |
+| `bind(action, ...codes)` | Добавить к действию коды клавиш, `MouseN` или `GamepadN` (индекс кнопки с нуля). |
 | `bindAxis(axis, negativeCode, positiveCode, gamepadAxis = null)` |  |
-| `isDown(action)` |  |
-| `isPressed(action)` |  |
-| `isReleased(action)` |  |
+| `isDown(action)` | Удерживается хотя бы одна из привязанных кнопок. |
+| `isPressed(action)` | Есть нажатие привязанной кнопки в текущем кадре. |
+| `isReleased(action)` | Есть отпускание привязанной кнопки в текущем кадре. |
 | `axis(name)` | Ось: |
 | `isKeyDown(code)` |  |
 | `setEnabled(value)` | Включить/выключить обработку ввода. |
 | `consumeMouseDelta(out = _inputMouseDelta)` | Накопленное движение мыши за кадр (dx, dy) с обнулением. |
-| `gamepad()` |  |
+| `gamepad()` | Выбранный подключённый контроллер или `null`; один опрос Gamepad API за кадр. |
 | `lockPointer()` |  |
 | `unlockPointer()` |  |
 | `endFrame()` | Вызывается игрой в конце кадра: |
@@ -1245,6 +1332,27 @@ Terrain — процедурный высотный ландшафт: height(x,z
 *Приватные (`_…`, не часть публичного контракта): 9 — `_onKeyDown`, `_onKeyUp`, `_onMouseMove`, `_onMouseDown`, `_onMouseUp`, `_onWheel`, `_onLockChange`, `_resetState`, `_onBlur`*
 
 **События** (`EventDispatcher`): `keydown`, `keyup`, `click`, `pointerlockchange`, `blur`
+
+`gamepadIndex = null` (по умолчанию) выбирает первый подключённый контроллер.
+Число задаёт слот в `navigator.getGamepads()`; если выбранный контроллер отключён,
+возвращается `null`, его кнопки отпускаются. Выбор применяется при следующем опросе.
+Кнопки читаются по `GamepadButton.pressed`, оси сохраняют `gamepadDeadzone = 0.18`.
+`setEnabled(false)`, blur и `disconnect()` очищают состояние геймпада;
+при выключенном вводе кнопки и оси не активны.
+
+```js
+input.bind('jump', 'Space', 'Gamepad0');
+input.bind('fire', 'Mouse0', 'Gamepad7');
+// Каждый кадр, после чтения действий:
+if (input.isPressed('jump')) player.jump();
+input.endFrame();
+```
+
+До `endFrame()` повторные чтения переходов кнопок геймпада стабильны. Вызывайте
+`endFrame()` каждый кадр, даже когда действия не читались. Для кнопок геймпада
+используется опрос; DOM-события `keydown`/`keyup`/`click` не генерируются.
+`isPressed`/`isReleased` описывают переходы отдельных привязок: отпускание кнопки
+геймпада видно, даже если другая привязанная клавиша ещё удерживается.
 
 ### AudioManager
 
@@ -1315,6 +1423,10 @@ fbm — фрактальный шум (сумма октав с нормиров
 
 Постпроцессинг поверх `renderer`: SSAO, TAA + motion vectors, god-rays, bloom, FXAA, финальный composite. Подключение — `post.attach(engine)` (устанавливает `engine.renderOverride`, fog → linear, `info.autoReset=false`).
 
+Цветовой тракт, единицы света, ограничения HDR/LDR и эталонная сцена:
+[LIGHTING.md](LIGHTING.md). `grade` применяется также без FXAA/TAA/god-rays;
+нейтральный grade сохраняет короткий маршрут без дополнительного прохода.
+
 **`new PostPipeline(options)`**
 
 | Опция | По умолчанию | Описание |
@@ -1329,7 +1441,7 @@ fbm — фрактальный шум (сумма октав с нормиров
 | `ao` | `{}` | SSAO: `{enabled, samples, resolutionScale, radius, bias, rangeCheck, intensity, power, fadeEnd, strength, blurSharpness, ambientShare, lights}`. v2.9: дефолты контактные (`radius 0.5, bias 0.03, rangeCheck 1.0, intensity 1.15, power 1.6`); `lights = {hemi, sun, moon}` — живые источники для доли ambient (см. ниже); `ambientShare` (0.6) — доля без привязки. |
 | `debug` | `'none'` | 'none' \| 'ao' \| 'depth' \| 'normals' |
 | `profile` | `false` | — |
-| `hdr` | `false` | — |
+| `hdr` | автоматически | Float-RT при доступности; `false` — LDR с потерей значений выше 1 до tone mapping. |
 | `enabled` | `true` | FogManager (для linear-режима) |
 | `renderer` | — | — |
 | `scene` | — | options.scene/camera без значения давали undefined, а все guards ниже проверяют `!== null`/`=== null` |
@@ -1640,6 +1752,8 @@ Frustum-куллинг объектов сцены через `CullBVH`: у до
 | `height(x, z)` | для физики/спавна. |
 | `getChunkAt(x, z)` | Гото́вый чанк, накрывающий мировую точку (x, z), либо undefined. |
 | `chunkIndexAt(x, z)` | Индексы чанка, накрывающего мировую точку. |
+| `markDirty(cx, cz)` | v3.0 (T1): пометить чанк затронутым рантайм-правкой. Пока чанк в dirty-списке, воркерные результаты для него отбрасываются, сборка идёт sync-путём (воркеры не видят `Terrain._edits`). Возвращает `this`. |
+| `rebuildEdited()` | v3.0 (T1): синхронно пересобрать все помеченные `markDirty` чанки на main-thread. Возвращает `this`. |
 | `forceRebuildAll()` |  |
 | `dispose()` |  |
 
@@ -1701,6 +1815,28 @@ height: Float32Array size*size в [0,1]; strength — глубина микро�
 | `TERRAIN_TEXTURE_KINDS` | `['grass', 'rock', 'snow', 'sand', 'dirt', 'gravel']` | — |
 | `TF_TERRAIN_TEX_STYLE` | ключи: `grass`, `rock`, `snow`, `sand`, `dirt`, `gravel` | albedoA/albedoB — градиент полноцветного режима (sRGB, как у palette Terrain). |
 
+### createTerrainSplatmap(terrain, chunkX = 0, chunkZ = 0, size = 128, opts = {})
+
+*строка 11493*
+
+Сплат-карта чанка террейна (v3.0, T3): `DataTexture` RGBA с весами покрытий `[grass, rock, sand, dirt]` (сумма нормирована к 1). Распределение — по высоте и наклону (песок у воды, камень на склонах/высоте) с шумовыми пятнами земли. Раскопки: `|terrain.getEditDelta(x,z)| > eps` форсирует `dirt` (голая почва). Используется в `createTerrainMaterial({ splatmap })` / `installTerrainDetailPatch(material, { splatmap })`.
+
+| Аргумент / опция | По умолчанию | Описание |
+|---|---|---|
+| `terrain` | — | `Terrain` с методом `height(x, z)` (обязателен) |
+| `chunkX`, `chunkZ` | `0`, `0` | индекс чанка (конечные числа) |
+| `size` | `128` | сторона текстуры, ≥ 8 |
+| `opts.chunkSize` | `64` | размер чанка в мировых единицах (> 0) |
+| `opts.seed` | `terrain.seed + 7919` | seed шума распределения |
+| `opts.eps` | `1e-3` | порог `abs(getEditDelta)`, выше которого форсируется dirt |
+| `opts.anisotropy` | `4` | анизотропия текстуры |
+| `opts.sandEdge` | `waterLevel + 1.5` | граница песка по высоте |
+| `opts.slopeRock` | `0.16` | наклон, с которого начинается камень |
+| `opts.waterLevel` | `terrain.waterLevel` | уровень воды для полосы песка |
+| `opts.amplitude` | `abs(terrain.amplitude)` | амплитуда для высотных зон камня |
+
+Возвращает `THREE.DataTexture` (`name = 'tfTerrainSplatmap'`, `userData.tfTerrainSplatmap = true`, `chunkX/chunkZ/chunkSize/size/eps`).
+
 *4.2 материал террейна с детализацией*
 
 ### createTerrainDetailUniforms(options = {})
@@ -1716,8 +1852,16 @@ height: Float32Array size*size в [0,1]; strength — глубина микро�
 ```
 Патч детализации для MeshStandard/PhysicalMaterial (и других материалов с
 чанками map/roughness/normal — проверяется наличие тегов, иначе warning).
+options.splatmap вставляет splat-слой [grass, rock, sand, dirt] поверх
+процедурных весов; options.cloudShadows добавляет тени облаков на террейне.
 @param {THREE.Material} material
-@param {object} [options] те же поля, что у createTerrainDetailUniforms.
+@param {object} [options] те же поля, что у createTerrainDetailUniforms, плюс:
+@param {THREE.DataTexture|{texture:THREE.DataTexture, chunkSize?:number,
+  strength?:number, tiling?:number, dirtStrength?:number, soilColor?:number[],
+  jitter?:number}} [options.splatmap] сплат-карта покрытий (v3.0, T3).
+@param {boolean|{enabled?:boolean, strength?:number, scale?:number,
+  dir?:THREE.Vector3|number[], uniforms?:object, cloudLayer?:object}}
+  [options.cloudShadows] тени облаков на террейне (v3.0, S3; по умолчанию off).
 @returns {THREE.Material} тот же материал (патчуется на месте).
 ```
 
@@ -1748,9 +1892,18 @@ undefined/true — сгенерировать процедурно; false — м
 @param {boolean} [options.sunShadow=true] установить installSunShadowPatch (CSM).
 @param {object} [options.blend] {sandEdge, slopeRock, snowStart, snowEnd} —
 ручные пороги бленда (иначе из terrain).
+@param {THREE.DataTexture|{texture:THREE.DataTexture, chunkSize?:number,
+  strength?:number, tiling?:number, dirtStrength?:number}} [options.splatmap]
+RGBA-карта [grass, rock, sand, dirt] из createTerrainSplatmap (v3.0, T3).
+@param {boolean|{enabled?:boolean, strength?:number, scale?:number,
+  dir?:THREE.Vector3|number[], uniforms?:object, cloudLayer?:object}}
+  [options.cloudShadows] тени облаков на террейне (v3.0, S3; по умолчанию off).
+@param {object} [options.cloudLayer] CloudLayer (или {uniforms}) — источник
+живых униформ облаков для теней (uWindOff/uCloudParams/uCloudParams2).
 Плюс стандартные поля MeshStandardMaterial: color, roughness, metalness,
 side, flatShading, dithering, vertexColors.
-@returns {THREE.MeshStandardMaterial} material.tfTerrain — API рантайм-правок.
+@returns {THREE.MeshStandardMaterial} material.tfTerrain — API рантайм-правок
+(включая cloudShadows.uniforms/setCloudShadow при включённых тенях).
 ```
 
 #### GLSL-чанки (шейдерный код)
@@ -1759,6 +1912,7 @@ side, flatShading, dithering, vertexColors.
 |---|---|---|
 | `TF_TERRAIN_DETAIL_GLSL` | GLSL, ~2 КБ | 4.2 — Материал террейна с детализацией. installTerrainDetailPatch патчует MeshStandard/PhysicalMaterial: - вершинный шейдер отдаёт мировую позицию и мировую… |
 | `TF_TERRAIN_DETAIL_VERT` | GLSL, ~1 КБ | террейна — только трансляция). |
+| `TF_TERRAIN_SPLAT_GLSL` | GLSL | v3.0 (T3): splat-слой — выборка RGBA-карты `[grass, rock, sand, dirt]` и её смешивание с процедурными весами (dirt форсируется раскопками). |
 | `TF_TERRAIN_DETAIL_COLOR` | GLSL, ~1 КБ | последующие точки вставки (roughness, normal). |
 | `TF_TERRAIN_DETAIL_ROUGH` | GLSL, ~1 КБ | Точка 2 (после <roughnessmap_fragment>). |
 | `TF_TERRAIN_DETAIL_NORMAL` | GLSL, ~1 КБ | нужен); вырождение базы исключено выбором опорной оси по большей компоненте. |
@@ -1897,6 +2051,8 @@ side, flatShading, dithering, vertexColors.
 | `sunDir` | — | — |
 | `waves` | — | — |
 | `sunCycle` | — | — |
+| `reflection` | `false` | v3.0 (W1): planar-отражение. `true` \| `{ enabled=false, resolutionScale=0.5, clipBias=0.0, scene?, renderer? }` — при `enabled` создаёт `PlanarReflection`; scene/renderer включают авто-привязку. |
+| `refraction` | `false` | v3.0 (W2): depth-based преломление/поглощение. `true` \| `{ enabled=false, strength=0.02, underwaterTint=0x1a4a55, depthTexture?, post? }` — при привязке PostPipeline создаётся отдельный depth-prepass суши (без feedback loop framebuffer). |
 
 **Методы:**
 
@@ -1906,11 +2062,39 @@ side, flatShading, dithering, vertexColors.
 | `setLevel(y)` |  |
 | `bindSunCycle(cycle)` | Подключить SunCycle: |
 | `unbindSunCycle()` |  |
+| `attachReflection(scene, renderer)` | v3.0 (W1): включить planar-отражение — вешает `onBeforeRender` на воду и обновляет `uReflectionMap`. Без `reflection.enabled` — warning. Возвращает `this`. |
+| `bindPostPipeline(post)` | v3.0 (W2): зарегистрировать поверхность для отдельной глубины суши `post.refractionDepthRT.depthTexture`. Дополнительный проход существует только при привязанных refraction-поверхностях. Возвращает `this`. |
+| `setDepthTexture(texture)` | v3.0 (W2): прямая привязка depth-текстуры для преломления; `null` — выключить depth-based поглощение. Возвращает `this`. |
 | `setShoreHeightTexture(texture, rect)` | Береговая пена: |
 | `heightAt(x, z, t)` | Высота волн в мировой точке — JS-зеркало tfWaterH (тот же порядок ops). |
 | `isUnderwater(cameraOrY)` |  |
 | `update(dt)` | Кадровый тик (система Engine): |
 | `dispose()` |  |
+
+### PlanarReflection
+
+*строка 13296*
+
+Зеркальная камера + выделенный `WebGLRenderTarget` (v3.0, W1) — семантика three.js Reflector, но внутри движка, без addons. `attach(water, scene, renderer)` вешает `water.onBeforeRender` и обновляет `uReflectionMap`/`uReflectionMatrix`; `render()` обычно вызывает сам хук. Используется через `WaterSurface({ reflection: { enabled: true } })` или напрямую.
+
+**`new PlanarReflection(options)`**
+
+| Опция | По умолчанию | Описание |
+|---|---|---|
+| `resolutionScale` | `0.5` | масштаб RT относительно drawing-buffer (> 0; клампится к ≤ 1) |
+| `clipBias` | `0.0` | сдвиг плоскости отсечения (число) |
+
+**Методы:**
+
+| Сигнатура | Описание |
+|---|---|
+| `attach(water, scene, renderer)` | Привязать к `WaterSurface` (Mesh), сцене и рендереру: создаёт RT, синхронизирует униформы, вешает `onBeforeRender`. Возвращает `this`. |
+| `render(camera, time)` | Отрисовать отражение в RT; `false`, если камера под водой или нет renderer. |
+| `dispose()` | Освободить RT и снять хук. |
+
+**Поля:** `enabled`, `renderTarget`, `texture`, `textureMatrix`, `resolutionScale`, `clipBias`.
+
+*Приватные (`_…`, не часть публичного контракта): `_hook`, `_unhook`, `_syncUniforms`, `_allocateTarget`*
 
 ### createShoreHeightTexture(terrain, options = {})
 
@@ -1935,6 +2119,7 @@ Shore-карта высот для береговой пены: R = (height - le
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `TF_WATER_WAVES_GLSL` | GLSL, ~1 КБ | Общая часть вершинного и фрагментного шейдеров: волны + аналитическая нормаль. |
+| `TF_WATER_REFLECTION_GLSL` | GLSL | v3.0 (W1/W2): planar-отражение (`uReflectionMap`/`uReflectionMatrix`, френель) и depth-based преломление с `underwaterTint`; подключается только при `reflection`/`refraction`. |
 | `TF_WATER_VERT` | GLSL, ~1 КБ | — |
 | `TF_WATER_FRAG` | GLSL, ~3 КБ | — |
 
@@ -1961,8 +2146,20 @@ lodRings/workers/budgetMs/skirtCells/maxInFlight/workerTimeoutMs) ИЛИ
 Детали: details — false | объект опций TerrainDetailManager.
 Вода: water — false | объект опций WaterSurface (follow по умолчанию camera).
 autoPhysics — false отключает автопривязку heightfield (default true).
+Правки (v3.0, T1): edits — true | {enabled, cellSize}; включает
+system.editHeight/clearEdits (правки меняют Terrain, heightfield и splatmap).
+Коллизия (v3.0, T2): collision — 'heightfield' | {enabled, cellSize};
+строит TerrainHeightfield и цепляет PhysicsWorld.setHeightfieldGrid.
+Сплат (v3.0, T3): splatmap — true | {enabled, textureSize, seed, eps,
+sandEdge, slopeRock, waterLevel, amplitude, anisotropy, strength, tiling,
+dirtStrength, jitter, soilColor}; создаёт RGBA-карту [grass, rock, sand, dirt]
+и подмешивает её в материал террейна.
 Приоритеты систем Engine: priorityStreamer/priorityDetails/priorityWater.
-@returns {object} system — фасад (поля + методы, см. реализацию).
+@returns {object} system — фасад: group, terrain, streamer, material, details,
+water, textures, height(x,z)/groundHeight/normal/waterHeightAt, snapToGround,
+setFocus, bindPhysics/unbindPhysics, update, dispose.
+Доп. поля и методы при включённых опциях: editHeight/clearEdits (edits),
+heightfield/collision (collision), splatmap/splatmapTexture/refreshSplatmap (splatmap).
 ```
 
 ---
@@ -2005,6 +2202,7 @@ SkyDome — купол неба (система Engine: update(dt); меш дл�
 | `gradientStart` | `-0.05` | — |
 | `gradientEnd` | `0.55` | — |
 | `sunsetGlow` | `0.9` | — |
+| `sunset` | `{ enabled: false }` | Опциональные HDR-полосы заката: `{enabled, width=0.035, bandHeight=0.22, horizonColor=0xffdf32, horizonIntensity=3, bandColor=0xff160b, bandIntensity=1.4, zenithColor=0x343b62, strength=1, elevation=-0.02, range=0.12, azimuthPower=1}`. Высоты/окно солнца заданы через sin угла, не градусы. Пример и туман — [LIGHTING.md](LIGHTING.md). |
 | `belowDarken` | `0.32` | — |
 | `horizonVeil` | `1` | v2.9 (H1): сила горизонтальной вуали — сведения неба к цвету тумана у горизонта (непрерывность тумана на силуэте); применяется при `bindFog()`, `0` — вуаль выключена. |
 | `veilHeight` | `0.3` | v2.9 (H1): высота полосы вуали по `dir.y` (0.3 ≈ 17° над горизонтом). |
@@ -2015,6 +2213,8 @@ SkyDome — купол неба (система Engine: update(dt); меш дл�
 | `sunCycle` | — | — |
 | `fog` | — | — |
 | `weather` | — | — |
+| `atmosphere` | `{ enabled: false }` | v3.0 (S1): Preetham-рассеяние поверх градиента. `{ enabled, turbidity=3.0, groundAlbedo=0x4d4b45, scatterIntensity=1.0 }`; при off шейдер/униформы не меняются. |
+| `moonPhase` | `{ enabled: false }` | v3.0 (S2): терминатор луны по `SunCycle.moonPhaseAngle`. `{ enabled }`; при off луна рисуется как раньше. |
 
 **Методы:**
 
@@ -2036,6 +2236,7 @@ SkyDome — купол неба (система Engine: update(dt); меш дл�
 |---|---|---|
 | `TF_SKY_VERT` | GLSL, ~1 КБ | 5.1 — SkyDome: шейдеры купола. Вершина отдаёт направление «камера → точка купола» (купол центрирован на камере — направление и есть нормализованная локальная… |
 | `TF_SKY_FRAG` | GLSL, ~6 КБ | — |
+| `TF_ATMOSPHERE_GLSL` | GLSL | v3.0 (S1): Preetham-рассеяние (`tfAtmosScatter`) — Rayleigh/Mie по `uTurbidity`/`uGroundAlbedo`/`uScatterIntensity`, поверх художественного градиента; подключается только при `atmosphere.enabled`. |
 
 *5.2 процедурные облака*
 
@@ -2050,6 +2251,8 @@ CloudLayer — слой процедурных облаков (система En
 | Опция | По умолчанию | Описание |
 |---|---|---|
 | `radius` | `2364` | — |
+| `style` | `'procedural'` | `'lowpoly'` включает объёмные облака с плоскими треугольными гранями в одном mesh. |
+| `lowpoly` | `{count: 48, seed: 1, size: 0.055, altitude: 0.22}` | Число облаков (0..512), seed, размер (0.005..0.15) и высота (0.08..0.5) в долях `radius`. Геометрия создаётся один раз. |
 | `segments` | `32` | — |
 | `coverage` | `0.42` | — |
 | `softness` | `0.24` | — |
@@ -2079,6 +2282,24 @@ CloudLayer — слой процедурных облаков (система En
 | `sunCycle` | — | — |
 | `fog` | — | — |
 | `weather` | — | — |
+| `castShadows` | `false` | v3.0 (S3): тени облаков на террейне. `true` \| `{ enabled=false, strength=0.35, scale=1 }` — при enabled материал получает define `TF_CLOUD_SHADOWS` и униформы `uCloudShadowDir`/`uCloudShadowStrength`/`uCloudShadowScale`; сами облака рисуются как раньше. |
+| `streaks` | `{ enabled: false }` | `{enabled, stretch=8, detail=3, angle=0}` — вытянутые изогнутые облака. Stretch 1..100, detail 0.1..32, angle в радианах. Тени террейна при `cloudLayer` разделяют тот же домен. |
+| `sunset` | `{ enabled: false }` | Собственная палитра как у `SkyDome.sunset`; при `attachTo(sky)` наследуется активная палитра неба. `createSkySystem` связывает автоматически. |
+
+В режиме `lowpoly` работают покрытие, непрозрачность, ветер, погода, освещение
+от `SunCycle`, закат, молнии и скай-туман. Непрозрачность по умолчанию — `1`.
+Покрытие плавно меняет размер облаков;
+непрозрачность и исчезновение на границе используют экранный дизеринг с записью
+глубины, чтобы пересекающиеся части облаков корректно перекрывались.
+Параметры процедурного шума, `streaks` и `castShadows` в этом режиме не применяются;
+процедурные тени террейна `cloudShadows` следует отключить.
+
+```js
+const sky = createSkySystem({
+  scene, camera, engine, sunCycle, fog,
+  clouds: { style: 'lowpoly', coverage: 0.6, lowpoly: { count: 48, seed: 7 } }
+});
+```
 
 **Методы:**
 
@@ -2111,6 +2332,7 @@ CloudLayer — слой процедурных облаков (система En
 |---|---|---|
 | `TF_CLOUD_VERT` | GLSL, ~1 КБ | — |
 | `TF_CLOUD_FRAG` | GLSL, ~6 КБ | — |
+| `TF_CLOUD_DENSITY_GLSL` | GLSL | v3.0 (S3): общая чанка плотности (периодный шум + FBM + доменное искажение + покрытие). Террейн переиспользует `tfCloudDensity` для теней облаков; включать один раз на шейдер (объявляет `uWindOff`/`uCloudParams`/`uCloudParams2`). |
 
 *5.3 фасад*
 
@@ -2143,3 +2365,97 @@ setCloudCoverage, getState, dispose}.
 
 *Документ сгенерирован из AST исходного файла (acorn) + JSDoc/баннеры оригинала;
 описания опций конструкторов извлечены из комментариев к ко v2.6.0.*
+
+
+### Художественная атмосфера по референсам (опорные настройки)
+
+`SKY_LOOK_PRESETS`: семь замороженных опорных настроений, включая `winter-day` (синий зимний день),
+`rose-dusk` (розово-фиолетовые сумерки со звёздами), `coral-sunset`
+(коралловый горизонт). Используются через `createSkySystem({ look, ... })`
+или `system.setLook(name, overrides = {})`. Нужен `lights: rig` либо `sunCycle`.
+Без `look` дефолты прежние.
+
+`setLook` применяет время, палитру SunCycle, облака, туман и сбрасывает историю
+постобработки. `overrides` частично переопределяет `palette`, `sunset`, `clouds`,
+`fog`, `time`, `hemiIntensityScale`. Связанные объекты Color сохраняются.
+Один SunCycle/FogManager предполагает одного владельца художественной палитры.
+Небо сохраняет движение облаков, погодные переходы, молнии и смену времени.
+
+- `SunCycle.setPalette(values)`: частичная правка известных цветов `cycle.palette`.
+- `SunCycle({hemiIntensityScale: 1})`: нейтральный множитель рассеянного света.
+- `SkyDome.setSunset(options)`: включение/выключение и настройка существующего
+  закатного слоя; повторная настройка активного слоя меняет только uniforms.
+- `sunset.directionality`: 0 — окраска всего неба, 1 — только к солнцу (дефолт).
+  `sunset.cloudAmbient` / `cloudLight` (0.24 / 1) задают яркость ядра и кромок облаков.
+  Для отдельно созданного CloudLayer после `setSunset` вызовите
+  `clouds.shareSkyUniforms(sky)`; фасад делает это автоматически.
+
+Пример и интерактивная настройка: `examples/atmosphere-studio.html`.
+Это процедурная художественная интерпретация цветов и атмосферы референсов.
+
+
+### Непрерывная настройка атмосферы
+
+`system.setAtmosphere(settings, {duration: 0})` принимает частичную конфигурацию:
+`time`, `hemiIntensityScale`, `palette` (ключи SunCycle), `sunset` (опции SkyDome),
+`clouds` (опции configure), `fog: {color, distanceScale, preset}`.
+Параметры не ограничены библиотекой. Нужен связанный SunCycle или lights.
+
+`system.blendLooks(a, b, amount, {duration: 0})` смешивает две опорные конфигурации
+при `amount` в [0,1]. `setLook(name, overrides, {duration: 0})` по-прежнему допускает
+мгновенную смену; duration задаёт секунды перехода. Новый запрос стартует из
+текущего видимого состояния. Время проходит коротким путём через полночь, цвета
+смешиваются в linear RGB. Ручное `system.update(dt)` двигает переход без Engine;
+при переданном Engine работает зарегистрированная система.
+
+`getAtmosphere()` возвращает независимую копию конфигурации с THREE.Color.
+`getState().transition` — прогресс [0,1]. Переход не переключает погоду:
+ею управляет связанный WeatherManager.
+
+`CloudLayer.configure(options)` меняет числовые uniforms без перекомпиляции:
+coverage, softness, opacity, scale, height, warp, lightStep, silver, brightness,
+colorBright/colorDark, fadeStart/fadeEnd/horizonSoft и новые параметры:
+
+| Поле | Дефолт | Значение |
+|---|---|---|
+| variation | 0 | 0..1: крупные неоднородные массы и чистые промежутки |
+| massScale | 0.25 | 0.03..3: частота массивов, меньше → крупнее |
+| detail | 0 | 0..2: мелкая детализация края |
+| horizonBlur | 0 | 0..1: смягчение деталей и растворение у горизонта |
+| weatherInfluence | 1 | 0..1: влияние погодного слоя; 0 — ручная облачность |
+
+Без новых параметров сохраняется прежний ясный вид. При привязанной погоде
+дождь/снег сглаженно закрывают просветы независимо от baseCoverage/opacity;
+при грозе тучи дополнительно темнеют, молнии сохраняются. Low-poly в осадки
+создаёт процедурный подслой, который исчезает при прояснении. Поле
+`clouds.getState().overcast` отражает заполнение слоя. Базовая форма и покрытие
+сохраняются при смене погоды. Тени используют те же uCloudStructure/uCloudCover.
+
+
+### Разные высоты облаков и глубокая ночь
+
+`createSkySystem({clouds: {layers: [...]}})` создаёт от одного до четырёх слоёв.
+`system.clouds` остаётся первым слоем для совместимости; `system.cloudLayers`
+содержит все слои. Для каждого можно задать `altitude` (м), `thickness` (0..1),
+`seed`, `windMultiplier`, `windDirectionOffset`, `coverageMultiplier`,
+`opacityMultiplier`, `scaleMultiplier`. Верхние слои рисуются раньше нижних,
+все связаны с погодой, светом, туманом и корректно освобождаются фасадом.
+
+При `altitude > 0` облака используют мировую проекцию горизонтального слоя,
+поэтому движение камеры даёт параллакс. Слои рассчитаны на обзор с земли.
+`thickness` усиливает оптическую плотность и затенение ядра. Тени основного
+слоя учитывают ту же высоту. Без layers сохраняется один слой; при altitude=0,
+thickness=0 сохраняется прежняя проекция.
+
+`setAtmosphere({clouds:{altitude:550, layerSpread:1.5}}, {duration:2})` меняет
+высоту основного слоя и расстояния остальных относительно исходных высот.
+Индивидуальные ветры/начальные сдвиги сохраняются при смене настроения.
+Высоты доступны также в `getState().cloudLayers`.
+
+`createSkySystem({night:{enabled:true}})` включает холодную глубокую ночь.
+`SunCycle.setNight(options)` и `setAtmosphere({night:{...}})` настраивают:
+`strength` (0..1), `ambientScale` (0.25), `moonScale` (0.35), цвета `zenith`,
+`horizon`, `sky` (небесный ambient), `ground`, `moon` (лунный свет). При опущенном night прежние
+дефолты сохраняются. Глубокая ночь плавно наступает при уходе солнца ниже
+горизонта: розовый закат гаснет, туман/облака остывают, ambient и луна тускнеют.
+Сумеречная палитра сохраняется около заката. В студии и игре night включён.

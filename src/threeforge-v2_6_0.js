@@ -1,5 +1,5 @@
 /**
- * ThreeForge Engine v2.6.0 + v2.7 Shadow Overhaul + v2.8 Gameplay Kit — единый ESM-модуль для three.js r186
+ * ThreeForge Engine v2.6.0 + v2.7 Shadow Overhaul + v2.8 Gameplay Kit + v2.9 Horizon & Contact-AO & Day fix — единый ESM-модуль для three.js r186
  * (без внешних зависимостей).
  *
  * v2.7 (SH1..SH9): конфигурируемые каскады CSM 1–4 (setSunCascadeCount, splitLambda,
@@ -13,6 +13,12 @@
  * (createStylizedMaterial/installStylizedPatch/createGradientMap), процедурные
  * createSwordGeometry/createFistGeometry/createFlowerGeometry, тип детали 'flower',
  * grade финального пасса (vignette/saturation/tint). Дефолты нейтральны (186 экспортов).
+ *
+ * v2.9 (H1, S1–S3, D1–D3): H1 — горизонтальная вуаль неба (непрерывность тумана на
+ * силуэте, SkyDome.bindFog, uHorizonVeil/uVeilHeight); S1–S3 — SSAO как контактная
+ * подсветка стыков (квадратичный спад, плотные дефолты, ambient-only через
+ * uAOAmbient/ao.lights/ambientShare); D1–D3 — dev-стенд (src/-раскладка), дневной
+ * режим с CSM (moon.shadow.needsUpdate), build-standalone.
  *
  * Документация:
  *   API.md       — справочник (186 экспортов: 40 классов, 49 функций, GLSL-чанки, пресеты);
@@ -1331,7 +1337,33 @@ const SunCycle = class extends EventDispatcher {
 		this.maxElevation = (options.maxElevationDeg !== undefined ? options.maxElevationDeg : 62) * (Math.PI / 180);
 		this.sunDistance = options.sunDistance !== undefined ? options.sunDistance : 1000;
 		this.sunIntensityMax = options.sunIntensityMax !== undefined ? options.sunIntensityMax : 3.3;
+		this.hemiIntensityScale = Number.isFinite(options.hemiIntensityScale) ? Math.max(0, options.hemiIntensityScale) : 1;
+		this.nightOptions = { enabled: false, strength: 1, ambientScale: 0.25, moonScale: 0.35,
+			zenith: new Color(0x01030a), horizon: new Color(0x060d1b), sky: new Color(0x111d35), ground: new Color(0x03060d), moon: new Color(0x9cbfff) };
+		if (options.night) {
+			for (const key of Object.keys(this.nightOptions)) {
+				if (options.night[key] === undefined) continue;
+				if (this.nightOptions[key] && this.nightOptions[key].isColor) this.nightOptions[key].set(options.night[key]);
+				else if (key === 'enabled') this.nightOptions[key] = options.night[key] === true;
+				else if (Number.isFinite(options.night[key])) this.nightOptions[key] = Math.max(0, Math.min(1, options.night[key]));
+			}
+		}
+		this.nightDarkness = 0;
 		this.moonIntensityMax = options.moonIntensityMax !== undefined ? options.moonIntensityMax : 0.25;
+		// v3.0: синодический лунный цикл (сутки). Визуально используется только
+		// SkyDome (шаг 4.2) — здесь лишь вычисляем фазу, направление/свет луны
+		// остаются прежними (обратная совместимость).
+		this.moonPeriod = options.moonPeriod !== undefined ? options.moonPeriod : 29.53;
+		if (!Number.isFinite(this.moonPeriod) || this.moonPeriod <= 0) {
+			throw new Error('SunCycle: moonPeriod должен быть конечным положительным числом (сутки)');
+		}
+		this._moonPhaseOverride = null;
+		if (options.moonPhase !== undefined && options.moonPhase !== null) {
+			if (!Number.isFinite(options.moonPhase) || options.moonPhase < 0 || options.moonPhase > 1) {
+				throw new Error('SunCycle: moonPhase должен быть числом в диапазоне [0, 1]');
+			}
+			this._moonPhaseOverride = options.moonPhase;
+		}
 
 		this.sun = options.sun || null;
 		this.hemi = options.hemi || null;
@@ -1374,9 +1406,35 @@ const SunCycle = class extends EventDispatcher {
 		this.moonIntensity = 0;
 		this.shadowFactor = 0;
 		this.moonShadowFactor = 0;
+		// 0/1 — новолуние, 0.5 — полнолуние. moonPhaseAngle — та же фаза в
+		// радианах (moonPhase * 2π) для серпа/терминатора в SkyDome (шаг 4.2).
+		this.moonPhase = 0;
+		this.moonPhaseAngle = 0;
+		this._moonElapsedDays = 0;
 		this._white = new Color(1, 1, 1);
 
 		this.update(0);
+	}
+
+	/** Частичная художественная палитра; Color-объекты сохраняют живые связи. */
+	setPalette(values = {}) {
+		for (const key of Object.keys(this.palette)) {
+			if (values[key] !== undefined && values[key] !== null) this.palette[key].set(values[key]);
+		}
+		this.update(0);
+		return this;
+	}
+
+	/** Нейтрально при enabled=false; сумерки плавно переходят в холодную ночь. */
+	setNight(options = {}) {
+		for (const key of Object.keys(this.nightOptions)) {
+			if (options[key] === undefined) continue;
+			if (this.nightOptions[key] && this.nightOptions[key].isColor) this.nightOptions[key].set(options[key]);
+			else if (key === 'enabled') this.nightOptions[key] = options[key] === true;
+			else if (Number.isFinite(options[key])) this.nightOptions[key] = Math.max(0, Math.min(1, options[key]));
+		}
+		this.update(0);
+		return this;
 	}
 
 	setTime(hours) {
@@ -1394,9 +1452,12 @@ const SunCycle = class extends EventDispatcher {
 
 	update(dt) {
 		if (this.autoAdvance === true && dt > 0 && Number.isFinite(dt)) {
-			this.time = (this.time + dt * this.hoursPerSecond) % 24;
+			const advancedHours = dt * this.hoursPerSecond;
+			this.time = (this.time + advancedHours) % 24;
+			this._moonElapsedDays += advancedHours / 24;
 		}
 		if (!Number.isFinite(this.time)) this.time = 0;
+		this._computeMoonPhase();
 		this._compute();
 		this._apply();
 		if (this._listeners !== undefined && this._listeners.update !== undefined) {
@@ -1415,6 +1476,25 @@ const SunCycle = class extends EventDispatcher {
 		if (this.lights !== null && typeof this.lights.setDayFactor === 'function') {
 			this.lights.setDayFactor(this.dayFactor);
 		}
+		return this;
+	}
+
+	_computeMoonPhase() {
+		let phase;
+		if (this._moonPhaseOverride !== null) {
+			phase = this._moonPhaseOverride;
+		} else {
+			// Внутреннее время цикла в сутках; не зависит от this.time (часы
+			// суток), чтобы фаза проходила полный синодический период.
+			const day = ((this._moonElapsedDays % this.moonPeriod) + this.moonPeriod) % this.moonPeriod;
+			phase = day / this.moonPeriod;
+		}
+		if (!Number.isFinite(phase) || phase < 0 || phase > 1) {
+			console.warn('SunCycle: некорректная moonPhase (' + phase + '), сброс в 0');
+			phase = 0;
+		}
+		this.moonPhase = phase;
+		this.moonPhaseAngle = phase * Math.PI * 2;
 		return this;
 	}
 
@@ -1442,8 +1522,15 @@ const SunCycle = class extends EventDispatcher {
 		this.horizonColor.lerp(P.sunset, this.sunsetFactor * 0.6);
 		this.groundColor.copy(P.groundNight).lerp(P.groundDay, this.dayFactor);
 
-		this.hemiIntensity = 0.14 + 0.95 * this.dayFactor + 0.15 * this.sunsetFactor;
+		this.hemiIntensity = (0.14 + 0.95 * this.dayFactor + 0.15 * this.sunsetFactor) * this.hemiIntensityScale;
 		this.moonIntensity = this.moonIntensityMax * this.nightFactor;
+		const N = this.nightOptions;
+		this.nightDarkness = N.enabled ? (1 - _scSmooth(-0.6, -0.18, se)) * N.strength : 0;
+		this.zenithColor.lerp(N.zenith, this.nightDarkness);
+		this.horizonColor.lerp(N.horizon, this.nightDarkness);
+		this.groundColor.lerp(N.ground, this.nightDarkness);
+		this.hemiIntensity *= 1 + (N.ambientScale - 1) * this.nightDarkness;
+		this.moonIntensity *= 1 + (N.moonScale - 1) * this.nightDarkness;
 
 		// v2.7: множитель теней солнца/луны. ПЛАВНЫЙ (вместо прежнего порога
 		// sunIntensity > 0.05): тени растворяются у горизонта вместе со светом —
@@ -1471,12 +1558,13 @@ const SunCycle = class extends EventDispatcher {
 		}
 		if (this.hemi !== null) {
 			this.hemi.color.copy(this.palette.hemiSkyNight).lerp(this.palette.hemiSkyDay, this.dayFactor);
+			this.hemi.color.lerp(this.nightOptions.sky, this.nightDarkness);
 			this.hemi.groundColor.copy(this.groundColor);
 			this.hemi.intensity = this.hemiIntensity;
 		}
 		if (this.moon !== null) {
 			this.moon.position.copy(this.moonDirection).multiplyScalar(this.sunDistance);
-			this.moon.color.copy(this.palette.moon);
+			this.moon.color.copy(this.palette.moon).lerp(this.nightOptions.moon, this.nightDarkness);
 			this.moon.intensity = this.moonIntensity;
 			// v2.7: лунные тени (если rig включил moon.castShadow): карта
 			// обновляется только когда луна реально светит; днём проход теней
@@ -1499,6 +1587,7 @@ const SunCycle = class extends EventDispatcher {
 			sky.uSunColor.value.copy(this.sunColor);
 			sky.uSunIntensity.value = this.sunIntensity;
 			sky.uNightFactor.value = this.nightFactor;
+			if (sky.uNightDarkness) sky.uNightDarkness.value = this.nightDarkness;
 		}
 		const water = this.waterUniforms;
 		if (water !== null) {
@@ -2139,7 +2228,9 @@ const LightManager = class extends EventDispatcher {
 			if (i < this.pointShadowSlots) {
 				l.enableShadow(options.pointShadowMapSize !== undefined ? options.pointShadowMapSize : 512);
 				l.shadow.autoUpdate = false;
-				l.shadow.needsUpdate = false;
+				// r186: даже пустой слот должен получить depth-texture до первого
+				// draw, иначе samplerShadow конфликтует с нейтральным sampler2D.
+				l.shadow.needsUpdate = true;
 			}
 			this.scene.add(l);
 			this._pointSlots.push({ light: l, shadowCapable: i < this.pointShadowSlots, entry: null });
@@ -2152,7 +2243,7 @@ const LightManager = class extends EventDispatcher {
 				l.shadow.mapSize.set(options.spotShadowMapSize !== undefined ? options.spotShadowMapSize : 1024,
 					options.spotShadowMapSize !== undefined ? options.spotShadowMapSize : 1024);
 				l.shadow.autoUpdate = false;
-				l.shadow.needsUpdate = false;
+				l.shadow.needsUpdate = true;
 			}
 			this.scene.add(l);
 			if (l.target !== undefined && l.target !== null) this.scene.add(l.target);
@@ -2523,7 +2614,7 @@ const LightManager = class extends EventDispatcher {
 				L.intensity = 0;
 				if (L.shadow !== undefined && L.shadow !== null) {
 					L.shadow.autoUpdate = false;
-					L.shadow.needsUpdate = false;
+					L.shadow.needsUpdate = s.shadowCapable && L.shadow.map === null;
 				}
 				continue;
 			}
@@ -2581,7 +2672,7 @@ const LightManager = class extends EventDispatcher {
 		// _syncShadow лишь помечает ЗАПРОС обновления, реальные гранты
 		// раздаёт _grantShadowUpdates() (round-robin по времени ожидания).
 		sh.autoUpdate = false;
-		if (on !== true) { sh.needsUpdate = false; e._shadowWants = false; return; }
+		if (on !== true) { sh.intensity = 0; sh.needsUpdate = sh.map === null; e._shadowWants = false; return; }
 		const first = (sh.map === null || sh.map === undefined);
 		const rate = e.shadowRate > 0 ? e.shadowRate : 0;
 		const due = first === true || rate <= 0 || (this.time - e._lastShadowTime) >= 1 / rate;
@@ -3081,7 +3172,7 @@ const _fpDelta = new Vector2();
 
 /**
  * Walker от первого лица: pointer-lock обзор, WASD + спринт + прыжок,
- * гравитация и опора на terrain.heightAt/groundFn, head-bob.
+ * гравитация и опора на terrain.height/groundFn, head-bob.
  * Головоногий: без document работает как чистая кинематика (input=null).
  */
 const FirstPersonController = class extends EventDispatcher {
@@ -3091,7 +3182,7 @@ const FirstPersonController = class extends EventDispatcher {
 		this.input = options.input !== undefined && options.input !== null ? options.input : null;
 		this.terrain = options.terrain !== undefined && options.terrain !== null ? options.terrain : null;
 		this.groundFn = options.groundFn !== undefined && options.groundFn !== null ? options.groundFn
-			: (this.terrain !== null ? (x, z) => this.terrain.heightAt(x, z) : null);
+			: (this.terrain !== null ? (x, z) => this.terrain.height(x, z) : null);
 		this.eyeHeight = options.eyeHeight !== undefined ? options.eyeHeight : 1.65;
 		this.speed = options.speed !== undefined ? options.speed : 4.2;
 		this.sprintSpeed = options.sprintSpeed !== undefined ? options.sprintSpeed : 7.6;
@@ -3516,7 +3607,7 @@ function scatterProps(options = {}) {
 	const radius = options.radius !== undefined ? options.radius : 60;
 	const bounds = options.bounds !== undefined && options.bounds !== null ? options.bounds : null;
 	const heightFn = options.heightFn !== undefined && options.heightFn !== null ? options.heightFn
-		: (options.terrain !== undefined && options.terrain !== null ? (x, z) => options.terrain.heightAt(x, z) : null);
+		: (options.terrain !== undefined && options.terrain !== null ? (x, z) => options.terrain.height(x, z) : null);
 	const scaleRange = options.scale !== undefined && options.scale !== null ? options.scale : [1, 1];
 	const scaleMin = Array.isArray(scaleRange) ? scaleRange[0] : scaleRange;
 	const scaleMax = Array.isArray(scaleRange) ? (scaleRange[1] !== undefined ? scaleRange[1] : scaleRange[0]) : scaleRange;
@@ -3641,7 +3732,7 @@ float tfEmFlicker( float t, float seed ) {
 	return tfEmNoise( t * 11.0 + seed ) * 0.6 + tfEmNoise( t * 27.3 + seed * 1.7 ) * 0.4;
 }
 
-vec3 tfApplyEmissive( vec3 base ) {
+vec3 tfApplyEmissive( vec3 base, vec3 surfaceNormal, vec3 viewPosition ) {
 	float phase = tfEmAnim.w;
 	#ifdef TF_EM_INSTANCE
 		phase += fract( dot( vTfEmInst, vec3( 12.9898, 78.233, 37.719 ) ) );
@@ -3664,8 +3755,8 @@ vec3 tfApplyEmissive( vec3 base ) {
 	float emFlick = mix( 1.0, tfEmFlicker( t, phase * 17.0 ) * 1.7, clamp( tfEmAnim.z, 0.0, 1.0 ) );
 	em *= max( 0.0, emPulse ) * emFlick;
 	#ifdef TF_EM_FRESNEL
-		vec3 emViewDir = normalize( vViewPosition );
-		float emFres = pow( 1.0 - saturate( dot( normal, emViewDir ) ), max( 0.05, tfEmParams.x ) );
+		vec3 emViewDir = normalize( viewPosition );
+		float emFres = pow( 1.0 - saturate( dot( surfaceNormal, emViewDir ) ), max( 0.05, tfEmParams.x ) );
 		em += tfEmFresnelColor * ( emFres * tfEmParams.y * max( tfEmIntensity, 1.0 ) );
 	#endif
 	return base + em;
@@ -3726,10 +3817,11 @@ function installEmissivePatch(material, options = {}) {
 		return material;
 	}
 	const fragTag = '#include <emissivemap_fragment>';
+	const fragParsTag = '#include <emissivemap_pars_fragment>';
 	const vertParsTag = '#include <uv_pars_vertex>';
 	const vertTag = '#include <uv_vertex>';
 	const probe = material.fragmentShader !== undefined ? material.fragmentShader : null;
-	if (probe !== null && probe.indexOf(fragTag) === -1) {
+	if (probe !== null && (probe.indexOf(fragTag) === -1 || probe.indexOf(fragParsTag) === -1)) {
 		console.warn('ThreeForge: emissive-патч — материал не содержит <emissivemap_fragment> ' +
 			'(нужен MeshStandard/Physical/Lambert/Phong/Toon). Для неосвещённого свечения ' +
 			'используйте MeshBasicMaterial с color > 1.');
@@ -3764,6 +3856,7 @@ function installEmissivePatch(material, options = {}) {
 	tfChainOnBeforeCompile(material, function (shader) {
 		for (const k in U) shader.uniforms[k] = U[k];
 		if (shader.fragmentShader.indexOf(fragTag) === -1 ||
+			shader.fragmentShader.indexOf(fragParsTag) === -1 ||
 			shader.vertexShader.indexOf(vertTag) === -1 ||
 			shader.vertexShader.indexOf(vertParsTag) === -1) {
 			console.warn('ThreeForge: emissive-патч — чанки не найдены, материал без свечения');
@@ -3773,8 +3866,9 @@ function installEmissivePatch(material, options = {}) {
 			.replace(vertParsTag, vertParsTag + '\nvarying vec2 vTfEmUv;\n#ifdef TF_EM_INSTANCE\nvarying vec3 vTfEmInst;\n#endif')
 			.replace(vertTag, vertTag + '\nvTfEmUv = uv;\n' + TF_EMISSIVE_VERT_GLSL);
 		shader.fragmentShader = shader.fragmentShader
-			.replace(fragTag, fragTag + '\n' + TF_EMISSIVE_GLSL +
-				'\n\ttotalEmissiveRadiance = tfApplyEmissive( totalEmissiveRadiance );');
+			.replace(fragParsTag, fragParsTag + '\n' + TF_EMISSIVE_GLSL)
+			.replace(fragTag, fragTag +
+				'\n\ttotalEmissiveRadiance = tfApplyEmissive( totalEmissiveRadiance, normal, vViewPosition );');
 	});
 
 	applyEmissiveOptions(material, options);
@@ -4216,6 +4310,12 @@ const _fogAutoTint = new Color(0xc6cfda);
 const _fogFarSteps = [36, 56, 84, 120, 170, 240, 340, 480, 640, 900, 1400, 3000];
 
 const FogManager = class extends EventDispatcher {
+	/**
+	 * @param {object} [options]
+	 * @param {boolean} [options.enabled=true] общий туман материалов/неба/облаков.
+	 * @param {number} [options.distanceScale=1] >0: near/far × scale,
+	 *   density/heightDensity ÷ scale; подводные расстояния не масштабируются.
+	 */
 	constructor(options = {}) {
 		super();
 		this.scene = options.scene || null;
@@ -4231,6 +4331,11 @@ const FogManager = class extends EventDispatcher {
 		this.responseTime = options.responseTime !== undefined ? options.responseTime : 0.9;
 		this.adaptiveFar = options.adaptiveFar !== undefined ? options.adaptiveFar : true;
 		this.inscatterBoost = options.inscatterBoost !== undefined ? options.inscatterBoost : 1;
+		this.enabled = options.enabled !== false;
+		this.distanceScale = options.distanceScale !== undefined ? options.distanceScale : 1;
+		if (!Number.isFinite(this.distanceScale) || this.distanceScale <= 0) {
+			throw new RangeError('FogManager: distanceScale должен быть конечным числом > 0');
+		}
 		this.shaderColorSpace = options.shaderColorSpace === 'linear' ? 'linear' : 'srgb';
 
 		this.preset = 'auto';
@@ -4283,6 +4388,23 @@ const FogManager = class extends EventDispatcher {
 
 	setShaderColorSpace(mode) {
 		this.shaderColorSpace = mode === 'linear' ? 'linear' : 'srgb';
+		return this;
+	}
+
+	/** Включить туман одновременно для материалов, неба и облаков. */
+	setEnabled(value) {
+		this.enabled = value !== false;
+		this._commit();
+		return this;
+	}
+
+	/** Масштаб расстояний атмосферы; подводный слой сохраняет свои размеры. */
+	setDistanceScale(value) {
+		if (!Number.isFinite(value) || value <= 0) {
+			throw new RangeError('FogManager: distanceScale должен быть конечным числом > 0');
+		}
+		this.distanceScale = value;
+		this._commit();
 		return this;
 	}
 
@@ -4407,18 +4529,21 @@ const FogManager = class extends EventDispatcher {
 
 	_commit() {
 		const c = this._cur, uw = this._underwater, s = this.submerge;
-		const near = c.near + (uw.near - c.near) * s;
-		const far = c.far + (uw.far - c.far) * s;
-		const density = c.density + (uw.density - c.density) * s;
+		const enabled = this.enabled !== false;
+		const scale = this.distanceScale;
+		const near = enabled ? c.near * scale + (uw.near - c.near * scale) * s : 1e10;
+		const far = enabled ? c.far * scale + (uw.far - c.far * scale) * s : 2e10;
+		const density = enabled ? c.density / scale + (uw.density - c.density / scale) * s : 0;
 		const mode = c.mode + (uw.mode - c.mode) * s;
-		const hWeight = c.hWeight * (1 - s);
-		const inscatter = c.inscatter * (1 - s) + uw.inscatter * s;
-		const skyFog = c.skyFog * (1 - s) + uw.skyFog * s;
+		const hWeight = enabled ? c.hWeight * (1 - s) : 0;
+		const inscatter = enabled ? c.inscatter * (1 - s) + uw.inscatter * s : 0;
+		const skyFog = enabled ? c.skyFog * (1 - s) + uw.skyFog * s : 0;
 		this._finalColor.copy(this._curColor).lerp(uw.color, s);
 		const scd = this.sunCycle;
 		if (scd !== null && scd !== undefined) {
 			const dusk = Math.min(1, 0.55 + 0.45 * scd.dayFactor + 0.2 * scd.sunsetFactor);
 			this._finalColor.multiplyScalar(dusk);
+			if (scd.nightDarkness > 0) this._finalColor.lerp(scd.horizonColor, scd.nightDarkness * (1 - s));
 		}
 		const cm = this._committed;
 		cm.near = near; cm.far = far; cm.density = density;
@@ -4435,7 +4560,7 @@ const FogManager = class extends EventDispatcher {
 		if (linearShader) U.tfFogColor.value.copy(this._finalColor);
 		else this._finalColor.getRGB(U.tfFogColor.value, 'srgb');
 		U.tfFogParams.value.set(near, far, density, mode);
-		U.tfFogHeight.value.set(c.hDensity, c.hFalloff, this.heightBase, hWeight);
+		U.tfFogHeight.value.set(c.hDensity / scale, c.hFalloff, this.heightBase, hWeight);
 		const sc = this.sunCycle;
 		const ins = U.tfFogInscatter.value;
 		if (sc !== null && sc !== undefined) {
@@ -4451,7 +4576,13 @@ const FogManager = class extends EventDispatcher {
 
 		if (this.skyUniforms !== null && this.skyUniforms.uSkyFogAmt !== undefined) {
 			this.skyUniforms.uSkyFogAmt.value = skyFog;
+			if (this.skyUniforms.uHorizonVeil !== undefined && this.sky !== null &&
+				(!enabled || this._committedEnabled === false)) {
+				this.skyUniforms.uHorizonVeil.value = enabled
+					? (this.sky.horizonVeil !== undefined ? this.sky.horizonVeil : 1) : 0;
+			}
 		}
+		this._committedEnabled = enabled;
 
 		const visLin = near + 0.929 * Math.max(far - near, 1);
 		const visExp = 2.3015 / Math.max(density, 1e-5);
@@ -4486,6 +4617,8 @@ const FogManager = class extends EventDispatcher {
 		return {
 			preset: this.preset,
 			presetLabel: this.presetLabel,
+			enabled: this.enabled,
+			distanceScale: this.distanceScale,
 			underwater: this.isUnderwater,
 			submerge: +this.submerge.toFixed(3),
 			near: +cm.near.toFixed(2),
@@ -4616,6 +4749,8 @@ uniform vec3 uCenter;   // центр бокса (камера)
 uniform vec3 uCenterOff;// смещение центра бокса (поле не «зарывается» в землю)
 uniform vec3 uBox;      // полные размеры wrap-бокса
 uniform vec3 uWind;     // ветер (горизонталь), м/с
+uniform vec4 uTravel;   // интеграл ветра x/z и падения y; w — включён
+uniform vec4 uShape;    // x — flutter, y — rotation, z — nearFade, w — exposure
 uniform float uFall;    // скорость падения, м/с
 uniform vec2 uSize;     // sprite: (min,max); streak: (ширина, длина)
 uniform vec4 uParams;   // x — амплитуда дрейфа, y — частота дрейфа, z — начало edge-fade, w — резерв
@@ -4642,6 +4777,9 @@ vec3 tfParticleVirtualPos( vec3 vel ) {
 		abs( vel.z ) > 1e-4 ? mod( uTime, uBox.z / abs( vel.z ) ) : 0.0
 	);
 	vec3 p = aSeed.xyz * uBox + vel * axT;
+	if ( uTravel.w > 0.5 ) {
+		p = aSeed.xyz * uBox + mod( vec3( uTravel.x, -uTravel.y * ( 0.75 + 0.5 * aRand.y ), uTravel.z ), uBox );
+	}
 	// дрейф (снег): две противофазные синусоиды с пер-частичной фазой/частотой
 	p.x += sin( uTime * uParams.y * ( 0.6 + 0.8 * aRand.x ) + aRand.x * 6.2831853 ) * uParams.x * ( 0.4 + aSeed.w );
 	p.z += cos( uTime * uParams.y * ( 0.5 + 0.7 * aRand.z ) + aRand.z * 6.2831853 ) * uParams.x * ( 0.4 + aRand.y );
@@ -4657,7 +4795,8 @@ float tfParticleEdgeFade( vec3 world ) {
 	vec3 ctr = uCenter + uCenterOff;
 	vec3 rel = ( world - ctr ) / uBox * 2.0;
 	float edge = max( max( abs( rel.x ), abs( rel.y ) ), abs( rel.z ) );
-	return 1.0 - smoothstep( uParams.z, 1.0, edge );
+	float nearFade = uShape.z > 0.0 ? smoothstep( uShape.z * 0.25, uShape.z, distance( world, cameraPosition ) ) : 1.0;
+	return ( 1.0 - smoothstep( uParams.z, 1.0, edge ) ) * nearFade;
 }
 `;
 
@@ -4670,9 +4809,11 @@ void main() {
 	vec4 mv = viewMatrix * vec4( world, 1.0 );
 	vViewDepth = -mv.z;
 	float size = mix( uSize.x, uSize.y, aSeed.w );
-	float ang = uTime * ( aRand.w - 0.5 ) * 1.6 + aRand.x * 6.2831853;
+	float phase = uTime * ( 0.7 + aRand.y ) + aRand.x * 6.2831853;
+	float ang = uTime * ( aRand.w - 0.5 ) * 1.6 * uShape.y + aRand.x * 6.2831853;
 	float ca = cos( ang ), sa = sin( ang );
 	vec2 q = position.xy * size;
+	q.x *= mix( 1.0, 0.35 + 0.65 * abs( sin( phase ) ), uShape.x );
 	mv.xy += vec2( q.x * ca - q.y * sa, q.x * sa + q.y * ca );
 	vWorld = world;
 	vAtlasUv = uTile + uv * uTileScale;
@@ -4686,8 +4827,9 @@ void main() {
 	vec3 world = tfParticleWrap( tfParticleVirtualPos( vel ) );
 	float edgeFade = tfParticleEdgeFade( world );
 	vAlpha = uIntensity * uOpacity * edgeFade * ( 0.45 + 0.85 * aRand.z );
-	vec3 dir = normalize( vel );
-	vec3 toC = ( uCenter + uCenterOff ) - world;
+	float speed = length( vel );
+	vec3 dir = speed > 1e-4 ? vel / speed : vec3( 0.0, -1.0, 0.0 );
+	vec3 toC = cameraPosition - world;
 	vec3 side = cross( dir, toC / max( length( toC ), 1e-4 ) );
 	float sl = length( side );
 	if ( sl < 1e-4 ) {
@@ -4697,7 +4839,7 @@ void main() {
 	}
 	side /= sl;
 	float w = uSize.x * ( 0.7 + 0.6 * aSeed.w );
-	float len = uSize.y * ( 0.7 + 0.6 * aRand.y );
+	float len = ( uSize.y + speed * uShape.w ) * ( 0.7 + 0.6 * aRand.y );
 	vec3 wp = world + side * ( position.x * w ) + dir * ( position.y * len );
 	vWorld = wp;
 	vec4 mv = viewMatrix * vec4( wp, 1.0 );
@@ -4752,11 +4894,26 @@ varying vec3 vWorld;
 varying float vViewDepth;
 
 // единый туман движка (часть 1.75) — общие uniform-объекты FogManager
+// Карта высоты опциональна; мировая позиция фрагмента обрезает и концы следов.
+#ifdef TF_P_GROUND
+uniform sampler2D uGroundMap;
+uniform vec4 uGroundBounds;
+uniform float uGroundEnabled;
+#endif
 ${TF_FOG_GLSL}
 
 void main() {
 	vec4 tex = texture2D( uAtlas, vAtlasUv );
 	float a = tex.a * vAlpha;
+	#ifdef TF_P_GROUND
+	if ( uGroundEnabled > 0.5 ) {
+		vec2 groundUv = ( vWorld.xz - uGroundBounds.xy ) / uGroundBounds.zw;
+		if ( all( greaterThanEqual( groundUv, vec2( 0.0 ) ) ) && all( lessThanEqual( groundUv, vec2( 1.0 ) ) ) ) {
+			float ground = texture2D( uGroundMap, groundUv ).r;
+			a *= smoothstep( ground, ground + 0.18, vWorld.y );
+		}
+	}
+	#endif
 	if ( a < 0.004 ) discard; // экономия fillrate на крупных мягких квадах
 	#ifdef TF_P_CPU
 	vec3 col = vColor * tex.rgb;
@@ -4784,6 +4941,7 @@ function createParticleMaterial(options) {
 	const defines = {};
 	if (mode === 'cpu') defines.TF_P_CPU = '';
 	if (additive) defines.TF_P_ADDITIVE = '';
+	if (options.ground === true) defines.TF_P_GROUND = '';
 
 	const F = options.fogUniforms !== undefined && options.fogUniforms !== null
 		? options.fogUniforms
@@ -4797,6 +4955,11 @@ function createParticleMaterial(options) {
 		tfFogInscatter: F.tfFogInscatter,
 		tfFogSunDir: F.tfFogSunDir
 	};
+	if (options.ground === true) {
+		uniforms.uGroundMap = { value: null };
+		uniforms.uGroundBounds = { value: new Vector4(0, 0, 1, 1) };
+		uniforms.uGroundEnabled = { value: 0 };
+	}
 	if (mode !== 'cpu') {
 		const S = options.shared !== undefined && options.shared !== null
 			? options.shared : _tfDefaultSharedUniforms();
@@ -4804,6 +4967,8 @@ function createParticleMaterial(options) {
 		uniforms.uCenter = S.uCenter;
 		uniforms.uCenterOff = { value: new Vector3(0, 0, 0) };
 		uniforms.uWind = S.uWind;
+		uniforms.uTravel = { value: new Vector4(0, 0, 0, 0) };
+		uniforms.uShape = { value: new Vector4(0, 1, 0, 0) };
 		uniforms.uBox = { value: new Vector3(120, 60, 120) };
 		uniforms.uFall = { value: 1 };
 		uniforms.uSize = { value: new Vector2(0.08, 0.16) };
@@ -4870,21 +5035,16 @@ const ParticleField = class {
 
 		this.material = createParticleMaterial({
 			mode: this.mode === 'streak' ? 'gpu-streak' : 'gpu-sprite',
+			ground: options.ground === true,
 			additive: options.additive === true,
 			atlas: options.atlas,
 			shared: options.shared,
 			fogUniforms: options.fogUniforms
 		});
 		this.uniforms = this.material.uniforms;
+		this.uniforms.uTravel.value.w = 1;
+		this.configure(options);
 		_tfTileOffset(options.tile | 0, this.uniforms.uTile.value);
-		if (options.color !== undefined) this.uniforms.uColor.value.copy(options.color);
-		if (options.opacity !== undefined) this.uniforms.uOpacity.value = options.opacity;
-		if (options.size !== undefined) this.uniforms.uSize.value.set(options.size[0], options.size[1]);
-		if (options.fall !== undefined) this.uniforms.uFall.value = options.fall;
-		if (options.sway !== undefined) {
-			this.uniforms.uParams.value.x = options.sway[0];
-			this.uniforms.uParams.value.y = options.sway[1];
-		}
 		if (options.edgeFade !== undefined) this.uniforms.uParams.value.z = options.edgeFade;
 		if (options.box !== undefined) this.uniforms.uBox.value.set(options.box[0], options.box[1], options.box[2]);
 		this.uniforms.uIntensity.value = 0;
@@ -4896,21 +5056,38 @@ const ParticleField = class {
 		this._refresh();
 	}
 
+	/** Частичная настройка формы без пересоздания буферов/материала. */
+	configure(options = {}) {
+		const u = this.uniforms;
+		if (Number.isFinite(options.fall)) u.uFall.value = options.fall;
+		if (Number.isFinite(options.opacity)) u.uOpacity.value = Math.max(0, options.opacity);
+		if (options.color !== undefined) u.uColor.value.set(options.color);
+		if (Array.isArray(options.size) && options.size.length === 2 && options.size.every(Number.isFinite)) u.uSize.value.set(Math.max(0, options.size[0]), Math.max(0, options.size[1]));
+		if (Array.isArray(options.sway) && options.sway.length === 2 && options.sway.every(Number.isFinite)) {
+			u.uParams.value.x = Math.max(0, options.sway[0]); u.uParams.value.y = Math.max(0, options.sway[1]);
+		}
+		for (const [key, component] of [['flutter', 'x'], ['rotation', 'y'], ['nearFade', 'z'], ['exposure', 'w']]) {
+			if (Number.isFinite(options[key])) u.uShape.value[component] = Math.max(0, options[key]);
+		}
+		u.uShape.value.x = Math.min(1, u.uShape.value.x);
+		return this;
+	}
+
 	setIntensity(v) {
-		this.intensity = v;
-		this.uniforms.uIntensity.value = v;
+		this.intensity = Number.isFinite(v) ? Math.max(0, v) : this.intensity;
+		this.uniforms.uIntensity.value = this.intensity;
 		this._refresh();
 		return this;
 	}
 
 	setBudget(n) {
-		this.budget = n;
+		if (Number.isFinite(n)) this.budget = Math.max(0, Math.min(this.capacity, n));
 		this._refresh();
 		return this;
 	}
 
 	setBox(x, y, z) {
-		this.uniforms.uBox.value.set(x, y, z);
+		if ([x, y, z].every(v => Number.isFinite(v) && v > 0)) this.uniforms.uBox.value.set(x, y, z);
 		return this;
 	}
 
@@ -4925,13 +5102,21 @@ const ParticleField = class {
 	 */
 	update(dt, camera = null) {
 		if (this.manager !== undefined && this.manager !== null) return this;
-		if (dt > 0 && Number.isFinite(dt)) this.uniforms.uTime.value += Math.min(dt, 0.25);
+		dt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.25)) : 0;
+		this.uniforms.uTime.value += dt;
 		if (camera !== undefined && camera !== null) {
-			this.uniforms.uCenter.value.copy(camera.position);
+			camera.getWorldPosition(this.uniforms.uCenter.value);
 		}
+		this._advance(dt);
+		return this;
+	}
+
+	_advance(dt) {
+		const u = this.uniforms, travel = u.uTravel.value, wind = u.uWind.value;
+		travel.x += wind.x * dt; travel.z += wind.z * dt;
+		travel.y += u.uFall.value * dt;
 		this._warm++;
 		this._refresh();
-		return this;
 	}
 
 	_refresh() {
@@ -5381,11 +5566,11 @@ const ParticleManager = class extends EventDispatcher {
 	}
 
 	update(dt, alpha, engine) {
-		if (!(dt > 0)) dt = 0;
+		if (!(dt > 0) || !Number.isFinite(dt)) dt = 0;
 		if (dt > 0.25) dt = 0.25;
 		this.time += dt;
 		this.shared.uTime.value = this.time;
-		if (this.camera !== null) this.shared.uCenter.value.copy(this.camera.position);
+		if (this.camera !== null) this.camera.getWorldPosition(this.shared.uCenter.value);
 		if (engine !== undefined && engine !== null && engine.stats !== undefined) {
 			const f = engine.stats.fps;
 			if (f > 0) this._fpsEma += (f - this._fpsEma) * 0.06;
@@ -5393,8 +5578,7 @@ const ParticleManager = class extends EventDispatcher {
 		this._autoQuality(dt);
 		for (let i = 0; i < this.fields.length; i++) {
 			const field = this.fields[i];
-			field._warm++;
-			field._refresh();
+			field._advance(dt);
 		}
 		for (let i = 0; i < this.systems.length; i++) this.systems[i].update();
 	}
@@ -5439,6 +5623,16 @@ const WEATHER_MODES = {
 };
 const WEATHER_ORDER = ['clear', 'rain', 'snow', 'storm'];
 
+// Настройки погоды отделены от текущих сглаженных rain/snow.
+function tfWeatherSettings() {
+	return {
+		intensity: 1, transition: 1.1, splashRate: 150,
+		wind: { speed: null, direction: null, gusts: 0.35 },
+		rain: { density: 0.028, speed: 18, width: 0.045, length: 0.55, exposure: 0.018, opacity: 0.55, radius: 45, height: 40 },
+		snow: { density: 0.045, speed: 1.15, size: [0.08, 0.24], sway: 0.65, frequency: 0.9, flutter: 0.75, opacity: 0.9, radius: 35, height: 32 }
+	};
+}
+
 const WeatherManager = class extends EventDispatcher {
 	constructor(options = {}) {
 		super();
@@ -5447,10 +5641,18 @@ const WeatherManager = class extends EventDispatcher {
 		this.fog = options.fog || null;
 		this.audio = options.audio || null;
 		this.terrain = options.terrain || null;
+		this.groundFn = typeof options.groundFn === 'function' ? options.groundFn
+			: this.terrain !== null ? (x, z) => this.terrain.height(x, z) : null;
+		this._settings = tfWeatherSettings();
+		this._groundMap = null;
+		this._groundTime = 0;
+		this._groundCenter = new Vector3(Infinity, 0, Infinity);
+		this._cameraPosition = new Vector3();
 		this.waterLevel = options.waterLevel !== undefined ? options.waterLevel : 0;
 		this.skyUniforms = options.skyUniforms || null;
 		this.lightning = options.lightning || null;
-		this.splashSystem = options.splashSystem || null;
+		this._ownsSplashSystem = !options.splashSystem && options.splashes === true && this.particles !== null;
+		this.splashSystem = options.splashSystem || (this._ownsSplashSystem ? this.particles.createSystem({ capacity: 512 }) : null);
 
 		this.mode = 'clear';
 		this.rain = 0;
@@ -5474,25 +5676,18 @@ const WeatherManager = class extends EventDispatcher {
 
 		if (this.particles !== null) {
 			this.rainField = this.particles.createField({
-				mode: 'streak',
+				mode: 'streak', ground: true, nearFade: 1.2,
 				capacity: 40960, budget: 24000, seed: 7717,
 				tile: 2, additive: false,
 				color: new Color(0.64, 0.72, 0.86),
-				opacity: 0.62,
-				size: [0.075, 2.6],
-				fall: 30,
 				sway: [0, 0],
 				edgeFade: 0.62
 			});
 			this.snowField = this.particles.createField({
-				mode: 'sprite',
+				mode: 'sprite', ground: true, nearFade: 0.8,
 				capacity: 30000, budget: 20000, seed: 3313,
 				tile: 0, additive: false,
 				color: new Color(0.93, 0.95, 1.0),
-				opacity: 0.9,
-				size: [0.16, 0.42],
-				fall: 1.15,
-				sway: [0.55, 0.9],
 				edgeFade: 0.6
 			});
 		} else {
@@ -5502,7 +5697,7 @@ const WeatherManager = class extends EventDispatcher {
 
 		this.splashEmitter = null;
 		this._splashPos = new Vector3();
-		if (this.splashSystem !== null && this.terrain !== null) {
+		if (this.splashSystem !== null) {
 			const self = this;
 			this.splashEmitter = this.splashSystem.addEmitter({
 				rate: 0,
@@ -5524,15 +5719,90 @@ const WeatherManager = class extends EventDispatcher {
 					tile: 0,
 					stretch: { min: 1.2, max: 2.0 },
 					groundSnap: (x, z) => {
-						const y = self.terrain.height(x, z);
-						return y < self.waterLevel + 0.25 ? null : y + 0.04;
+						if (self.groundFn === null) return null;
+						const y = self.groundFn(x, z);
+						return Number.isFinite(y) && y > self.waterLevel + 0.02 ? y + 0.04 : null;
 					}
 				}
 			});
 		}
 
 		if (this.fog !== null) this.fog.weather = this._fogWeather;
+		this.configure(options);
 		this.setMode(options.mode || 'clear', true);
+	}
+
+	/** Частичные настройки; нечисловые значения игнорируются, диапазоны ограничены. */
+	configure(options = {}) {
+		const s = this._settings;
+		const number = (target, source, key, min, max) => {
+			if (Number.isFinite(source[key])) target[key] = Math.min(max, Math.max(min, source[key]));
+		};
+		number(s, options, 'intensity', 0, 1);
+		number(s, options, 'transition', 0, 60);
+		number(s, options, 'splashRate', 0, 1000);
+		const wind = options.wind || {};
+		for (const key of ['speed', 'direction']) {
+			if (wind[key] === null) s.wind[key] = null;
+			else number(s.wind, wind, key, key === 'speed' ? 0 : -36000, key === 'speed' ? 60 : 36000);
+		}
+		number(s.wind, wind, 'gusts', 0, 1);
+		for (const kind of ['rain', 'snow']) {
+			const o = options[kind] || {}, target = s[kind];
+			for (const [key, min, max] of [['density', 0, 1], ['speed', 0, 80], ['opacity', 0, 1], ['radius', 5, 100], ['height', 5, 100]]) number(target, o, key, min, max);
+		}
+		const rain = options.rain || {}, snow = options.snow || {};
+		for (const [key, min, max] of [['width', 0.001, 1], ['length', 0, 10], ['exposure', 0, 0.1]]) number(s.rain, rain, key, min, max);
+		for (const [key, min, max] of [['sway', 0, 5], ['frequency', 0, 10], ['flutter', 0, 1]]) number(s.snow, snow, key, min, max);
+		if (Array.isArray(snow.size) && snow.size.length === 2 && snow.size.every(Number.isFinite)) {
+			s.snow.size = snow.size.map(v => Math.max(0.005, Math.min(2, v))).sort((a, b) => a - b);
+		}
+		if (this.rainField) this.rainField.configure({ fall: s.rain.speed, size: [s.rain.width, s.rain.length], opacity: s.rain.opacity, exposure: s.rain.exposure });
+		if (this.snowField) this.snowField.configure({ fall: s.snow.speed, size: s.snow.size, opacity: s.snow.opacity, sway: [s.snow.sway, s.snow.frequency], flutter: s.snow.flutter });
+		this._groundTime = 0;
+		return this;
+	}
+
+	/** Независимая копия настроек. Направление ветра — градусы, null — автоматическое. */
+	getSettings() {
+		const s = this._settings;
+		return { ...s, wind: { ...s.wind }, rain: { ...s.rain }, snow: { ...s.snow, size: s.snow.size.slice() } };
+	}
+
+	/** Источник видимой поверхности: например (x,z) => world.groundHeight(x,z). */
+	setGround(groundFn) {
+		this.groundFn = typeof groundFn === 'function' ? groundFn : null;
+		this._groundTime = 0;
+		return this;
+	}
+
+	_updateGround(dt) {
+		const fields = [this.rainField, this.snowField];
+		for (const field of fields) if (field) field.uniforms.uGroundEnabled.value = this.groundFn !== null ? 1 : 0;
+		if (this.groundFn === null || !fields.some(Boolean)) return;
+		this._groundTime -= dt;
+		const c = this._cameraPosition;
+		if (this._groundTime > 0 && Math.abs(c.x - this._groundCenter.x) < 2 && Math.abs(c.z - this._groundCenter.z) < 2) return;
+		const n = 64, radius = Math.max(this._settings.rain.radius, this._settings.snow.radius) + 4;
+		const span = radius * 2, step = span / (n - 1);
+		const x0 = c.x - radius, z0 = c.z - radius;
+		if (this._groundMap === null) {
+			this._groundMap = new THREE.DataTexture(new Float32Array(n * n), n, n, THREE.RedFormat, THREE.FloatType);
+			this._groundMap.minFilter = this._groundMap.magFilter = THREE.NearestFilter;
+			this._groundMap.generateMipmaps = false;
+		}
+		const data = this._groundMap.image.data;
+		for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+			const h = this.groundFn(x0 + x * step, z0 + z * step);
+			data[z * n + x] = Number.isFinite(h) ? Math.max(h, this.waterLevel) : this.waterLevel;
+		}
+		this._groundMap.needsUpdate = true;
+		for (const field of fields) if (field) {
+			field.uniforms.uGroundMap.value = this._groundMap;
+			field.uniforms.uGroundBounds.value.set(x0 - step * 0.5, z0 - step * 0.5, span + step, span + step);
+		}
+		this._groundCenter.copy(c);
+		this._groundTime = 0.25;
 	}
 
 	get modeLabel() { return WEATHER_MODES[this.mode].label; }
@@ -5544,8 +5814,8 @@ const WeatherManager = class extends EventDispatcher {
 		}
 		this.mode = name;
 		if (immediate === true) {
-			this.rain = name === 'rain' ? 0.85 : name === 'storm' ? 1 : 0;
-			this.snow = name === 'snow' ? 1 : 0;
+			this.rain = (name === 'rain' ? 0.85 : name === 'storm' ? 1 : 0) * this._settings.intensity;
+			this.snow = name === 'snow' ? this._settings.intensity : 0;
 		}
 		this.dispatchEvent({ type: 'mode', mode: name, label: this.modeLabel });
 		return this;
@@ -5557,25 +5827,26 @@ const WeatherManager = class extends EventDispatcher {
 	}
 
 	update(dt) {
-		if (!(dt > 0)) dt = 0;
+		if (!(dt > 0) || !Number.isFinite(dt)) dt = 0;
 		if (dt > 0.25) dt = 0.25;
 		this.time += dt;
 		const t = this.time;
 		const m = this.mode;
 
-		const tRain = m === 'rain' ? 0.85 : m === 'storm' ? 1 : 0;
-		const tSnow = m === 'snow' ? 1 : 0;
-		const k = 1 - Math.exp(-dt / 1.1);
+		const s = this._settings;
+		const tRain = (m === 'rain' ? 0.85 : m === 'storm' ? 1 : 0) * s.intensity;
+		const tSnow = m === 'snow' ? s.intensity : 0;
+		const k = s.transition === 0 ? 1 : 1 - Math.exp(-dt / s.transition);
 		this.rain += (tRain - this.rain) * k;
 		this.snow += (tSnow - this.snow) * k;
 		if (Math.abs(tRain - this.rain) < 0.002) this.rain = tRain;
 		if (Math.abs(tSnow - this.snow) < 0.002) this.snow = tSnow;
 
 		const stormB = m === 'storm' ? 1 : 0;
-		const windBase = this.rain * (5.5 + 5 * stormB) + this.snow * 1.9;
-		const gust = 0.72 + 0.28 * Math.sin(t * 0.63) + 0.14 * Math.sin(t * 1.91 + 2.2);
+		const windBase = s.wind.speed !== null ? s.wind.speed : this.rain * (5.5 + 5 * stormB) + this.snow * 1.9;
+		const gust = 1 + s.wind.gusts * (0.65 * Math.sin(t * 0.63) + 0.35 * Math.sin(t * 1.91 + 2.2));
 		this.windSpeed = windBase * gust;
-		this.windAngle = t * 0.045 + Math.sin(t * 0.017) * 1.7;
+		this.windAngle = s.wind.direction !== null ? s.wind.direction * Math.PI / 180 : t * 0.045 + Math.sin(t * 0.017) * 1.7;
 		if (this.particles !== null) {
 			this.particles.wind.set(
 				Math.cos(this.windAngle) * this.windSpeed, 0,
@@ -5585,41 +5856,28 @@ const WeatherManager = class extends EventDispatcher {
 
 		const sub = this.fog !== null ? this.fog.submerge : 0;
 		this.underwater = sub > 0.35;
-		const vis = this.fog !== null ? this.fog.visibility : 380;
 		const hideK = this.underwater ? 0 : 1;
+		if (this.camera !== null) this.camera.getWorldPosition(this._cameraPosition);
+		if (hideK > 0 && (this.rain > 0.003 || this.snow > 0.003)) this._updateGround(dt);
 
-		if (this.rainField !== null) {
-			const rI = this.rain * (m === 'storm' ? 1.1 : 1) * hideK;
-			this.rainField.setIntensity(rI);
-			if (rI > 0.003) {
-				const rad = Math.min(55, Math.max(20, vis * 0.22));
-				const hh = Math.min(48, Math.max(24, rad * 0.85));
-				this.rainField.setBox(rad * 2, hh * 2, rad * 2);
-				this.rainField.uniforms.uCenterOff.value.set(0, hh * 0.3, 0);
-				const volume = 8 * rad * rad * hh;
-				this.rainField.setBudget(Math.min(this.rainField.capacity, volume * 0.028));
-				this.rainField.uniforms.uFall.value = 28 + 6 * stormB + this.windSpeed * 0.12;
-			}
-		}
-		if (this.snowField !== null) {
-			const sI = this.snow * hideK;
-			this.snowField.setIntensity(sI);
-			if (sI > 0.003) {
-				const rad = Math.min(45, Math.max(18, vis * 0.2));
-				const hh = Math.min(40, Math.max(20, rad * 0.8));
-				this.snowField.setBox(rad * 2, hh * 2, rad * 2);
-				this.snowField.uniforms.uCenterOff.value.set(0, hh * 0.55, 0);
-				const volume = 8 * rad * rad * hh;
-				this.snowField.setBudget(Math.min(this.snowField.capacity, volume * 0.045));
-				this.snowField.uniforms.uFall.value = 1.05 + this.windSpeed * 0.02;
-			}
+		// Фиксированный объём: изменение тумана не перемещает всё поле.
+		for (const kind of ['rain', 'snow']) {
+			const field = kind === 'rain' ? this.rainField : this.snowField;
+			if (field === null) continue;
+			const cfg = s[kind], amount = this[kind] * hideK;
+			const volume = 4 * cfg.radius * cfg.radius * cfg.height;
+			field.setBox(cfg.radius * 2, cfg.height, cfg.radius * 2);
+			field.uniforms.uCenterOff.value.set(0, cfg.height * 0.2, 0);
+			// Интенсивность управляет плотностью; альфа остаётся читаемой и в морось.
+			field.setBudget(volume * cfg.density * amount);
+			field.setIntensity(Math.min(1, amount * 8));
 		}
 
 		if (this.splashEmitter !== null && this.camera !== null) {
-			const rate = hideK * (this.snow > 0.5 ? 0 : 150 * this.rain * this.rain);
+			const rate = hideK * (this.snow > 0.5 ? 0 : s.splashRate * this.rain * this.rain);
 			this.splashEmitter.rate = rate;
 			this.splashEmitter.enabled = rate > 1;
-			this._splashPos.copy(this.camera.position);
+			this._splashPos.copy(this._cameraPosition);
 		}
 
 		this._fogWeather.rain = this.rain * hideK;
@@ -5754,6 +6012,9 @@ const WeatherManager = class extends EventDispatcher {
 			this.splashSystem.removeEmitter(this.splashEmitter);
 			this.splashEmitter = null;
 		}
+		if (this._ownsSplashSystem && this.splashSystem !== null) pm.destroySystem(this.splashSystem);
+		this.splashSystem = null;
+		if (this._groundMap !== null) { this._groundMap.dispose(); this._groundMap = null; }
 		if (this.fog !== null && this.fog.weather === this._fogWeather) this.fog.weather = null;
 		if (this.lightning !== null) this.lightning.intensity = 0;
 		this.rain = 0;
@@ -5897,6 +6158,16 @@ const Terrain = class {
 			}
 		}
 		this._colScratch = [0, 0, 0];
+		// Sparse-слой рантайм-правок высот: Map<"ix,iz", delta> или null.
+		// null — нейтральный дефолт: height() идёт по прежней ветке без аллокаций.
+		this._edits = null;
+		if (options.editCellSize !== undefined && options.editCellSize !== null) {
+			const ecs = options.editCellSize;
+			if (!(Number.isFinite(ecs) && ecs > 0)) throw new Error('Terrain: editCellSize должен быть > 0');
+			this._editCellSize = ecs;
+		} else {
+			this._editCellSize = 1;
+		}
 	}
 
 	height(x, z) {
@@ -5904,7 +6175,125 @@ const Terrain = class {
 		const base = fbm(this._baseNoiseFn, x * s, z * s, this._baseOpts);
 		let ridge = fbm(this._ridgeNoiseFn, x * s * 0.7, z * s * 0.7, this._ridgeOpts);
 		ridge = ridge * ridge;
-		return (base * (1 - this.ridgeMix) + (ridge * 2 - 1) * this.ridgeMix) * this.amplitude;
+		const h = (base * (1 - this.ridgeMix) + (ridge * 2 - 1) * this.ridgeMix) * this.amplitude;
+		if (this._edits === null) return h;
+		return h + this.getEditDelta(x, z);
+	}
+
+	_editKey(ix, iz) {
+		return ix + ',' + iz;
+	}
+
+	_editNode(ix, iz) {
+		const v = this._edits.get(this._editKey(ix, iz));
+		return v === undefined ? 0 : v;
+	}
+
+	_addEditNode(ix, iz, delta) {
+		if (delta === 0 || !Number.isFinite(delta)) return;
+		const key = this._editKey(ix, iz);
+		const prev = this._edits.get(key);
+		this._edits.set(key, (prev === undefined ? 0 : prev) + delta);
+	}
+
+	/** Дельта высоты в точке (x,z): билинейная выборка sparse-сетки правок. */
+	getEditDelta(x, z) {
+		if (this._edits === null) return 0;
+		const cell = this._editCellSize;
+		const gx = x / cell, gz = z / cell;
+		const ix = Math.floor(gx), iz = Math.floor(gz);
+		const fx = gx - ix, fz = gz - iz;
+		const d00 = this._editNode(ix, iz);
+		const d10 = this._editNode(ix + 1, iz);
+		const d01 = this._editNode(ix, iz + 1);
+		const d11 = this._editNode(ix + 1, iz + 1);
+		if (d00 === 0 && d10 === 0 && d01 === 0 && d11 === 0) return 0;
+		const top = d00 + (d10 - d00) * fx;
+		const bottom = d01 + (d11 - d01) * fx;
+		return top + (bottom - top) * fz;
+	}
+
+	/**
+	 * Рантайм-правка высот радиальной кистью.
+	 * @param {number} x центр кисти по X
+	 * @param {number} z центр кисти по Z
+	 * @param {number} radius радиус кисти (> 0)
+	 * @param {number} amount величина (raise/lower) или сила 0..1 (flatten/smooth)
+	 * @param {'raise'|'lower'|'flatten'|'smooth'} [mode='raise']
+	 * @returns {Terrain}
+	 */
+	editHeight(x, z, radius, amount, mode = 'raise') {
+		if (!Number.isFinite(x) || !Number.isFinite(z)) {
+			throw new Error('Terrain.editHeight: координаты должны быть конечными числами');
+		}
+		if (!(Number.isFinite(radius) && radius > 0)) {
+			throw new Error('Terrain.editHeight: radius должен быть > 0');
+		}
+		if (!Number.isFinite(amount)) {
+			throw new Error('Terrain.editHeight: amount должен быть конечным числом');
+		}
+		if (mode === undefined || mode === null) mode = 'raise';
+		if (mode !== 'raise' && mode !== 'lower' && mode !== 'flatten' && mode !== 'smooth') {
+			throw new Error('Terrain.editHeight: неизвестный mode "' + mode + '"');
+		}
+		if (this._edits === null) this._edits = new Map();
+
+		const cell = this._editCellSize;
+		const radiusSq = radius * radius;
+		const minIX = Math.floor((x - radius) / cell);
+		const maxIX = Math.ceil((x + radius) / cell);
+		const minIZ = Math.floor((z - radius) / cell);
+		const maxIZ = Math.ceil((z + radius) / cell);
+		const needTarget = mode === 'flatten' || mode === 'smooth';
+		const centerH = mode === 'flatten' ? this.height(x, z) : 0;
+
+		// 4 числа на узел: ix, iz, вес, целевая высота.
+		// Для smooth цель считается ДО применения правок — результат не зависит от порядка.
+		const affected = [];
+		for (let iz = minIZ; iz <= maxIZ; iz++) {
+			const wz = iz * cell;
+			const dz = wz - z;
+			for (let ix = minIX; ix <= maxIX; ix++) {
+				const wx = ix * cell;
+				const dx = wx - x;
+				const distSq = dx * dx + dz * dz;
+				if (distSq > radiusSq) continue;
+				const t = 1 - distSq / radiusSq;
+				const weight = t * t;
+				if (weight <= 0) continue;
+				let target = 0;
+				if (needTarget) {
+					if (mode === 'flatten') target = centerH;
+					else {
+						target = (this.height(wx + cell, wz) + this.height(wx - cell, wz) +
+							this.height(wx, wz + cell) + this.height(wx, wz - cell)) * 0.25;
+					}
+				}
+				affected.push(ix, iz, weight, target);
+			}
+		}
+
+		const magnitude = Math.abs(amount);
+		const blend = needTarget ? Math.min(1, magnitude) : 0;
+		for (let i = 0; i < affected.length; i += 4) {
+			const ix = affected[i], iz = affected[i + 1];
+			const weight = affected[i + 2];
+			let delta;
+			if (mode === 'raise') delta = magnitude * weight;
+			else if (mode === 'lower') delta = -magnitude * weight;
+			else {
+				const wx = ix * cell, wz = iz * cell;
+				delta = (affected[i + 3] - this.height(wx, wz)) * blend * weight;
+			}
+			this._addEditNode(ix, iz, delta);
+		}
+		return this;
+	}
+
+	/** Очистить все рантайм-правки (возврат к bit-for-bit базовому рельефу). */
+	clearEdits() {
+		this._edits = null;
+		return this;
 	}
 
 	normal(x, z, out, eps = 0.5) {
@@ -6309,6 +6698,120 @@ const SpatialHashGrid = class {
 	}
 };
 
+/**
+ * Сеточный кэш высот для физики. Источник задаётся функцией height(x,z),
+ * refreshRegion() перечитывает кэш в прямоугольнике (после правок террейна),
+ * height() интерполирует значения билинейно. По умолчанию cellSize = 8.
+ */
+const TerrainHeightfield = class {
+	constructor(options = {}) {
+		this.source = null;
+		this.cellSize = 8;
+		this._cells = new Map();
+		this._warnedNoSource = false;
+		this.bounds = null;
+		if (options.cellSize !== undefined && options.cellSize !== null) {
+			this._checkCellSize(options.cellSize);
+			this.cellSize = options.cellSize;
+		}
+		if (options.source !== undefined && options.source !== null) {
+			this.setSource(options.source, options);
+		}
+	}
+
+	_checkCellSize(cellSize) {
+		if (!(Number.isFinite(cellSize) && cellSize > 0)) {
+			throw new Error('TerrainHeightfield: cellSize должен быть > 0');
+		}
+	}
+
+	setSource(fn, options = {}) {
+		if (typeof fn !== 'function') {
+			throw new Error('TerrainHeightfield.setSource: нужна функция height(x, z)');
+		}
+		if (options === null || options === undefined) options = {};
+		if (options.cellSize !== undefined && options.cellSize !== null) {
+			this._checkCellSize(options.cellSize);
+			this.cellSize = options.cellSize;
+		}
+		this.source = fn;
+		this._cells.clear();
+		this._warnedNoSource = false;
+		this.bounds = null;
+		return this;
+	}
+
+	_sample(ix, iz) {
+		const key = ix + ',' + iz;
+		const cached = this._cells.get(key);
+		if (cached !== undefined) return cached;
+		const v = this.source(ix * this.cellSize, iz * this.cellSize);
+		const value = Number.isFinite(v) ? v : 0;
+		this._cells.set(key, value);
+		return value;
+	}
+
+	/** Билинейная высота из кэш-сетки (пропуски досэмплируются лениво). */
+	height(x, z) {
+		if (this.source === null) {
+			if (!this._warnedNoSource) {
+				console.warn('ThreeForge: TerrainHeightfield.height — источник не задан, возвращается 0');
+				this._warnedNoSource = true;
+			}
+			return 0;
+		}
+		if (!Number.isFinite(x) || !Number.isFinite(z)) return 0;
+		const cell = this.cellSize;
+		const gx = x / cell, gz = z / cell;
+		const ix = Math.floor(gx), iz = Math.floor(gz);
+		const fx = gx - ix, fz = gz - iz;
+		const d00 = this._sample(ix, iz);
+		const d10 = this._sample(ix + 1, iz);
+		const d01 = this._sample(ix, iz + 1);
+		const d11 = this._sample(ix + 1, iz + 1);
+		const top = d00 + (d10 - d00) * fx;
+		const bottom = d01 + (d11 - d01) * fx;
+		return top + (bottom - top) * fz;
+	}
+
+	/** Перечитать кэш в мировом прямоугольнике (инвалидация после правок). */
+	refreshRegion(minX, minZ, maxX, maxZ) {
+		if (!Number.isFinite(minX) || !Number.isFinite(minZ) ||
+			!Number.isFinite(maxX) || !Number.isFinite(maxZ)) {
+			throw new Error('TerrainHeightfield.refreshRegion: границы должны быть конечными числами');
+		}
+		if (minX > maxX || minZ > maxZ) {
+			throw new Error('TerrainHeightfield.refreshRegion: minX/minZ должны быть <= maxX/maxZ');
+		}
+		if (this.source === null) {
+			if (!this._warnedNoSource) {
+				console.warn('ThreeForge: TerrainHeightfield.refreshRegion — источник не задан');
+				this._warnedNoSource = true;
+			}
+			return this;
+		}
+		const cell = this.cellSize;
+		const ix0 = Math.floor(minX / cell), ix1 = Math.ceil(maxX / cell);
+		const iz0 = Math.floor(minZ / cell), iz1 = Math.ceil(maxZ / cell);
+		for (let iz = iz0; iz <= iz1; iz++) {
+			const wz = iz * cell;
+			for (let ix = ix0; ix <= ix1; ix++) {
+				const v = this.source(ix * cell, wz);
+				this._cells.set(ix + ',' + iz, Number.isFinite(v) ? v : 0);
+			}
+		}
+		this.bounds = { minX, minZ, maxX, maxZ };
+		return this;
+	}
+
+	/** Полный сброс кэша; следующий height() снова досэмплирует источник. */
+	clear() {
+		this._cells.clear();
+		this.bounds = null;
+		return this;
+	}
+};
+
 const PhysicsWorld = class {
 	constructor(options = {}) {
 		this.gravity = options.gravity !== undefined ? options.gravity.clone() : new Vector3(0, -25, 0);
@@ -6322,6 +6825,7 @@ const PhysicsWorld = class {
 		this.hashAwakeMin = options.hashAwakeMin !== undefined ? options.hashAwakeMin : 24;
 		this.hashAwakeRatio = 0.15;
 		this.heightfield = null;
+		this.heightfieldGrid = null;
 		this.heightfieldEps = 0.5;
 		this.contacts = [];
 		this.recordContacts = options.recordContacts === true;
@@ -6372,6 +6876,33 @@ const PhysicsWorld = class {
 	setHeightfield(fn) {
 		this.heightfield = fn;
 		return this;
+	}
+
+	/**
+	 * Сеточный heightfield-коллайдер (TerrainHeightfield или объект с height(x,z)).
+	 * Сосуществует с setHeightfield(): при наличии grid он имеет приоритет,
+	 * heightfield остаётся нетронутым и снова используется после setHeightfieldGrid(null).
+	 */
+	setHeightfieldGrid(collider) {
+		if (collider === null || collider === undefined) {
+			this.heightfieldGrid = null;
+			return this;
+		}
+		if (typeof collider === 'function') {
+			this.heightfieldGrid = { height: collider };
+			return this;
+		}
+		if (typeof collider.height !== 'function') {
+			throw new Error('PhysicsWorld.setHeightfieldGrid: коллайдер должен иметь height(x, z)');
+		}
+		this.heightfieldGrid = collider;
+		return this;
+	}
+
+	_heightAt(x, z) {
+		const grid = this.heightfieldGrid;
+		if (grid !== null) return grid.height(x, z);
+		return this.heightfield(x, z);
 	}
 
 	step(dt) {
@@ -6468,7 +6999,7 @@ const PhysicsWorld = class {
 		}
 
 		for (let iter = 0; iter < this.iterations; iter++) {
-			if (this.heightfield !== null) {
+			if (this.heightfield !== null || this.heightfieldGrid !== null) {
 				for (let i = 0; i < awake.length; i++) this._collideHeightfield(awake[i]);
 			}
 			for (let p = 0; p < pairs.length; p += 2) this._collidePair(pairs[p], pairs[p + 1]);
@@ -6607,10 +7138,10 @@ const PhysicsWorld = class {
 	}
 
 	_collideHeightfield(body) {
-		const hf = this.heightfield;
+		if (this.heightfield === null && this.heightfieldGrid === null) return;
 		const x = body.position.x, z = body.position.z;
 		const support = body.shape === 'sphere' ? body.radius : body.halfExtents.y;
-		const groundY = hf(x, z);
+		const groundY = this._heightAt(x, z);
 		const penetration = groundY + support - body.position.y;
 		if (penetration <= -this.groundSlop) return;
 		if (penetration <= 0) {
@@ -6619,8 +7150,8 @@ const PhysicsWorld = class {
 			return;
 		}
 		const eps = this.heightfieldEps;
-		const hL = hf(x - eps, z), hR = hf(x + eps, z);
-		const hD = hf(x, z - eps), hU = hf(x, z + eps);
+		const hL = this._heightAt(x - eps, z), hR = this._heightAt(x + eps, z);
+		const hD = this._heightAt(x, z - eps), hU = this._heightAt(x, z + eps);
 		_physNormal.set(hL - hR, 2 * eps, hD - hU);
 		if (_physNormal.y < 0) _physNormal.y = -_physNormal.y;
 		if (_physNormal.lengthSq() < 1e-12) _physNormal.set(0, 1, 0);
@@ -6744,6 +7275,7 @@ const InputManager = class extends EventDispatcher {
 		this.enabled = true;
 		this._gamepadCache = null;
 		this._gamepadCached = false;
+		this._gamepadButtons = new Set();
 		this._onKeyDown = this._onKeyDown.bind(this);
 		this._onKeyUp = this._onKeyUp.bind(this);
 		this._onMouseMove = this._onMouseMove.bind(this);
@@ -6775,10 +7307,10 @@ const InputManager = class extends EventDispatcher {
 	}
 
 	disconnect() {
+		this._resetState();
 		if (this.domElement === null || typeof window === 'undefined') return this;
 		if (this._connected !== true) return this;
 		this._connected = false;
-		this._resetState();
 		window.removeEventListener('keydown', this._onKeyDown);
 		window.removeEventListener('keyup', this._onKeyUp);
 		window.removeEventListener('mousemove', this._onMouseMove);
@@ -6794,13 +7326,14 @@ const InputManager = class extends EventDispatcher {
 		return this;
 	}
 
+	/** Привязки: KeyboardEvent.code, MouseN или GamepadN (индекс кнопки). */
 	bind(action, ...codes) {
 		let set = this._actions.get(action);
 		if (set === undefined) { set = new Set(); this._actions.set(action, set); }
 		for (const code of codes) {
 			const c = String(code);
 			set.add(c);
-			if (!c.startsWith('Mouse')) this._boundCodes.add(c);
+			if (!c.startsWith('Mouse') && !c.startsWith('Gamepad')) this._boundCodes.add(c);
 		}
 		return this;
 	}
@@ -6815,9 +7348,12 @@ const InputManager = class extends EventDispatcher {
 	isDown(action) {
 		const set = this._actions.get(action);
 		if (set === undefined) return false;
+		this.gamepad();
 		for (const code of set) {
 			if (code.startsWith('Mouse')) {
 				if (this.mouseButtons.has(Number(code.slice(5)))) return true;
+			} else if (code.startsWith('Gamepad')) {
+				if (this._gamepadButtons.has(code)) return true;
 			} else if (this.keys.has(code)) return true;
 		}
 		return false;
@@ -6826,6 +7362,7 @@ const InputManager = class extends EventDispatcher {
 	isPressed(action) {
 		const set = this._actions.get(action);
 		if (set === undefined) return false;
+		this.gamepad();
 		for (const code of set) if (this._pressed.has(code)) return true;
 		return false;
 	}
@@ -6833,6 +7370,7 @@ const InputManager = class extends EventDispatcher {
 	isReleased(action) {
 		const set = this._actions.get(action);
 		if (set === undefined) return false;
+		this.gamepad();
 		for (const code of set) if (this._released.has(code)) return true;
 		return false;
 	}
@@ -6869,6 +7407,7 @@ const InputManager = class extends EventDispatcher {
 		if (next === this.enabled) return this;
 		this.enabled = next;
 		if (next === false) this._resetState();
+		else this._gamepadCached = false;
 		return this;
 	}
 
@@ -6884,17 +7423,37 @@ const InputManager = class extends EventDispatcher {
 		return out;
 	}
 
+	/** Один опрос за кадр; gamepadIndex=null выбирает первый подключённый. */
 	gamepad() {
 		if (this._gamepadCached) return this._gamepadCache;
 		this._gamepadCached = true;
-		if (typeof navigator === 'undefined' || navigator.getGamepads === undefined) {
-			this._gamepadCache = null;
-			return null;
-		}
-		const pads = navigator.getGamepads();
 		this._gamepadCache = null;
-		for (let i = 0; i < pads.length; i++) {
-			if (pads[i] && pads[i].connected) { this._gamepadCache = pads[i]; break; }
+		if (this.enabled && typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+			const pads = navigator.getGamepads();
+			if (this.gamepadIndex !== null) {
+				const pad = pads[this.gamepadIndex];
+				if (pad && pad.connected) this._gamepadCache = pad;
+			} else {
+				for (let i = 0; i < pads.length; i++) {
+					if (pads[i] && pads[i].connected) { this._gamepadCache = pads[i]; break; }
+				}
+			}
+		}
+		const buttons = this._gamepadCache !== null ? this._gamepadCache.buttons : [];
+		for (const code of this._gamepadButtons) {
+			const button = buttons[Number(code.slice(7))];
+			if (!button || !button.pressed) {
+				this._gamepadButtons.delete(code);
+				this._released.add(code);
+			}
+		}
+		for (let i = 0; i < buttons.length; i++) {
+			if (!buttons[i].pressed) continue;
+			const code = 'Gamepad' + i;
+			if (!this._gamepadButtons.has(code)) {
+				this._gamepadButtons.add(code);
+				this._pressed.add(code);
+			}
 		}
 		return this._gamepadCache;
 	}
@@ -6910,6 +7469,8 @@ const InputManager = class extends EventDispatcher {
 	}
 
 	endFrame() {
+		// Обновляем удержания, даже если в этом кадре действия не читались.
+		this.gamepad();
 		this._pressed.clear();
 		this._released.clear();
 		this.mouse.wheel = 0;
@@ -6971,6 +7532,9 @@ const InputManager = class extends EventDispatcher {
 	_resetState() {
 		this.keys.clear();
 		this.mouseButtons.clear();
+		this._gamepadButtons.clear();
+		this._gamepadCache = null;
+		this._gamepadCached = false;
 		this._pressed.clear();
 		this._released.clear();
 		this.mouse.dx = 0;
@@ -7884,6 +8448,7 @@ void main() {
 
 const _ppSize = new THREE.Vector2();
 const _ppClearColor = new THREE.Color();
+const _ppWhite = new THREE.Color(1, 1, 1);
 
 const PostPipeline = class extends THREE.EventDispatcher {
 	constructor(options = {}) {
@@ -8239,6 +8804,8 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		}
 
 		this.sceneRT = null;
+		this.refractionDepthRT = null;
+		this._refractionSurfaces = new Set();
 		this.normalRT = null;
 		this.aoRT = null;
 		this.aoBlurRT = null;
@@ -8680,6 +9247,10 @@ const PostPipeline = class extends THREE.EventDispatcher {
 			camera.projectionMatrix.copy(this._projJittered);
 		}
 
+		// Вода не может читать depth attachment того же framebuffer, куда
+		// сейчас рисуется. Отдельная глубина суши нужна только при refraction.
+		if (this._refractionSurfaces.size > 0) this._renderRefractionDepth(scene, camera);
+
 		if (this.quality === 'high' && (aoOn || this.debug === 'normals')) {
 			const t0 = this.profile ? _tfNow() : 0;
 			this._hideForPrepass(scene);
@@ -8887,12 +9458,15 @@ const PostPipeline = class extends THREE.EventDispatcher {
 				this._finalBlit(this.rtPost.texture, raysOn);
 				renderer.setRenderTarget(null);
 				renderer.render(this._fsScene, this._fsCamera);
-			} else if (raysOn) {
+			} else if (raysOn || this.gradeOptions.vignette !== 0 || this.gradeOptions.saturation !== 1 ||
+				!this.gradeOptions.tint.equals(_ppWhite)) {
+				// Grade требует финального прохода и без AA/god-rays.
+				// Нейтральный grade сохраняет прежний короткий маршрут в canvas.
 				this.compositeMat.uniforms.uDither.value = 0;
 				this._ensureLdr();
 				renderer.setRenderTarget(this.ldrRT);
 				renderer.render(this._fsScene, this._fsCamera);
-				this._finalBlit(this.ldrRT.texture, true);
+				this._finalBlit(this.ldrRT.texture, raysOn);
 				renderer.setRenderTarget(null);
 				renderer.render(this._fsScene, this._fsCamera);
 			} else {
@@ -8906,6 +9480,35 @@ const PostPipeline = class extends THREE.EventDispatcher {
 			this.stats.ms = _tfNow() - tAll;
 			this.stats.passes = renderer.info.render.calls;
 		}
+	}
+
+	_renderRefractionDepth(scene, camera) {
+		const renderer = this.renderer;
+		if (this.refractionDepthRT === null) {
+			this.refractionDepthRT = new THREE.WebGLRenderTarget(this._w, this._h);
+			this.refractionDepthRT.depthTexture = new THREE.DepthTexture(this._w, this._h, THREE.UnsignedIntType);
+		} else this.refractionDepthRT.setSize(this._w, this._h);
+		const target = renderer.getRenderTarget(), override = scene.overrideMaterial;
+		const shadows = renderer.shadowMap.enabled;
+		const visibility = [];
+		this._hideForPrepass(scene);
+		for (const surface of this._refractionSurfaces) {
+			visibility.push([surface, surface.visible]); surface.visible = false;
+		}
+		try {
+			renderer.shadowMap.enabled = false;
+			scene.overrideMaterial = this.normalMat;
+			renderer.setRenderTarget(this.refractionDepthRT);
+			renderer.clear();
+			renderer.render(scene, camera);
+		} finally {
+			scene.overrideMaterial = override;
+			renderer.shadowMap.enabled = shadows;
+			for (const [surface, visible] of visibility) surface.visible = visible;
+			this._restoreAfterPrepass();
+			renderer.setRenderTarget(target);
+		}
+		for (const surface of this._refractionSurfaces) surface.setDepthTexture(this.refractionDepthRT.depthTexture);
 	}
 
 	_finalBlit(colorTex, rays) {
@@ -9001,6 +9604,9 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		if (this.rtBloomA !== null) { this.rtBloomA.dispose(); this.rtBloomB.dispose(); }
 		this.bloomBrightMat.dispose();
 		this.bloomBlurMat.dispose();
+		if (this.refractionDepthRT !== null) this.refractionDepthRT.dispose();
+		for (const surface of this._refractionSurfaces) surface.bindPostPipeline(null);
+		this._refractionSurfaces.clear();
 		if (this.sceneRT !== null) {
 			this.sceneRT.dispose();
 			if (this.sceneRT.depthTexture !== null && this.sceneRT.depthTexture !== undefined) {
@@ -10410,6 +11016,9 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		this._disposed = false;
 		this._neededSet = null;
 		this._queuedKeys = new Map();
+		// Чанки, затронутые правками террейна: воркеры не видят _edits,
+		// поэтому такие чанки пересобираются синхронно на main-thread.
+		this._dirty = new Map();
 
 		if (this.workers > 0) this._initWorkers();
 	}
@@ -10545,6 +11154,8 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		}
 		entry.busy = false;
 		if (msg.cmd === 'built') {
+			// Воркер собрал геометрию без правок: не затираем sync-rebuild.
+			if (this._dirty.has(_tsKey(msg.chunkX, msg.chunkZ))) return;
 			this._assemble(msg.chunkX, msg.chunkZ, req.job.seg, msg.arrays);
 		} else {
 			console.warn('ThreeForge: TerrainStreamer — воркер не собрал чанк:', msg.error);
@@ -10613,6 +11224,12 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 				const job = this._dequeue();
 				if (!this._jobStillNeeded(job)) continue;
 				this._prepareJob(job);
+				if (this._dirty.has(job.key)) {
+					this._buildSync(job);
+					this._dirty.delete(job.key);
+					builtThisFrame++;
+					continue;
+				}
 				this._dispatchWorker(job);
 				continue;
 			}
@@ -10621,6 +11238,7 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 			if (!this._jobStillNeeded(job)) continue;
 			this._prepareJob(job);
 			this._buildSync(job);
+			this._dirty.delete(job.key);
 			builtThisFrame++;
 			if (_tfNow() - t0 > this.budgetMs) break;
 		}
@@ -10755,6 +11373,49 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		return { cx: Math.floor(x / this.chunkSize), cz: Math.floor(z / this.chunkSize) };
 	}
 
+	/**
+	 * Пометить чанк затронутым рантайм-правкой террейна.
+	 * Пока чанк в _dirty, воркерные результаты для него отбрасываются,
+	 * а сборка идёт через sync-путь (_buildSync) — воркеры не видят _edits.
+	 */
+	markDirty(cx, cz) {
+		if (!Number.isFinite(cx) || !Number.isFinite(cz)) {
+			throw new Error('TerrainStreamer.markDirty: нужны числовые индексы чанка');
+		}
+		cx = Math.floor(cx);
+		cz = Math.floor(cz);
+		const key = _tsKey(cx, cz);
+		this._dirty.set(key, { cx, cz });
+		const chunk = this.chunks.get(key);
+		if (chunk !== undefined) chunk.stale = true;
+		return this;
+	}
+
+	/** Пересобрать все помеченные чанки синхронно на main-thread (видит _edits). */
+	rebuildEdited() {
+		if (this._disposed === true || this._dirty.size === 0) return this;
+		const entries = Array.from(this._dirty.values());
+		this._dirty.clear();
+		const ccx = Math.floor(this.focusPosition.x / this.chunkSize);
+		const ccz = Math.floor(this.focusPosition.z / this.chunkSize);
+		for (let i = 0; i < entries.length; i++) {
+			const cx = entries[i].cx, cz = entries[i].cz;
+			const key = _tsKey(cx, cz);
+			const chunk = this.chunks.get(key);
+			let seg;
+			if (chunk !== undefined) {
+				seg = chunk.seg;
+			} else {
+				const ring = Math.max(Math.abs(cx - ccx), Math.abs(cz - ccz));
+				seg = this._segmentsForRing(ring);
+			}
+			const job = { cx, cz, seg, prio: 0, key, skirt: 0, stitch: null };
+			this._prepareJob(job);
+			this._buildSync(job);
+		}
+		return this;
+	}
+
 	forceRebuildAll() {
 		for (const chunk of this.chunks.values()) chunk.stale = true;
 		const ccx = Math.floor(this.focusPosition.x / this.chunkSize);
@@ -10780,6 +11441,7 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		this._queue.length = 0;
 		this._queuedKeys.clear();
 		this._inFlight.clear();
+		this._dirty.clear();
 	}
 };
 
@@ -11102,6 +11764,133 @@ function createTerrainTextureSet(kind = 'grass', size = 256, options = {}) {
 	};
 }
 
+/**
+ * Сплат-карта чанка террейна: RGBA-веса покрытий [grass, rock, sand, dirt].
+ * Каждый тексель — сумма четырёх весов, нормированная к 1 (8-битные каналы).
+ *
+ * Раскопки: |terrain.getEditDelta(x,z)| > eps форсирует dirt (голая почва).
+ * Распределение по высоте (песок у воды, камень на склонах/высоте) и шуму.
+ *
+ * @param {Terrain} terrain
+ * @param {number} [chunkX=0]
+ * @param {number} [chunkZ=0]
+ * @param {number} [size=128] сторона текстуры (>= 8)
+ * @param {{chunkSize?:number, seed?:number, eps?:number, anisotropy?:number,
+ *   sandEdge?:number, slopeRock?:number, waterLevel?:number, amplitude?:number}} [opts]
+ * @returns {THREE.DataTexture}
+ */
+function createTerrainSplatmap(terrain, chunkX = 0, chunkZ = 0, size = 128, opts = {}) {
+	if (terrain === undefined || terrain === null || typeof terrain.height !== 'function') {
+		throw new Error('createTerrainSplatmap: нужен Terrain с height(x, z)');
+	}
+	if (!Number.isFinite(chunkX) || !Number.isFinite(chunkZ)) {
+		throw new Error('createTerrainSplatmap: chunkX/chunkZ должны быть конечными числами');
+	}
+	if (opts === null || opts === undefined) opts = {};
+	if (typeof opts !== 'object') {
+		throw new Error('createTerrainSplatmap: opts должен быть объектом');
+	}
+	const n = Math.max(8, Number.isFinite(size) ? size | 0 : 128);
+	const chunkSize = opts.chunkSize !== undefined ? opts.chunkSize : 64;
+	if (!(Number.isFinite(chunkSize) && chunkSize > 0)) {
+		throw new Error('createTerrainSplatmap: chunkSize должен быть > 0');
+	}
+	const eps = opts.eps !== undefined ? opts.eps : 1e-3;
+	if (!(Number.isFinite(eps) && eps >= 0)) {
+		throw new Error('createTerrainSplatmap: eps должен быть >= 0');
+	}
+	const seed = opts.seed !== undefined ? opts.seed
+		: ((Number.isFinite(terrain.seed) ? terrain.seed : 0) + 7919);
+	const waterLevel = opts.waterLevel !== undefined ? opts.waterLevel
+		: (Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : -6);
+	const amplitude = opts.amplitude !== undefined ? opts.amplitude
+		: (Number.isFinite(terrain.amplitude) ? Math.abs(terrain.amplitude) : 40);
+	const sandEdge = opts.sandEdge !== undefined ? opts.sandEdge : waterLevel + 1.5;
+	const slopeRock = opts.slopeRock !== undefined ? opts.slopeRock : 0.16;
+
+	const noise = new SimplexNoise(seed);
+	const noise2 = new SimplexNoise(seed + 1013);
+	const noiseFn = (x, y) => noise.noise2D(x, y);
+	const noise2Fn = (x, y) => noise2.noise2D(x, y);
+	const nrm = new Vector3();
+	const data = new Uint8Array(n * n * 4);
+	const originX = Math.floor(chunkX) * chunkSize;
+	const originZ = Math.floor(chunkZ) * chunkSize;
+	const step = chunkSize / n;
+	const smoothstep = (edge0, edge1, x) => {
+		const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0 || 1e-6)));
+		return t * t * (3 - 2 * t);
+	};
+	const toByte = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255));
+	const highRockStart = amplitude * 0.42;
+	const highRockEnd = amplitude * 0.72;
+
+	for (let y = 0; y < n; y++) {
+		const wz = originZ + (y + 0.5) * step;
+		for (let x = 0; x < n; x++) {
+			const wx = originX + (x + 0.5) * step;
+			const h = terrain.height(wx, wz);
+			if (typeof terrain.normal === 'function') {
+				terrain.normal(wx, wz, nrm);
+			} else {
+				const hL = terrain.height(wx - step, wz), hR = terrain.height(wx + step, wz);
+				const hD = terrain.height(wx, wz - step), hU = terrain.height(wx, wz + step);
+				nrm.set(hL - hR, 2 * step, hD - hU).normalize();
+			}
+			const slope = 1 - Math.min(1, Math.max(0, nrm.y));
+
+			const nSand = fbm(noiseFn, wx * 0.035, wz * 0.035, { octaves: 3 });
+			const nPatch = fbm(noise2Fn, wx * 0.09 + 19.7, wz * 0.09 - 7.3, { octaves: 4 });
+
+			// Песок: низкая полоса у воды + шумовая граница.
+			let sand = 1 - smoothstep(sandEdge - 2, sandEdge + 1.2, h + nSand * 1.5);
+			// Камень: крутые склоны и высокие зоны.
+			const steep = smoothstep(slopeRock, slopeRock + 0.28, slope);
+			const high = smoothstep(highRockStart, highRockEnd, h);
+			let rock = Math.max(steep, high * 0.85) * (1 - sand * 0.55);
+			// Земля: шумовые пятна на пологих незатопленных участках.
+			const patch01 = 0.5 + 0.5 * nPatch;
+			let dirt = smoothstep(0.56, 0.78, patch01) * 0.45 *
+				smoothstep(sandEdge, sandEdge + 2.5, h) * (1 - rock) * (1 - sand);
+
+			let grass = Math.max(0, 1 - sand - rock - dirt);
+			const delta = typeof terrain.getEditDelta === 'function' ? terrain.getEditDelta(wx, wz) : 0;
+			if (Math.abs(delta) > eps) {
+				// Срезан/поднят дёрн — видна голая почва, прочие веса вытеснены.
+				grass = 0; rock = 0; sand = 0; dirt = 1;
+			}
+
+			let sum = grass + rock + sand + dirt;
+			if (!(sum > 1e-6)) {
+				grass = 1; rock = 0; sand = 0; dirt = 0; sum = 1;
+			}
+			grass /= sum; rock /= sum; sand /= sum; dirt /= sum;
+
+			const o = (y * n + x) * 4;
+			data[o] = toByte(grass);
+			data[o + 1] = toByte(rock);
+			data[o + 2] = toByte(sand);
+			data[o + 3] = toByte(dirt);
+		}
+	}
+
+	const tex = _tfPackRGBA(data, n, false, opts.anisotropy !== undefined ? opts.anisotropy : 4);
+	tex.name = 'tfTerrainSplatmap';
+	tex.userData = {
+		tfTerrainSplatmap: true,
+		chunkX: Math.floor(chunkX),
+		chunkZ: Math.floor(chunkZ),
+		chunkSize,
+		size: n,
+		eps
+	};
+	return tex;
+}
+
+// До экспорта в Phase 4: генератор доступен как статический хелпер Terrain
+// (export-блок по плану этой волны не трогаем).
+Terrain.createSplatmap = createTerrainSplatmap;
+
 let _tfWhiteTex1 = null;
 let _tfFlatNormalTex4 = null;
 function _tfGetWhiteTex() {
@@ -11175,6 +11964,55 @@ vec3 tfTerrainDetail( vec3 wp, vec4 w, out vec3 nrmTS ) {
 }
 `;
 
+// Сплат-слой: RGBA-карта [grass, rock, sand, dirt] в мировых координатах.
+// UV = wp.xz / chunkSize (один тайл на чанк); RepeatWrapping + дешёвый
+// хеш-сдвиг и второй тап разбивают билинейное «мыло» на чанках 64 м.
+const TF_TERRAIN_SPLAT_GLSL = `
+uniform sampler2D uTfSplatmap;
+uniform vec4 uTfSplatParams;   // (chunkSize, strength, tiling, dirtStrength)
+uniform vec4 uTfSplatParams2;  // (soilR, soilG, soilB, jitter)
+
+vec4 tfTerrainSplatWeights( vec3 wp ) {
+	float chunkSize = max( uTfSplatParams.x, 1.0 );
+	vec2 baseUv = wp.xz / chunkSize;
+	vec2 cell = floor( baseUv );
+	float hash = fract( sin( dot( cell, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+	vec2 jitter = ( vec2( hash, fract( hash * 7.13 ) ) - 0.5 ) * uTfSplatParams2.w;
+	vec4 w = texture2D( uTfSplatmap, baseUv + jitter );
+	vec4 w2 = texture2D( uTfSplatmap, baseUv * 1.017 + vec2( 0.37, 0.71 ) );
+	w = mix( w, w2, clamp( uTfSplatParams.z, 0.0, 1.0 ) * 0.35 );
+	w = max( w, vec4( 0.0 ) );
+	float sum = dot( w, vec4( 1.0 ) );
+	return sum > 1e-4 ? w / sum : vec4( 1.0, 0.0, 0.0, 0.0 );
+}
+`;
+
+// Замена TF_TERRAIN_DETAIL_COLOR при включённой splatmap: сплат-веса
+// смешиваются с процедурными, dirt-канал даёт голую почву после раскопок.
+const TF_TERRAIN_SPLAT_COLOR = `
+vec4 tfTWC = tfTerrainWeights( vTfTWorld, normalize( vTfTNrm ) );
+vec4 tfTWSplat = tfTerrainSplatWeights( vTfTWorld );
+float tfSplatGround = max( tfTWSplat.x + tfTWSplat.y + tfTWSplat.z, 1e-4 );
+vec4 tfTWSplatDetail = vec4( tfTWSplat.x, tfTWSplat.y, 0.0, tfTWSplat.z ) / tfSplatGround;
+vec4 tfTW = mix( tfTWC, tfTWSplatDetail, clamp( uTfSplatParams.y, 0.0, 1.0 ) );
+tfTW = max( tfTW, vec4( 0.0 ) );
+tfTW /= max( dot( tfTW, vec4( 1.0 ) ), 1e-4 );
+vec3 tfTNormalTS = vec3( 0.0, 0.0, 1.0 );
+vec3 tfTDet = tfTerrainDetail( vTfTWorld, tfTW, tfTNormalTS );
+vec3 tfSplatTint = tfTWSplat.x * vec3( 1.0 )
+	+ tfTWSplat.y * vec3( 0.84, 0.82, 0.78 )
+	+ tfTWSplat.z * vec3( 1.06, 1.0, 0.84 )
+	+ tfTWSplat.w * mix( vec3( 1.0 ), uTfSplatParams2.rgb, clamp( uTfSplatParams.w, 0.0, 1.0 ) );
+tfTDet *= mix( vec3( 1.0 ), tfSplatTint, clamp( uTfSplatParams.y, 0.0, 1.0 ) );
+diffuseColor.rgb *= mix( vec3( 1.0 ), tfTDet, uTfTerrainParams2.y );
+`;
+
+const TF_TERRAIN_SPLAT_ROUGH = `
+roughnessFactor = mix( roughnessFactor,
+	dot( vec4( 0.94, 0.8, 0.86, 0.98 ), tfTWSplat ),
+	clamp( uTfSplatParams.y, 0.0, 1.0 ) * 0.6 );
+`;
+
 const TF_TERRAIN_DETAIL_VERT = `
 vec4 tfTW4 = vec4( transformed, 1.0 );
 #ifdef USE_INSTANCING
@@ -11209,6 +12047,122 @@ const TF_TERRAIN_DETAIL_NORMAL = `
 	normal = normalize( mat3( viewMatrix ) * tfN2 );
 }
 `;
+
+// Тени облаков на террейне (шаг 4.4): мировая точка земли проецируется на
+// облачный лист вдоль направления света и сэмплируется tfCloudDensity из
+// TF_CLOUD_DENSITY_GLSL (подключается перед этой чанкой). Мировой масштаб
+// листа подобран так, чтобы ячейки были ~90 м; uCloudShadowScale масштабирует
+// частоту (больше — мельче тени). Блок активен только при define
+// TF_CLOUD_SHADOWS, который ставится вместе с униформами при enabled.
+const TF_TERRAIN_CLOUD_SHADOW_GLSL = `#ifdef TF_CLOUD_SHADOWS
+uniform vec3 uCloudShadowDir;        // направление К свету (солнце/луна)
+uniform float uCloudShadowStrength;  // сила затенения 0..1
+uniform float uCloudShadowScale;     // масштаб проекции листа на землю
+
+#define TF_TERRAIN_CLOUD_SHEET 0.011
+
+float tfTerrainCloudShadow( vec3 wp ) {
+	vec3 L = uCloudShadowDir;
+	float len = length( L );
+	L = len > 1e-5 ? L / len : vec3( 0.0, 1.0, 0.0 );
+	float up = max( L.y, 0.12 );
+	// Луч из точки земли к свету: сдвиг листа по XZ пропорционален высоте.
+	// Постоянный сдвиг облачного слоя не важен — поле шума однородно.
+	vec2 sheet = ( wp.xz - L.xz * ( wp.y / up ) )
+		* TF_TERRAIN_CLOUD_SHEET * max( uCloudShadowScale, 1e-3 );
+	if ( uCloudLayer.x > 0.0 ) sheet = ( wp.xz + L.xz * max( 20.0, uCloudLayer.x - wp.y ) / up )
+		* 0.001 * uCloudParams2.x * max( uCloudShadowScale, 1e-3 );
+	vec2 qw;
+	float cov;
+	float d = tfCloudDensity( sheet, uWindOff, uCloudParams, uCloudParams2, qw, cov );
+	return clamp( d * clamp( uCloudShadowStrength, 0.0, 1.0 ), 0.0, 1.0 );
+}
+#endif
+`;
+
+const TF_TERRAIN_CLOUD_SHADOW_COLOR = `#ifdef TF_CLOUD_SHADOWS
+	diffuseColor.rgb *= 1.0 - tfTerrainCloudShadow( vTfTWorld );
+#endif
+`;
+
+/**
+ * Живые униформы теней облаков на террейне. uWindOff/uCloudParams/
+ * uCloudParams2 и (если есть) uCloudShadow* по возможности переиспользуются
+ * из CloudLayer (общие объекты {value}), чтобы шум/сила теней совпадали с
+ * видимыми облаками.
+ * @param {{strength?:number, scale?:number, dir?:THREE.Vector3|number[],
+ *   uniforms?:object, cloudLayer?:object, cloud?:object}} [options]
+ * @returns {object} униформы для installTerrainDetailPatch/createTerrainMaterial.
+ */
+function createTerrainCloudShadowUniforms(options = {}) {
+	if (options === null || options === undefined) options = {};
+	const asUniforms = (v) => {
+		if (v === undefined || v === null) return null;
+		if (typeof v !== 'object') return null;
+		return v.uniforms !== undefined && v.uniforms !== null && typeof v.uniforms === 'object'
+			? v.uniforms : v;
+	};
+	let source = asUniforms(options.uniforms);
+	if (source === null) source = asUniforms(options.cloudLayer);
+	if (source === null) source = asUniforms(options.cloud);
+	const pick = (name, make) => {
+		const u = source !== null ? source[name] : undefined;
+		return u !== undefined && u !== null && typeof u === 'object' && u.value !== undefined
+			? u : make();
+	};
+	const pickFinite = (name, fallback) => {
+		const u = source !== null ? source[name] : undefined;
+		return u !== undefined && u !== null && typeof u === 'object' && Number.isFinite(u.value)
+			? u : { value: fallback };
+	};
+	let strengthU;
+	if (Number.isFinite(options.strength)) {
+		strengthU = { value: Math.min(1, Math.max(0, options.strength)) };
+	} else {
+		strengthU = pickFinite('uCloudShadowStrength', 0.35);
+	}
+	let scaleU;
+	if (Number.isFinite(options.scale) && options.scale > 0) scaleU = { value: options.scale };
+	else {
+		scaleU = pickFinite('uCloudShadowScale', 1);
+		if (!(scaleU.value > 0)) scaleU = { value: 1 };
+	}
+	const dirIn = options.dir !== undefined ? options.dir : options.direction;
+	let dirU;
+	if (Array.isArray(dirIn) && dirIn.length >= 3 &&
+		Number.isFinite(dirIn[0]) && Number.isFinite(dirIn[1]) && Number.isFinite(dirIn[2])) {
+		dirU = { value: new Vector3(dirIn[0], dirIn[1], dirIn[2]) };
+	} else if (dirIn !== undefined && dirIn !== null && Number.isFinite(dirIn.x) &&
+		Number.isFinite(dirIn.y) && Number.isFinite(dirIn.z)) {
+		dirU = { value: new Vector3(dirIn.x, dirIn.y, dirIn.z) };
+	} else {
+		dirU = pick('uCloudShadowDir', () => ({ value: new Vector3(0, 1, 0) }));
+	}
+	return {
+		uWindOff: pick('uWindOff', () => ({ value: new Vector2(0, 0) })),
+		uCloudParams: pick('uCloudParams', () => ({ value: new Vector4(0.42, 0.24, 0.92, 0.9) })),
+		uCloudParams2: pick('uCloudParams2', () => ({ value: new Vector4(1, 0.65, 0.4, 0.55) })),
+		...(source !== null && source.uCloudStretch !== undefined ? { uCloudStretch: source.uCloudStretch } : {}),
+		uCloudStructure: pick('uCloudStructure', () => ({ value: new Vector4(0, 0.25, 0, 0) })),
+		uCloudCover: pick('uCloudCover', () => ({ value: new Vector3() })),
+		uCloudLayer: pick('uCloudLayer', () => ({ value: new Vector2() })),
+		uCloudShadowDir: dirU,
+		uCloudShadowStrength: strengthU,
+		uCloudShadowScale: scaleU
+	};
+}
+
+/** Нормализация options.cloudShadows: true | {enabled:true,...} | off → null. */
+function _tfResolveCloudShadows(input) {
+	if (input === undefined || input === null || input === false) return null;
+	if (input === true) return { enabled: true };
+	if (typeof input !== 'object') {
+		console.warn('ThreeForge: terrain cloudShadows ожидает boolean или объект '
+			+ '{ enabled, strength, scale }; тени облаков выключены');
+		return null;
+	}
+	return input.enabled === true ? input : null;
+}
 
 /**
  * Живые униформы detail-патча. options.textures = {grass:{map,normalMap}, ...};
@@ -11256,8 +12210,45 @@ function createTerrainDetailUniforms(options = {}) {
 }
 
 /**
+ * Живые униформы splat-слоя (RGBA-карта [grass, rock, sand, dirt]).
+ * options.texture — готовый DataTexture из createTerrainSplatmap.
+ * @param {{texture:THREE.Texture, chunkSize?:number, strength?:number,
+ *   tiling?:number, dirtStrength?:number, soilColor?:number[], jitter?:number}} [options]
+ * @returns {object} униформы для installTerrainDetailPatch/createTerrainMaterial.
+ */
+function createTerrainSplatUniforms(options = {}) {
+	if (options === null || options === undefined) options = {};
+	const tex = options.texture !== undefined && options.texture !== null
+		? options.texture
+		: (options.splatmap !== undefined && options.splatmap !== null ? options.splatmap : null);
+	if (tex === null || tex.isTexture !== true) {
+		throw new Error('createTerrainSplatUniforms: нужен texture (DataTexture из createTerrainSplatmap)');
+	}
+	let soil = options.soilColor !== undefined && options.soilColor !== null
+		? options.soilColor : [0.52, 0.36, 0.22];
+	if (typeof soil === 'object' && !Array.isArray(soil)) soil = [soil.r, soil.g, soil.b];
+	if (!Array.isArray(soil) || soil.length < 3) soil = [0.52, 0.36, 0.22];
+	return {
+		uTfSplatmap: { value: tex },
+		uTfSplatParams: { value: new Vector4(
+			options.chunkSize !== undefined ? options.chunkSize : 64,
+			options.strength !== undefined ? options.strength : 1,
+			options.tiling !== undefined ? options.tiling : 0.35,
+			options.dirtStrength !== undefined ? options.dirtStrength : 0.85) },
+		uTfSplatParams2: { value: new Vector4(
+			Number.isFinite(soil[0]) ? soil[0] : 0.52,
+			Number.isFinite(soil[1]) ? soil[1] : 0.36,
+			Number.isFinite(soil[2]) ? soil[2] : 0.22,
+			options.jitter !== undefined ? options.jitter : 0.08) }
+	};
+}
+
+/**
  * Патч детализации для MeshStandard/PhysicalMaterial (и других материалов с
  * чанками map/roughness/normal — проверяется наличие тегов, иначе warning).
+ * options.splatmap (DataTexture или {texture,...}) добавляет splat-слой:
+ * веса [grass, rock, sand, dirt] смешиваются с процедурными, dirt форсируется
+ * раскопками (createTerrainSplatmap).
  * @param {THREE.Material} material
  * @param {object} [options] те же поля, что у createTerrainDetailUniforms.
  * @returns {THREE.Material} тот же материал (патчуется на месте).
@@ -11265,15 +12256,81 @@ function createTerrainDetailUniforms(options = {}) {
 function installTerrainDetailPatch(material, options = {}) {
 	if (material === undefined || material === null) return material;
 	if (material.__tfTerrainDetailPatched === true) return material;
+	let splatUniforms = options.splatUniforms !== undefined && options.splatUniforms !== null
+		? options.splatUniforms : null;
+	if (splatUniforms === null) {
+		const input = options.splatmap;
+		if (input !== undefined && input !== null && input !== false) {
+			const s = input.isTexture === true ? { texture: input } : input;
+			if (s !== null && typeof s === 'object' && s.texture !== undefined && s.texture !== null) {
+				splatUniforms = createTerrainSplatUniforms(s);
+			} else {
+				console.warn('ThreeForge: terrain splat patch — options.splatmap без texture; splatmap отключён');
+			}
+		}
+	}
+	const useSplat = splatUniforms !== null;
+	const cloudShadowSettings = _tfResolveCloudShadows(options.cloudShadows);
+	const useCloudShadow = cloudShadowSettings !== null;
+	let cloudShadowUniforms = null;
+	if (useCloudShadow) {
+		if (options.cloudShadowUniforms !== undefined && options.cloudShadowUniforms !== null) {
+			cloudShadowUniforms = options.cloudShadowUniforms;
+		} else {
+			const shadowOpts = Object.assign({}, cloudShadowSettings);
+			if (shadowOpts.uniforms === undefined || shadowOpts.uniforms === null) {
+				if (options.cloudUniforms !== undefined && options.cloudUniforms !== null) {
+					shadowOpts.uniforms = options.cloudUniforms;
+				} else if (options.cloudLayer !== undefined && options.cloudLayer !== null) {
+					shadowOpts.uniforms = options.cloudLayer;
+				} else if (options.clouds !== undefined && options.clouds !== null) {
+					shadowOpts.uniforms = options.clouds;
+				}
+			}
+			cloudShadowUniforms = createTerrainCloudShadowUniforms(shadowOpts);
+		}
+	}
+	const detailOptions = useSplat && options.detail === false && options.uniforms === undefined
+		? Object.assign({}, options, { detail: 1 }) : options;
 	const uniforms = options.uniforms !== undefined && options.uniforms !== null
 		? options.uniforms
-		: createTerrainDetailUniforms(options);
+		: createTerrainDetailUniforms(detailOptions);
 	material.__tfTerrainDetailPatched = true;
 	material.__tfTerrainUniforms = uniforms;
+	if (useSplat) material.__tfTerrainSplatUniforms = splatUniforms;
+	if (useCloudShadow) material.__tfTerrainCloudShadowUniforms = cloudShadowUniforms;
 	tfAddProgramCacheKey(material, 'terrainDetail');
-	tfRecordPatch(material, { name: 'terrainDetail', replay: (copy) => installTerrainDetailPatch(copy, Object.assign({}, options, { uniforms })) });
+	if (useSplat) tfAddProgramCacheKey(material, 'terrainSplat');
+	if (useCloudShadow) {
+		tfAddProgramCacheKey(material, 'terrainCloudShadow');
+		if (material.defines === undefined || material.defines === null) material.defines = {};
+		material.defines.TF_CLOUD_SHADOWS = '1';
+		if (cloudShadowUniforms.uCloudStretch !== undefined) material.defines.TF_CLOUD_STREAKS = '1';
+	}
+	const replayOptions = Object.assign({}, options, { uniforms });
+	if (useSplat) replayOptions.splatUniforms = splatUniforms;
+	if (useCloudShadow) {
+		replayOptions.cloudShadows = Object.assign({}, cloudShadowSettings, { enabled: true });
+		replayOptions.cloudShadowUniforms = cloudShadowUniforms;
+	}
+	tfRecordPatch(material, {
+		name: 'terrainDetail',
+		replay: (copy) => installTerrainDetailPatch(copy, replayOptions)
+	});
+	const detailGLSL = TF_TERRAIN_DETAIL_GLSL + (useSplat ? '\n' + TF_TERRAIN_SPLAT_GLSL : '');
+	const colorGLSL = useSplat ? TF_TERRAIN_SPLAT_COLOR : TF_TERRAIN_DETAIL_COLOR;
+	const roughGLSL = TF_TERRAIN_DETAIL_ROUGH + (useSplat ? '\n' + TF_TERRAIN_SPLAT_ROUGH : '');
+	const cloudGLSL = useCloudShadow
+		? '\n' + TF_CLOUD_DENSITY_GLSL + '\n' + TF_TERRAIN_CLOUD_SHADOW_GLSL : '';
+	const cloudColorGLSL = useCloudShadow ? '\n' + TF_TERRAIN_CLOUD_SHADOW_COLOR : '';
 	tfChainOnBeforeCompile(material, function (shader) {
 		for (const key in uniforms) shader.uniforms[key] = uniforms[key];
+		if (useSplat) {
+			for (const key in splatUniforms) shader.uniforms[key] = splatUniforms[key];
+		}
+		if (useCloudShadow) {
+			for (const key in cloudShadowUniforms) shader.uniforms[key] = cloudShadowUniforms[key];
+		}
 		const vCommon = '#include <common>';
 		const vProj = '#include <project_vertex>';
 		const fCommon = '#include <common>';
@@ -11291,9 +12348,9 @@ function installTerrainDetailPatch(material, options = {}) {
 			.replace(vCommon, vCommon + '\nvarying vec3 vTfTWorld;\nvarying vec3 vTfTNrm;')
 			.replace(vProj, vProj + '\n' + TF_TERRAIN_DETAIL_VERT);
 		shader.fragmentShader = shader.fragmentShader
-			.replace(fCommon, fCommon + '\n' + TF_TERRAIN_DETAIL_GLSL)
-			.replace(fColor, fColor + '\n' + TF_TERRAIN_DETAIL_COLOR)
-			.replace(fRough, fRough + '\n' + TF_TERRAIN_DETAIL_ROUGH)
+			.replace(fCommon, fCommon + '\n' + detailGLSL + cloudGLSL)
+			.replace(fColor, fColor + '\n' + colorGLSL + cloudColorGLSL)
+			.replace(fRough, fRough + '\n' + roughGLSL)
 			.replace(fNormal, fNormal + '\n' + TF_TERRAIN_DETAIL_NORMAL);
 	});
 	return material;
@@ -11323,12 +12380,30 @@ function installTerrainDetailPatch(material, options = {}) {
  * @param {boolean} [options.sunShadow=true] установить installSunShadowPatch (CSM).
  * @param {object} [options.blend] {sandEdge, slopeRock, snowStart, snowEnd} —
  *   ручные пороги бленда (иначе из terrain).
+ * @param {THREE.DataTexture|{texture:THREE.DataTexture, chunkSize?:number,
+ *   strength?:number, tiling?:number, dirtStrength?:number}} [options.splatmap]
+ *   RGBA-карта [grass, rock, sand, dirt] из createTerrainSplatmap.
+ * @param {boolean|{enabled?:boolean, strength?:number, scale?:number,
+ *   dir?:THREE.Vector3|number[], uniforms?:object, cloudLayer?:object}} [options.cloudShadows]
+ *   тени облаков на террейне (шаг 4.4). true или {enabled:true,...}; при
+ *   enabled материал получает define TF_CLOUD_SHADOWS и uniforms
+ *   uCloudShadowDir/uCloudShadowStrength/uCloudShadowScale. uWindOff/
+ *   uCloudParams/uCloudParams2 переиспользуются из options.cloudLayer
+ *   (обычно CloudLayer) — иначе берутся нейтральные дефолты облаков.
+ * @param {object} [options.cloudLayer] CloudLayer (или {uniforms}) — источник
+ *   живых униформ облаков для теней.
  * Плюс стандартные поля MeshStandardMaterial: color, roughness, metalness,
  * side, flatShading, dithering, vertexColors.
  * @returns {THREE.MeshStandardMaterial} material.tfTerrain — API рантайм-правок.
  */
 function createTerrainMaterial(options = {}) {
+	const splatInput = options.splatmap;
+	const wantSplat = splatInput !== undefined && splatInput !== null && splatInput !== false &&
+		(splatInput.isTexture === true ||
+			(typeof splatInput === 'object' && splatInput.texture !== undefined && splatInput.texture !== null));
 	const wantDetail = options.textures !== false && options.detail !== false;
+	const wantCloudShadow = _tfResolveCloudShadows(options.cloudShadows) !== null;
+	const wantPatch = wantDetail || wantSplat || wantCloudShadow;
 	let sets = null;
 	let ownedTextures = null;
 	if (wantDetail) {
@@ -11363,13 +12438,19 @@ function createTerrainMaterial(options = {}) {
 		side: options.side !== undefined ? options.side : THREE.FrontSide
 	});
 	material.name = 'tfTerrainMaterial';
-	if (wantDetail) {
-		installTerrainDetailPatch(material, Object.assign({}, options, { textures: sets }));
+	if (wantPatch) {
+		const patchOptions = Object.assign({}, options, { textures: sets });
+		if (!wantDetail && !wantSplat) patchOptions.detail = false;
+		if (wantSplat && patchOptions.detail === false) patchOptions.detail = 1;
+		installTerrainDetailPatch(material, patchOptions);
 	}
 	if (options.fog !== undefined && options.fog !== null) installFogPatch(material, options.fog);
 	if (options.sunShadow !== false) installSunShadowPatch(material);
 
 	const uniforms = material.__tfTerrainUniforms !== undefined ? material.__tfTerrainUniforms : null;
+	const splatUniforms = material.__tfTerrainSplatUniforms !== undefined ? material.__tfTerrainSplatUniforms : null;
+	const cloudShadowUniforms = material.__tfTerrainCloudShadowUniforms !== undefined
+		? material.__tfTerrainCloudShadowUniforms : null;
 	const setParam2 = (idx, v) => {
 		if (uniforms !== null && Number.isFinite(v)) uniforms.uTfTerrainParams2.value.setComponent(idx, v);
 		return material.tfTerrain;
@@ -11403,7 +12484,49 @@ function createTerrainMaterial(options = {}) {
 			if (set.map !== undefined && set.map !== null) mapU.value = set.map;
 			if (set.normalMap !== undefined && set.normalMap !== null) nrmU.value = set.normalMap;
 			return material.tfTerrain;
-		}
+		},
+		...(cloudShadowUniforms !== null ? {
+			cloudShadows: { uniforms: cloudShadowUniforms },
+			/** Рантайм-правка теней облаков: {direction|dir, strength, scale}. */
+			setCloudShadow(s) {
+				if (s === undefined || s === null || typeof s !== 'object') return material.tfTerrain;
+				const d = cloudShadowUniforms.uCloudShadowDir.value;
+				const src = s.dir !== undefined ? s.dir : s.direction;
+				if (src !== undefined && src !== null) {
+					if (Array.isArray(src) && src.length >= 3) {
+						d.set(src[0], src[1], src[2]);
+					} else if (Number.isFinite(src.x) && Number.isFinite(src.y) && Number.isFinite(src.z)) {
+						d.set(src.x, src.y, src.z);
+					} else {
+						console.warn('ThreeForge: tfTerrain.setCloudShadow — dir ожидает Vector3 или [x,y,z]');
+					}
+				}
+				if (Number.isFinite(s.strength)) {
+					cloudShadowUniforms.uCloudShadowStrength.value = Math.min(1, Math.max(0, s.strength));
+				}
+				if (Number.isFinite(s.scale) && s.scale > 0) {
+					cloudShadowUniforms.uCloudShadowScale.value = s.scale;
+				}
+				return material.tfTerrain;
+			}
+		} : {}),
+		...(splatUniforms !== null ? {
+			splat: { uniforms: splatUniforms, get texture() { return splatUniforms.uTfSplatmap.value; } },
+			/** Заменить splat-карту и/или её параметры на рантайме. */
+			setSplatmap(texture, settings) {
+				if (texture !== undefined && texture !== null) splatUniforms.uTfSplatmap.value = texture;
+				if (settings !== undefined && settings !== null && typeof settings === 'object') {
+					const p = splatUniforms.uTfSplatParams.value;
+					const p2 = splatUniforms.uTfSplatParams2.value;
+					if (Number.isFinite(settings.chunkSize)) p.x = settings.chunkSize;
+					if (Number.isFinite(settings.strength)) p.y = settings.strength;
+					if (Number.isFinite(settings.tiling)) p.z = settings.tiling;
+					if (Number.isFinite(settings.dirtStrength)) p.w = settings.dirtStrength;
+					if (Number.isFinite(settings.jitter)) p2.w = settings.jitter;
+				}
+				return material.tfTerrain;
+			}
+		} : {})
 	};
 	return material;
 }
@@ -12351,6 +13474,52 @@ void main() {
 }
 `;
 
+/**
+ * Planar-reflection/refraction для воды (Phase 2).
+ * Подключается в TF_WATER_FRAG ТОЛЬКО когда reflection/refraction включены
+ * (иначе исходник воды остаётся байт-в-байт прежним).
+ */
+const TF_WATER_REFLECTION_GLSL = `
+#ifdef TF_WATER_REFLECTION
+uniform sampler2D uReflectionMap;
+uniform mat4 uReflectionMatrix;   // world -> projective UV отражённой камеры
+#endif
+
+#ifdef TF_WATER_REFRACTION
+uniform sampler2D uWaterDepthMap;
+uniform vec2 uWaterResolution;
+uniform float uWaterNear;
+uniform float uWaterFar;
+uniform float uRefractionStrength;
+uniform vec3 uUnderwaterTint;
+uniform float uRefractionDepthOn; // 0 — depthTexture ещё не привязан
+#endif
+
+vec3 tfWaterApplyReflectionRefraction( vec3 col, vec3 N, float fres, float viewDepth ) {
+#ifdef TF_WATER_REFLECTION
+	vec4 rp = uReflectionMatrix * vec4( vWPos, 1.0 );
+	vec2 ruv = rp.xy / max( rp.w, 1e-4 );
+	float rin = step( 0.0, ruv.x ) * step( ruv.x, 1.0 ) *
+		step( 0.0, ruv.y ) * step( ruv.y, 1.0 ) * step( 1e-4, rp.w );
+	vec3 refl = texture2D( uReflectionMap, clamp( ruv, 0.0, 1.0 ) ).rgb;
+	col = mix( col, refl, clamp( fres, 0.0, 1.0 ) * rin );
+#endif
+#ifdef TF_WATER_REFRACTION
+	// depth-based поглощение: вода «съедает» красный/зелёный сильнее, чем синий.
+	vec2 suv = gl_FragCoord.xy / max( uWaterResolution, vec2( 1.0 ) );
+	suv += N.xz * uRefractionStrength;
+	float depthSample = texture2D( uWaterDepthMap, clamp( suv, 0.0, 1.0 ) ).x;
+	float z = depthSample * 2.0 - 1.0;
+	float linearDepth = ( 2.0 * uWaterNear * uWaterFar ) /
+		max( uWaterFar + uWaterNear - z * ( uWaterFar - uWaterNear ), 1e-4 );
+	float thickness = max( linearDepth - viewDepth, 0.0 );
+	float absorb = ( 1.0 - exp( - thickness * max( uRefractionStrength, 0.0 ) * 10.0 ) ) * uRefractionDepthOn;
+	col = mix( col, col * uUnderwaterTint, clamp( absorb, 0.0, 1.0 ) );
+#endif
+	return col;
+}
+`;
+
 const TF_WATER_DEFAULT_WAVES = [
 	{ direction: 0.35, length: 38, amplitude: 0.16, speed: 1.1 },
 	{ direction: 1.31, length: 17, amplitude: 0.09, speed: 1.5 },
@@ -12359,6 +13528,7 @@ const TF_WATER_DEFAULT_WAVES = [
 ];
 
 const _wsCamPos = new Vector3();
+const _wsSize = new Vector2();
 
 /**
  * Shore-карта высот для береговой пены: R = (height - level)/range*0.5 + 0.5.
@@ -12402,6 +13572,263 @@ function createShoreHeightTexture(terrain, options = {}) {
 	return tex;
 }
 
+/**
+ * PlanarReflection — зеркальная камера + выделенный WebGLRenderTarget.
+ * Семантика three.js Reflector, но внутри движка (без addons).
+ *
+ *   const refl = new PlanarReflection({ resolutionScale: 0.5 });
+ *   refl.attach(water, scene, renderer);   // вешает water.onBeforeRender
+ *   refl.render(camera, time);             // обычно вызывает сам onBeforeRender
+ *   refl.texture                           // отражение для uReflectionMap
+ *   refl.dispose();
+ */
+const _tfReflectBias = new Matrix4().set(
+	0.5, 0.0, 0.0, 0.5,
+	0.0, 0.5, 0.0, 0.5,
+	0.0, 0.0, 0.5, 0.5,
+	0.0, 0.0, 0.0, 1.0
+);
+
+const PlanarReflection = class {
+	constructor(options = {}) {
+		const resolutionScale = options.resolutionScale !== undefined ? options.resolutionScale : 0.5;
+		const clipBias = options.clipBias !== undefined ? options.clipBias : 0.0;
+		if (!(Number.isFinite(resolutionScale) && resolutionScale > 0)) {
+			throw new Error('PlanarReflection: resolutionScale должен быть > 0');
+		}
+		if (!Number.isFinite(clipBias)) {
+			throw new Error('PlanarReflection: clipBias должен быть числом');
+		}
+		this.resolutionScale = Math.min(1, resolutionScale);
+		this.clipBias = clipBias;
+		this.enabled = true;
+		this.renderTarget = null;
+		this.texture = null;
+		this.textureMatrix = new Matrix4();
+		this._water = null;
+		this._scene = null;
+		this._renderer = null;
+		this._hooked = false;
+		this._onBeforeRender = null;
+		this._prevOnBeforeRender = null;
+		this._warned = false;
+		this._mirrorCamera = new PerspectiveCamera();
+		this._normal = new Vector3();
+		this._reflectorWorldPosition = new Vector3();
+		this._cameraWorldPosition = new Vector3();
+		this._rotationMatrix = new Matrix4();
+		this._lookAtPosition = new Vector3();
+		this._target = new Vector3();
+		this._view = new Vector3();
+		this._reflectorPlane = new THREE.Plane();
+		this._clipPlane = new Vector4();
+		this._q = new Vector4();
+		this._size = new Vector2();
+	}
+
+	attach(water, scene, renderer) {
+		if (water === undefined || water === null || water.isMesh !== true) {
+			throw new Error('PlanarReflection.attach — нужен WaterSurface (Mesh)');
+		}
+		if (scene === undefined || scene === null || typeof scene.traverse !== 'function') {
+			throw new Error('PlanarReflection.attach — нужен scene (Object3D)');
+		}
+		if (renderer === undefined || renderer === null || typeof renderer.getSize !== 'function') {
+			console.warn('ThreeForge: PlanarReflection.attach — renderer не передан/не WebGLRenderer; ' +
+				'отражение не отрисуется (нужен renderer, затем повторный attach)');
+			this._water = water;
+			this._scene = scene;
+			this._renderer = null;
+			return this;
+		}
+		if (this._water !== null) this._unhook();
+		this._water = water;
+		this._scene = scene;
+		this._renderer = renderer;
+		this._allocateTarget();
+		this._syncUniforms();
+		this._hook();
+		return this;
+	}
+
+	_hook() {
+		const self = this;
+		const water = this._water;
+		this._prevOnBeforeRender = water.onBeforeRender;
+		this._onBeforeRender = function (renderer, scene, camera, geometry, material, group) {
+			if (typeof self._prevOnBeforeRender === 'function') {
+				self._prevOnBeforeRender.call(this, renderer, scene, camera, geometry, material, group);
+			}
+			self.render(camera, self._water !== null ? self._water.time : 0);
+		};
+		water.onBeforeRender = this._onBeforeRender;
+		this._hooked = true;
+	}
+
+	_unhook() {
+		if (this._hooked && this._water !== null && this._water !== undefined &&
+			this._water.onBeforeRender === this._onBeforeRender) {
+			this._water.onBeforeRender = this._prevOnBeforeRender;
+		}
+		this._hooked = false;
+		this._onBeforeRender = null;
+		this._prevOnBeforeRender = null;
+	}
+
+	_syncUniforms() {
+		const u = this._water !== null && this._water.uniforms !== undefined ? this._water.uniforms : null;
+		if (u === null) return;
+		if (u.uReflectionMap !== undefined) u.uReflectionMap.value = this.texture;
+		if (u.uReflectionMatrix !== undefined) u.uReflectionMatrix.value = this.textureMatrix;
+	}
+
+	_allocateTarget() {
+		const renderer = this._renderer;
+		this._size.set(1, 1);
+		if (renderer !== null && typeof renderer.getSize === 'function') renderer.getSize(this._size);
+		let pixelRatio = 1;
+		if (renderer !== null && typeof renderer.getPixelRatio === 'function') {
+			const pr = renderer.getPixelRatio();
+			if (Number.isFinite(pr) && pr > 0) pixelRatio = pr;
+		}
+		const width = Math.max(1, Math.round(this._size.x * pixelRatio * this.resolutionScale));
+		const height = Math.max(1, Math.round(this._size.y * pixelRatio * this.resolutionScale));
+		if (this.renderTarget === null) {
+			this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
+				type: THREE.HalfFloatType,
+				depthBuffer: true,
+				stencilBuffer: false
+			});
+			this.renderTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
+			this.renderTarget.texture.generateMipmaps = false;
+			this.renderTarget.texture.minFilter = LinearFilter;
+			this.renderTarget.texture.magFilter = LinearFilter;
+			this.texture = this.renderTarget.texture;
+		} else if (this.renderTarget.width !== width || this.renderTarget.height !== height) {
+			this.renderTarget.setSize(width, height);
+		}
+	}
+
+	render(camera, time) {
+		void time;
+		if (this.enabled === false) return false;
+		const water = this._water;
+		const scene = this._scene;
+		const renderer = this._renderer;
+		if (water === null || scene === null) return false;
+		if (renderer === null) {
+			if (!this._warned) {
+				console.warn('ThreeForge: PlanarReflection.render — нет renderer; отражение пропущено');
+				this._warned = true;
+			}
+			return false;
+		}
+		if (camera === undefined || camera === null || camera.isCamera !== true) {
+			throw new Error('PlanarReflection.render — нужна камера (THREE.Camera)');
+		}
+		if (typeof renderer.setRenderTarget !== 'function' || typeof renderer.render !== 'function') {
+			console.warn('ThreeForge: PlanarReflection.render — renderer не поддерживает setRenderTarget/render');
+			return false;
+		}
+		if (camera.parent === null) camera.updateMatrixWorld();
+		if (typeof camera.matrixWorldInverse === 'undefined') {
+			throw new Error('PlanarReflection.render — у камеры нет matrixWorldInverse');
+		}
+
+		water.updateWorldMatrix(true, false);
+		this._reflectorWorldPosition.setFromMatrixPosition(water.matrixWorld);
+		this._cameraWorldPosition.setFromMatrixPosition(camera.matrixWorld);
+		this._rotationMatrix.extractRotation(water.matrixWorld);
+		this._normal.set(0, 1, 0).applyMatrix4(this._rotationMatrix).normalize();
+		this._view.subVectors(this._reflectorWorldPosition, this._cameraWorldPosition);
+		if (this._view.dot(this._normal) > 0) return false; // камера под водой — отражение не нужно
+
+		this._view.reflect(this._normal).negate().add(this._reflectorWorldPosition);
+		this._rotationMatrix.extractRotation(camera.matrixWorld);
+		this._lookAtPosition.set(0, 0, -1).applyMatrix4(this._rotationMatrix).add(this._cameraWorldPosition);
+		this._target.subVectors(this._reflectorWorldPosition, this._lookAtPosition);
+		this._target.reflect(this._normal).negate().add(this._reflectorWorldPosition);
+
+		const mirror = this._mirrorCamera;
+		mirror.position.copy(this._view);
+		mirror.up.set(0, 1, 0).applyMatrix4(this._rotationMatrix).reflect(this._normal);
+		mirror.lookAt(this._target);
+		mirror.near = camera.near;
+		mirror.far = camera.far;
+		mirror.updateMatrixWorld();
+		mirror.projectionMatrix.copy(camera.projectionMatrix);
+
+		this.textureMatrix.copy(_tfReflectBias);
+		this.textureMatrix.multiply(mirror.projectionMatrix);
+		this.textureMatrix.multiply(mirror.matrixWorldInverse);
+
+		// Oblique near-plane: отсекаем всё под плоскостью воды (артефакты отражения).
+		// Формула выведена для перспективы; у ортокамеры e[14] = 0 — пропускаем,
+		// иначе clipPlane.multiplyScalar() даёт Infinity/NaN.
+		const projectionMatrix = mirror.projectionMatrix;
+		if (camera.isPerspectiveCamera === true && Math.abs(projectionMatrix.elements[14]) > 1e-8) {
+			this._reflectorPlane.setFromNormalAndCoplanarPoint(this._normal, this._reflectorWorldPosition);
+			this._reflectorPlane.applyMatrix4(mirror.matrixWorldInverse);
+			this._clipPlane.set(
+				this._reflectorPlane.normal.x,
+				this._reflectorPlane.normal.y,
+				this._reflectorPlane.normal.z,
+				this._reflectorPlane.constant);
+			const q = this._q;
+			q.x = (Math.sign(this._clipPlane.x) + projectionMatrix.elements[8]) / projectionMatrix.elements[0];
+			q.y = (Math.sign(this._clipPlane.y) + projectionMatrix.elements[9]) / projectionMatrix.elements[5];
+			q.z = -1.0;
+			q.w = (1.0 + projectionMatrix.elements[10]) / projectionMatrix.elements[14];
+			this._clipPlane.multiplyScalar(2.0 / this._clipPlane.dot(q));
+			projectionMatrix.elements[2] = this._clipPlane.x;
+			projectionMatrix.elements[6] = this._clipPlane.y;
+			projectionMatrix.elements[10] = this._clipPlane.z + 1.0 - this.clipBias;
+			projectionMatrix.elements[14] = this._clipPlane.w;
+		}
+
+		this._allocateTarget();
+		this._syncUniforms();
+
+		const currentRenderTarget = renderer.getRenderTarget();
+		const currentXrEnabled = renderer.xr !== undefined && renderer.xr !== null ? renderer.xr.enabled : false;
+		const currentShadowAutoUpdate = renderer.shadowMap !== undefined && renderer.shadowMap !== null
+			? renderer.shadowMap.autoUpdate : true;
+		const wasVisible = water.visible;
+		water.visible = false;
+		if (renderer.xr !== undefined && renderer.xr !== null) renderer.xr.enabled = false;
+		if (renderer.shadowMap !== undefined && renderer.shadowMap !== null) renderer.shadowMap.autoUpdate = false;
+		if (renderer.state !== undefined && renderer.state !== null && renderer.state.buffers !== undefined) {
+			renderer.state.buffers.depth.setMask(true);
+		}
+		renderer.setRenderTarget(this.renderTarget);
+		if (renderer.autoClear === false && typeof renderer.clear === 'function') renderer.clear();
+		renderer.render(scene, mirror);
+		water.visible = wasVisible;
+		if (renderer.shadowMap !== undefined && renderer.shadowMap !== null) {
+			renderer.shadowMap.autoUpdate = currentShadowAutoUpdate;
+		}
+		if (renderer.xr !== undefined && renderer.xr !== null) renderer.xr.enabled = currentXrEnabled;
+		renderer.setRenderTarget(currentRenderTarget);
+		return true;
+	}
+
+	dispose() {
+		this._unhook();
+		if (this.renderTarget !== null) {
+			this.renderTarget.dispose();
+			this.renderTarget = null;
+		}
+		if (this._water !== null && this._water.uniforms !== undefined &&
+			this._water.uniforms.uReflectionMap !== undefined) {
+			this._water.uniforms.uReflectionMap.value = null;
+		}
+		this.texture = null;
+		this._water = null;
+		this._scene = null;
+		this._renderer = null;
+	}
+};
+
 const WaterSurface = class extends Mesh {
 	/**
 	 * @param {object} [options]
@@ -12418,6 +13845,11 @@ const WaterSurface = class extends Mesh {
 	 * @param {FogManager|null} [options.fog] общие униформы тумана движка.
 	 * @param {SunCycle|null} [options.sunCycle] bindSunCycle сразу.
 	 * @param {THREE.Vector3} [options.sunDir] направление солнца (или живой объект).
+	 * @param {object|boolean} [options.reflection] { enabled=false, resolutionScale=0.5,
+	 *   clipBias=0.0, scene?, renderer? } — PlanarReflection (по умолчанию off).
+	 * @param {object|boolean} [options.refraction] { enabled=false, strength=0.02,
+	 *   underwaterTint=0x1a4a55, depthTexture?, post? } — depth-based поглощение
+	 *   по уже существующему sceneRT.depthTexture (без второго прохода сцены).
 	 * Цвета: colorDeep, colorShallow, colorFoam, zenith, horizon.
 	 * Параметры: normalStrength, foamScale, opacity, specStrength, gloss,
 	 * skyGlow, foamThreshold, shoreRange, depthWrite, renderOrder, timeScale.
@@ -12433,6 +13865,50 @@ const WaterSurface = class extends Mesh {
 			console.warn('ThreeForge: WaterSurface — options.fog без .uniforms (нужен FogManager); вода останется без тумана');
 		}
 		const fogU = fog !== null && fog.uniforms !== undefined ? fog.uniforms : _tfDefaultFogUniforms();
+
+		// --- reflection/refraction (Phase 2): оба по умолчанию OFF ---
+		const reflectionInput = options.reflection;
+		const reflectionOn = reflectionInput === true ||
+			(typeof reflectionInput === 'object' && reflectionInput !== null && reflectionInput.enabled === true);
+		const reflectionOpts = reflectionOn && typeof reflectionInput === 'object' && reflectionInput !== null
+			? reflectionInput : {};
+		const resolutionScale = reflectionOpts.resolutionScale !== undefined ? reflectionOpts.resolutionScale : 0.5;
+		const clipBias = reflectionOpts.clipBias !== undefined ? reflectionOpts.clipBias : 0.0;
+		if (reflectionOn && !(Number.isFinite(resolutionScale) && resolutionScale > 0)) {
+			throw new Error('WaterSurface: reflection.resolutionScale должен быть > 0');
+		}
+		if (reflectionOn && !Number.isFinite(clipBias)) {
+			throw new Error('WaterSurface: reflection.clipBias должен быть числом');
+		}
+		if (reflectionInput !== undefined && reflectionInput !== null && reflectionInput !== false &&
+			reflectionInput !== true && typeof reflectionInput !== 'object') {
+			console.warn('ThreeForge: WaterSurface — reflection ожидает bool/объект, получено "' + reflectionInput + '"');
+		}
+
+		const refractionInput = options.refraction;
+		const refractionOn = refractionInput === true ||
+			(typeof refractionInput === 'object' && refractionInput !== null && refractionInput.enabled === true);
+		const refractionOpts = refractionOn && typeof refractionInput === 'object' && refractionInput !== null
+			? refractionInput : {};
+		const refractionStrength = refractionOpts.strength !== undefined ? refractionOpts.strength : 0.02;
+		if (refractionOn && !(Number.isFinite(refractionStrength) && refractionStrength >= 0)) {
+			throw new Error('WaterSurface: refraction.strength должен быть >= 0');
+		}
+		const refractionTint = new Color(0x1a4a55);
+		if (refractionOn && refractionOpts.underwaterTint !== undefined && refractionOpts.underwaterTint !== null) {
+			if (refractionOpts.underwaterTint.isColor === true) refractionTint.copy(refractionOpts.underwaterTint);
+			else refractionTint.set(refractionOpts.underwaterTint);
+		}
+		if (refractionInput !== undefined && refractionInput !== null && refractionInput !== false &&
+			refractionInput !== true && typeof refractionInput !== 'object') {
+			console.warn('ThreeForge: WaterSurface — refraction ожидает bool/объект, получено "' + refractionInput + '"');
+		}
+		const depthTextureInput = refractionOn
+			? (refractionOpts.depthTexture !== undefined ? refractionOpts.depthTexture
+				: (refractionOpts.post !== undefined && refractionOpts.post !== null &&
+					refractionOpts.post.sceneRT !== undefined && refractionOpts.post.sceneRT !== null
+					? refractionOpts.post.sceneRT.depthTexture : null))
+			: null;
 
 		const uniforms = {
 			uTime: { value: 0 },
@@ -12467,15 +13943,51 @@ const WaterSurface = class extends Mesh {
 			tfFogInscatter: fogU.tfFogInscatter,
 			tfFogSunDir: fogU.tfFogSunDir
 		};
+
+		// Униформы/GLSL добавляются ТОЛЬКО при включённых опциях: при обоих OFF
+		// набор униформ и строка TF_WATER_FRAG остаются прежними (bit-for-bit).
+		if (reflectionOn) {
+			uniforms.uReflectionMap = { value: null };
+			// Нулевая матрица до attach: rp.w = 0 → rin = 0, отражение не подмешивается.
+			uniforms.uReflectionMatrix = { value: new Matrix4().set(
+				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) };
+		}
+		if (refractionOn) {
+			uniforms.uWaterDepthMap = {
+				value: depthTextureInput !== undefined && depthTextureInput !== null
+					? depthTextureInput : _tfGetWhiteTex()
+			};
+			uniforms.uWaterResolution = { value: new Vector2(1, 1) };
+			uniforms.uWaterNear = { value: 0.1 };
+			uniforms.uWaterFar = { value: 1000 };
+			uniforms.uRefractionStrength = { value: refractionStrength };
+			uniforms.uUnderwaterTint = { value: refractionTint };
+			uniforms.uRefractionDepthOn = {
+				value: depthTextureInput !== undefined && depthTextureInput !== null ? 1 : 0
+			};
+		}
+		let fragmentShader = TF_WATER_FRAG;
+		let defines;
+		if (reflectionOn || refractionOn) {
+			defines = {};
+			if (reflectionOn) defines.TF_WATER_REFLECTION = '';
+			if (refractionOn) defines.TF_WATER_REFRACTION = '';
+			fragmentShader = TF_WATER_FRAG
+				.replace('void main() {', TF_WATER_REFLECTION_GLSL + '\nvoid main() {')
+				.replace('vec3 col = mix( body, sky, fres ) * uTint;',
+					'vec3 col = mix( body, sky, fres ) * uTint;\n' +
+					'\tcol = tfWaterApplyReflectionRefraction( col, N, fres, vViewDepth );');
+		}
 		const material = new ShaderMaterial({
 			uniforms,
 			vertexShader: TF_WATER_VERT,
-			fragmentShader: TF_WATER_FRAG,
+			fragmentShader,
 			transparent: true,
 			side: DoubleSide,
 			depthWrite: options.depthWrite !== undefined ? options.depthWrite : true,
 			fog: false
 		});
+		if (defines !== undefined) material.defines = defines;
 		material.name = 'tfWaterMaterial';
 		super(geometry, material);
 		this.name = 'tfWaterSurface';
@@ -12495,7 +14007,132 @@ const WaterSurface = class extends Mesh {
 			? 0
 			: (options.vertexWaveAmp !== undefined ? options.vertexWaveAmp : 1);
 		this.position.y = this.level;
+		this.reflectionOptions = {
+			enabled: reflectionOn,
+			resolutionScale: resolutionScale,
+			clipBias: clipBias
+		};
+		this.refractionOptions = {
+			enabled: refractionOn,
+			strength: refractionStrength,
+			underwaterTint: refractionTint
+		};
+		this.planarReflection = reflectionOn
+			? new PlanarReflection({ resolutionScale: resolutionScale, clipBias: clipBias })
+			: null;
+		this._refractionEnabled = refractionOn;
+		this._postPipeline = null;
+		this._refractionOnBeforeRender = null;
+		this._refractionPrevOnBeforeRender = null;
+		if (refractionOn) {
+			if (depthTextureInput === undefined || depthTextureInput === null) {
+				console.warn('ThreeForge: WaterSurface — refraction включён без depthTexture ' +
+					'(передайте refraction.depthTexture / refraction.post или вызовите bindPostPipeline); ' +
+					'тинт ждёт sceneRT.depthTexture');
+			}
+			this._installRefractionHook();
+			if (refractionOpts.post !== undefined && refractionOpts.post !== null) {
+				this.bindPostPipeline(refractionOpts.post);
+			}
+		}
+		if (this.planarReflection !== null &&
+			reflectionOpts.scene !== undefined && reflectionOpts.scene !== null &&
+			reflectionOpts.renderer !== undefined && reflectionOpts.renderer !== null) {
+			this.attachReflection(reflectionOpts.scene, reflectionOpts.renderer);
+		}
 		if (options.sunCycle !== undefined && options.sunCycle !== null) this.bindSunCycle(options.sunCycle);
+	}
+
+	/** Включить planar-отражение: вешает onBeforeRender и обновляет uReflectionMap. */
+	attachReflection(scene, renderer) {
+		if (this.planarReflection === null || this.planarReflection === undefined) {
+			console.warn('ThreeForge: WaterSurface.attachReflection — reflection выключен (options.reflection.enabled)');
+			return this;
+		}
+		this.planarReflection.attach(this, scene, renderer);
+		if (this.planarReflection.texture !== null) this.uniforms.uReflectionMap.value = this.planarReflection.texture;
+		return this;
+	}
+
+	/** Привязать безопасную глубину суши PostPipeline (отдельный depth-prepass). */
+	bindPostPipeline(post) {
+		if (this._refractionEnabled !== true) {
+			console.warn('ThreeForge: WaterSurface.bindPostPipeline — refraction выключен (options.refraction.enabled)');
+			return this;
+		}
+		if (this._postPipeline && this._postPipeline._refractionSurfaces) this._postPipeline._refractionSurfaces.delete(this);
+		this._postPipeline = post;
+		if (post && post._refractionSurfaces) {
+			post._refractionSurfaces.add(this);
+			this.setDepthTexture(post.refractionDepthRT ? post.refractionDepthRT.depthTexture : null);
+			return this;
+		}
+		if (post === null || post === undefined) { this.setDepthTexture(null); return this; }
+		if (post === undefined || post === null || post.sceneRT === undefined || post.sceneRT === null ||
+			post.sceneRT.depthTexture === undefined || post.sceneRT.depthTexture === null) {
+			console.warn('ThreeForge: WaterSurface.bindPostPipeline — у PostPipeline ещё нет sceneRT.depthTexture ' +
+				'(привяжется автоматически на первом кадре)');
+			return this;
+		}
+		this.setDepthTexture(post.sceneRT.depthTexture);
+		return this;
+	}
+
+	/** Прямая привязка depth-текстуры (например, sceneRT.depthTexture). */
+	setDepthTexture(texture) {
+		if (this._refractionEnabled !== true) {
+			console.warn('ThreeForge: WaterSurface.setDepthTexture — refraction выключен');
+			return this;
+		}
+		if (texture === undefined || texture === null) {
+			this.uniforms.uWaterDepthMap.value = null;
+			this.uniforms.uRefractionDepthOn.value = 0;
+			return this;
+		}
+		this.uniforms.uWaterDepthMap.value = texture;
+		this.uniforms.uRefractionDepthOn.value = 1;
+		return this;
+	}
+
+	_installRefractionHook() {
+		if (this._refractionOnBeforeRender !== null) return this;
+		const self = this;
+		this._refractionPrevOnBeforeRender = this.onBeforeRender;
+		this._refractionOnBeforeRender = function (renderer, scene, camera, geometry, material, group) {
+			if (typeof self._refractionPrevOnBeforeRender === 'function') {
+				self._refractionPrevOnBeforeRender.call(this, renderer, scene, camera, geometry, material, group);
+			}
+			self._refreshRefractionUniforms(camera, renderer);
+		};
+		this.onBeforeRender = this._refractionOnBeforeRender;
+		return this;
+	}
+
+	/** near/far и размер drawing-buffer — для линеаризации sceneRT.depthTexture. */
+	_refreshRefractionUniforms(camera, renderer) {
+		if (this._refractionEnabled !== true) return this;
+		const u = this.uniforms;
+		if (this._postPipeline !== null && this._postPipeline !== undefined) {
+			const rt = this._postPipeline.refractionDepthRT;
+			const tex = rt !== undefined && rt !== null ? rt.depthTexture : null;
+			if (tex !== undefined && tex !== null && u.uWaterDepthMap.value !== tex) this.setDepthTexture(tex);
+		}
+		if (camera !== undefined && camera !== null) {
+			if (Number.isFinite(camera.near)) u.uWaterNear.value = camera.near;
+			if (Number.isFinite(camera.far)) u.uWaterFar.value = camera.far;
+		}
+		if (renderer === undefined || renderer === null) return this;
+		if (typeof renderer.getDrawingBufferSize === 'function') {
+			renderer.getDrawingBufferSize(_wsSize);
+		} else if (typeof renderer.getSize === 'function') {
+			renderer.getSize(_wsSize);
+			const pr = typeof renderer.getPixelRatio === 'function' ? renderer.getPixelRatio() : 1;
+			if (Number.isFinite(pr) && pr > 0) _wsSize.multiplyScalar(pr);
+		} else {
+			return this;
+		}
+		if (_wsSize.x > 0 && _wsSize.y > 0) u.uWaterResolution.value.set(_wsSize.x, _wsSize.y);
+		return this;
 	}
 
 	/**
@@ -12614,6 +14251,17 @@ const WaterSurface = class extends Mesh {
 
 	dispose() {
 		this.unbindSunCycle();
+		if (this.planarReflection !== null && this.planarReflection !== undefined) {
+			this.planarReflection.dispose();
+			this.planarReflection = null;
+		}
+		if (this._refractionOnBeforeRender !== null && this.onBeforeRender === this._refractionOnBeforeRender) {
+			this.onBeforeRender = this._refractionPrevOnBeforeRender;
+		}
+		this._refractionOnBeforeRender = null;
+		this._refractionPrevOnBeforeRender = null;
+		if (this._postPipeline && this._postPipeline._refractionSurfaces) this._postPipeline._refractionSurfaces.delete(this);
+		this._postPipeline = null;
 		if (this.parent !== null && this.parent !== undefined) this.parent.remove(this);
 		this.geometry.dispose();
 		this.material.dispose();
@@ -12637,6 +14285,11 @@ const WaterSurface = class extends Mesh {
  * Детали: details — false | объект опций TerrainDetailManager.
  * Вода: water — false | объект опций WaterSurface (follow по умолчанию camera).
  * autoPhysics — false отключает автопривязку heightfield (default true).
+ * Правки: edits — true | {enabled, cellSize}; включает system.editHeight/clearEdits.
+ * Коллизия: collision — 'heightfield' | {enabled, cellSize}; строит
+ *   TerrainHeightfield и цепляет PhysicsWorld.setHeightfieldGrid (если physics есть).
+ * Сплат: splatmap — true | {enabled, textureSize}; создаёт RGBA-карту покрытий
+ *   [grass, rock, sand, dirt] и подмешивает её в материал террейна.
  * Приоритеты систем Engine: priorityStreamer/priorityDetails/priorityWater.
  * @returns {object} system — фасад (поля + методы, см. реализацию).
  */
@@ -12671,6 +14324,106 @@ function createTerrainSystem(options = {}) {
 	});
 
 	const sOpts = options.streamer !== undefined && options.streamer !== null ? options.streamer : {};
+	const chunkSize = sOpts.chunkSize !== undefined ? sOpts.chunkSize
+		: (options.chunkSize !== undefined ? options.chunkSize : 64);
+	if (!(Number.isFinite(chunkSize) && chunkSize > 0)) {
+		throw new Error('createTerrainSystem: chunkSize должен быть > 0');
+	}
+
+	// --- 1.4/2.1: рантайм-правки, heightfield-коллизия, splatmap (все OFF) ---
+	const editsInput = options.edits;
+	let editsEnabled = false;
+	if (editsInput === true) {
+		editsEnabled = true;
+	} else if (editsInput !== undefined && editsInput !== null && editsInput !== false &&
+		typeof editsInput === 'object') {
+		editsEnabled = editsInput.enabled !== false;
+		if (editsEnabled && editsInput.cellSize !== undefined && editsInput.cellSize !== null) {
+			const ecs = editsInput.cellSize;
+			if (!(Number.isFinite(ecs) && ecs > 0)) {
+				throw new Error('createTerrainSystem: edits.cellSize должен быть > 0');
+			}
+			if (tIsInstance && terrain._edits !== null && terrain._edits !== undefined) {
+				console.warn('ThreeForge: createTerrainSystem — edits.cellSize не применён: у Terrain уже есть правки');
+			} else {
+				terrain._editCellSize = ecs;
+			}
+		}
+	} else if (editsInput !== undefined && editsInput !== null && editsInput !== false && editsInput !== true) {
+		console.warn('ThreeForge: createTerrainSystem — edits ожидает bool/объект, получено "' + editsInput + '"');
+	}
+
+	const collisionInput = options.collision;
+	let collisionEnabled = false;
+	let collisionCellSize = 8;
+	if (collisionInput === 'heightfield') {
+		collisionEnabled = true;
+	} else if (collisionInput !== undefined && collisionInput !== null && collisionInput !== false &&
+		typeof collisionInput === 'object') {
+		collisionEnabled = collisionInput.enabled !== false;
+		if (collisionInput.cellSize !== undefined && collisionInput.cellSize !== null) {
+			if (!(Number.isFinite(collisionInput.cellSize) && collisionInput.cellSize > 0)) {
+				throw new Error('createTerrainSystem: collision.cellSize должен быть > 0');
+			}
+			collisionCellSize = collisionInput.cellSize;
+		}
+	} else if (collisionInput !== undefined && collisionInput !== null && collisionInput !== false) {
+		console.warn('ThreeForge: createTerrainSystem — неизвестный collision "' + collisionInput +
+			'", ожидается "heightfield" или { cellSize }');
+	}
+
+	const splatInput = options.splatmap;
+	let splatEnabled = false;
+	let splatConfig = null;
+	if (splatInput === true) {
+		splatEnabled = true;
+		splatConfig = {};
+	} else if (splatInput !== undefined && splatInput !== null && splatInput !== false &&
+		typeof splatInput === 'object') {
+		splatEnabled = splatInput.enabled !== false;
+		splatConfig = splatInput;
+	} else if (splatInput !== undefined && splatInput !== null && splatInput !== false) {
+		console.warn('ThreeForge: createTerrainSystem — splatmap ожидает bool/объект, получено "' + splatInput + '"');
+	}
+	let splatTextureSize = 128;
+	if (splatEnabled) {
+		splatTextureSize = splatConfig.textureSize !== undefined ? splatConfig.textureSize : 128;
+		if (!(Number.isFinite(splatTextureSize) && splatTextureSize >= 8)) {
+			throw new Error('createTerrainSystem: splatmap.textureSize должен быть >= 8');
+		}
+		splatTextureSize = splatTextureSize | 0;
+	}
+
+	const focusDefault = options.focus !== undefined && options.focus !== null ? options.focus : camera;
+	const focusPos = focusDefault !== null && focusDefault !== undefined ? focusDefault.position : null;
+	let splatChunkX = focusPos !== null && focusPos !== undefined && Number.isFinite(focusPos.x)
+		? Math.floor(focusPos.x / chunkSize) : 0;
+	let splatChunkZ = focusPos !== null && focusPos !== undefined && Number.isFinite(focusPos.z)
+		? Math.floor(focusPos.z / chunkSize) : 0;
+	let splatTexture = null;
+	let splatPatch = null;
+	if (splatEnabled) {
+		splatTexture = createTerrainSplatmap(terrain, splatChunkX, splatChunkZ, splatTextureSize, {
+			chunkSize,
+			seed: splatConfig.seed,
+			eps: splatConfig.eps,
+			sandEdge: splatConfig.sandEdge,
+			slopeRock: splatConfig.slopeRock,
+			waterLevel: splatConfig.waterLevel,
+			amplitude: splatConfig.amplitude,
+			anisotropy: splatConfig.anisotropy
+		});
+		splatPatch = {
+			texture: splatTexture,
+			chunkSize,
+			strength: splatConfig.strength,
+			tiling: splatConfig.tiling,
+			dirtStrength: splatConfig.dirtStrength,
+			jitter: splatConfig.jitter,
+			soilColor: splatConfig.soilColor
+		};
+	}
+
 	const matOptsIn = typeof options.material === 'object' && options.material !== null ? options.material : {};
 	let material = null;
 	let materialOwned = false;
@@ -12678,10 +14431,20 @@ function createTerrainSystem(options = {}) {
 	let textureSets = null;
 	if (options.material !== undefined && options.material !== null && options.material.isMaterial === true) {
 		material = options.material;
+		if (splatPatch !== null) {
+			if (material.__tfTerrainDetailPatched === true) {
+				if (material.__tfTerrainSplatUniforms === null || material.__tfTerrainSplatUniforms === undefined) {
+					console.warn('ThreeForge: createTerrainSystem — material уже пропатчен без splatmap; splatmap не подмешан');
+				}
+			} else {
+				installTerrainDetailPatch(material, { terrain, yOffset, splatmap: splatPatch });
+			}
+		}
 	} else if (options.material === false) {
 		material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, dithering: true });
 		material.name = 'tfTerrainFlat';
 		if (fog !== null) installFogPatch(material, fog);
+		if (splatPatch !== null) installTerrainDetailPatch(material, { terrain, yOffset, splatmap: splatPatch });
 		materialOwned = true;
 	} else {
 		const matOpts = Object.assign({}, matOptsIn);
@@ -12705,6 +14468,7 @@ function createTerrainSystem(options = {}) {
 		if (matOpts.sunShadow === undefined && options.sunShadow !== undefined) matOpts.sunShadow = options.sunShadow;
 		if (matOpts.textureSize === undefined && options.textureSize !== undefined) matOpts.textureSize = options.textureSize;
 		if (matOpts.textureSeed === undefined && options.textureSeed !== undefined) matOpts.textureSeed = options.textureSeed;
+		if (splatPatch !== null) matOpts.splatmap = splatPatch;
 		material = createTerrainMaterial(matOpts);
 		materialOwned = true;
 		if (material.tfTerrain !== undefined && material.tfTerrain !== null) {
@@ -12713,12 +14477,11 @@ function createTerrainSystem(options = {}) {
 		}
 	}
 
-	const focusDefault = options.focus !== undefined && options.focus !== null ? options.focus : camera;
 	const streamer = new TerrainStreamer({
 		terrain,
 		parent: group,
 		material,
-		chunkSize: sOpts.chunkSize !== undefined ? sOpts.chunkSize : options.chunkSize,
+		chunkSize,
 		viewDistance: sOpts.viewDistance !== undefined ? sOpts.viewDistance : options.viewDistance,
 		lodRings: sOpts.lodRings !== undefined ? sOpts.lodRings : options.lodRings,
 		skirtCells: sOpts.skirtCells !== undefined ? sOpts.skirtCells : options.skirtCells,
@@ -12750,6 +14513,18 @@ function createTerrainSystem(options = {}) {
 		}, wOpts));
 		group.add(water);
 		if (sunCycle !== null) water.bindSunCycle(sunCycle);
+		if (water.planarReflection !== null && water.planarReflection !== undefined) {
+			if (engine !== null && engine.renderer !== undefined && engine.renderer !== null && scene !== null) {
+				water.attachReflection(scene, engine.renderer);
+			} else {
+				console.warn('ThreeForge: createTerrainSystem — reflection включён, но engine.renderer/scene ' +
+					'недоступны; вызовите water.attachReflection(scene, renderer) вручную');
+			}
+		}
+		if (water.refractionOptions !== undefined && water.refractionOptions.enabled === true &&
+			engine !== null && engine.postPipeline !== undefined && engine.postPipeline !== null) {
+			water.bindPostPipeline(engine.postPipeline);
+		}
 	}
 
 	if (fog !== null) {
@@ -12760,9 +14535,20 @@ function createTerrainSystem(options = {}) {
 	}
 	let physicsBound = null;
 	const heightFn = (x, z) => terrain.height(x, z) + yOffset;
+	const heightfield = collisionEnabled
+		? new TerrainHeightfield({ cellSize: collisionCellSize, source: heightFn })
+		: null;
 	if (physics !== null && options.autoPhysics !== false) {
 		physics.setHeightfield(heightFn);
 		physicsBound = physics;
+	}
+	if (heightfield !== null) {
+		if (physics !== null) {
+			physics.setHeightfieldGrid(heightfield);
+			physicsBound = physics;
+		} else {
+			console.warn('ThreeForge: createTerrainSystem — collision heightfield включён, но physics не передан');
+		}
 	}
 	if (engine !== null) {
 		engine.addSystem(streamer, options.priorityStreamer !== undefined ? options.priorityStreamer : 10);
@@ -12771,11 +14557,98 @@ function createTerrainSystem(options = {}) {
 	}
 
 	const _snapV3 = new Vector3();
+
+	const _setSplatTexture = (tex) => {
+		splatTexture = tex;
+		if (material !== null && material.__tfTerrainSplatUniforms !== undefined &&
+			material.__tfTerrainSplatUniforms !== null) {
+			material.__tfTerrainSplatUniforms.uTfSplatmap.value = tex;
+		}
+	};
+	const _createSplatmap = (cx, cz, size) => {
+		const nx = cx === undefined || cx === null ? splatChunkX : Math.floor(cx);
+		const nz = cz === undefined || cz === null ? splatChunkZ : Math.floor(cz);
+		const ns = size === undefined || size === null ? splatTextureSize : Math.max(8, size | 0);
+		const tex = createTerrainSplatmap(terrain, nx, nz, ns, {
+			chunkSize,
+			seed: splatConfig.seed,
+			eps: splatConfig.eps,
+			sandEdge: splatConfig.sandEdge,
+			slopeRock: splatConfig.slopeRock,
+			waterLevel: splatConfig.waterLevel,
+			amplitude: splatConfig.amplitude,
+			anisotropy: splatConfig.anisotropy
+		});
+		splatChunkX = nx;
+		splatChunkZ = nz;
+		splatTextureSize = ns;
+		_setSplatTexture(tex);
+		return tex;
+	};
+	const splatApi = splatTexture !== null ? {
+		get texture() { return splatTexture; },
+		get chunkX() { return splatChunkX; },
+		get chunkZ() { return splatChunkZ; },
+		get textureSize() { return splatTextureSize; },
+		chunkSize,
+		create: _createSplatmap,
+		refresh(cx, cz) { return _createSplatmap(cx, cz); },
+		setTexture(tex) {
+			if (tex !== undefined && tex !== null && tex.isTexture === true) _setSplatTexture(tex);
+			return splatApi;
+		}
+	} : null;
+
+	const _markChunksAround = (x, z, radius) => {
+		const cs = streamer.chunkSize;
+		const minCX = Math.floor((x - radius) / cs);
+		const maxCX = Math.floor((x + radius) / cs);
+		const minCZ = Math.floor((z - radius) / cs);
+		const maxCZ = Math.floor((z + radius) / cs);
+		for (let cz = minCZ; cz <= maxCZ; cz++) {
+			for (let cx = minCX; cx <= maxCX; cx++) {
+				if (streamer.chunks.has(cx + ',' + cz)) streamer.markDirty(cx, cz);
+			}
+		}
+		streamer.rebuildEdited();
+	};
+	const _markAllChunks = () => {
+		for (const chunk of streamer.chunks.values()) streamer.markDirty(chunk.cx, chunk.cz);
+		streamer.rebuildEdited();
+	};
+	const _editHeight = (x, z, radius, amount, mode) => {
+		terrain.editHeight(x, z, radius, amount, mode);
+		if (heightfield !== null) heightfield.refreshRegion(x - radius, z - radius, x + radius, z + radius);
+		if (splatApi !== null) splatApi.refresh(Math.floor(x / streamer.chunkSize), Math.floor(z / streamer.chunkSize));
+		_markChunksAround(x, z, radius);
+		return system;
+	};
+	const _clearEdits = () => {
+		terrain.clearEdits();
+		if (heightfield !== null) heightfield.clear();
+		if (splatApi !== null) splatApi.refresh(splatApi.chunkX, splatApi.chunkZ);
+		_markAllChunks();
+		return system;
+	};
+
 	const system = {
 		group, terrain, streamer, material, details, water,
 		textures: textureSets,
 		engine, scene, camera,
 		focus: streamer.focus,
+
+		...(editsEnabled ? {
+			/** Кисть правки высот: меняет Terrain, heightfield и splatmap. */
+			editHeight(x, z, radius, amount, mode) { return _editHeight(x, z, radius, amount, mode); },
+			/** Сброс всех правок высот (базовый рельеф bit-for-bit). */
+			clearEdits() { return _clearEdits(); }
+		} : {}),
+		...(heightfield !== null ? { heightfield, collision: heightfield } : {}),
+		...(splatApi !== null ? {
+			get splatmap() { return splatApi; },
+			get splatmapTexture() { return splatTexture; },
+			refreshSplatmap(cx, cz) { return splatApi.refresh(cx, cz); }
+		} : {}),
 
 		get waterLevel() { return terrain.waterLevel + yOffset; },
 		get yOffset() { return yOffset; },
@@ -12809,11 +14682,21 @@ function createTerrainSystem(options = {}) {
 				world.setHeightfield(heightFn);
 				physicsBound = world;
 			}
+			if (world !== null && heightfield !== null && typeof world.setHeightfieldGrid === 'function') {
+				world.setHeightfieldGrid(heightfield);
+				physicsBound = world;
+			}
 			return this;
 		},
 		unbindPhysics() {
-			if (physicsBound !== null && typeof physicsBound.setHeightfield === 'function') {
-				if (physicsBound.heightfield === heightFn) physicsBound.setHeightfield(null);
+			if (physicsBound !== null) {
+				if (typeof physicsBound.setHeightfield === 'function' && physicsBound.heightfield === heightFn) {
+					physicsBound.setHeightfield(null);
+				}
+				if (heightfield !== null && typeof physicsBound.setHeightfieldGrid === 'function' &&
+					physicsBound.heightfieldGrid === heightfield) {
+					physicsBound.setHeightfieldGrid(null);
+				}
 				physicsBound = null;
 			}
 			return this;
@@ -12842,6 +14725,7 @@ function createTerrainSystem(options = {}) {
 					if (ownedTextures[i] !== null && typeof ownedTextures[i].dispose === 'function') ownedTextures[i].dispose();
 				}
 			}
+			if (splatTexture !== null && typeof splatTexture.dispose === 'function') splatTexture.dispose();
 			if (ownsGroup && group.parent !== null && group.parent !== undefined) group.parent.remove(group);
 		}
 	};
@@ -12866,6 +14750,7 @@ uniform vec3 uHorizon;
 uniform vec3 uSunColor;
 uniform float uSunIntensity;
 uniform float uNightFactor;
+uniform float uNightDarkness;
 // --- контракт FogManager (часть 1.75, _commit): количество + общий цвет ---
 uniform float uSkyFogAmt;
 uniform vec3 tfFogColor;
@@ -13030,6 +14915,206 @@ void main() {
 }
 `;
 
+/**
+ * Preetham et al. (1999), аналитическая модель дневного света: Rayleigh + Mie
+ * фазовые функции и оптическая толщина с воздушной массой (зависит от высоты
+ * солнца). Чанка композируется ПОВЕРХ художественного градиента TF_SKY_FRAG:
+ * tfAtmosScatter возвращает хроматический множитель единичной яркости, поэтому
+ * солнечный диск/ореол/закат остаются на месте как фоллбэк. Ночью — vec3(1.0).
+ * Униформы объявляет сама: включайте чанку только в варианте TF_ATMOSPHERE.
+ */
+const TF_ATMOSPHERE_GLSL = `
+uniform float uTurbidity;        // мутность атмосферы (Preetham, default 3.0)
+uniform vec3 uGroundAlbedo;      // альбедо земли: слабая подсветка нижней полусферы
+uniform float uScatterIntensity; // сила подмешивания рассеяния (default 1.0)
+uniform vec3 uSunDirAtmos;       // живое направление солнца (SunCycle.sunDirection)
+
+vec3 tfAtmosPow( vec3 v, float p ) {
+	return vec3( pow( max( v.x, 0.0 ), p ), pow( max( v.y, 0.0 ), p ), pow( max( v.z, 0.0 ), p ) );
+}
+
+// Rayleigh: 3/16π (1 + cos²θ)
+float tfAtmosRayleigh( float cosTheta ) {
+	return 0.05968310365946075 * ( 1.0 + cosTheta * cosTheta );
+}
+
+// Mie (Henyey–Greenstein): (1 - g²) / (4π (1 + g² - 2g·cosθ)^1.5)
+float tfAtmosMie( float cosTheta, float g ) {
+	float g2 = g * g;
+	return ( 1.0 - g2 ) / ( 12.566370614359172 * pow( max( 1.0 + g2 - 2.0 * g * cosTheta, 1e-4 ), 1.5 ) );
+}
+
+vec3 tfAtmosScatter( vec3 dir, vec3 sunDir ) {
+	const vec3 betaR = vec3( 5.8e-6, 13.5e-6, 33.1e-6 ); // Rayleigh
+	const vec3 betaM = vec3( 21e-6 );                     // Mie
+	const float zenithR = 8.4e3;                          // оптическая глубина зенита
+	const float zenithM = 1.25e3;
+
+	vec3 d = normalize( dir );
+	vec3 s = normalize( sunDir );
+	float turb = max( uTurbidity, 1.0 );
+	float cosTheta = clamp( dot( d, s ), -1.0, 1.0 );
+
+	// Воздушная масса: у горизонта путь длиннее — синий канал выедается первым,
+	// поэтому закат теплеет. Высота солнца входит и в sunE (cutoff Preetham).
+	float airMass = clamp( 1.0 / max( s.y, 0.02 ), 1.0, 40.0 );
+	vec3 fex = exp( -( ( betaR * zenithR + betaM * turb * zenithM ) * airMass ) );
+
+	vec3 betaRTheta = betaR * tfAtmosRayleigh( cosTheta );
+	vec3 betaMTheta = betaM * ( tfAtmosMie( cosTheta, 0.76 ) * turb );
+	float sunE = 1000.0 * max( 0.0, 1.0 - exp( -( ( 1.6110731556870734 - acos( clamp( s.y, -1.0, 1.0 ) ) ) / 1.5 ) ) );
+
+	vec3 lin = tfAtmosPow( sunE * ( ( betaRTheta + betaMTheta ) / ( betaR + betaM ) ) * ( 1.0 - fex ), 1.5 );
+	// Нижняя полусфера подмешивает альбедо земли — эффект намеренно слабый.
+	lin += uGroundAlbedo * ( max( 1.0 - s.y, 0.0 ) * 0.04 * ( 1.0 - max( d.y, 0.0 ) ) );
+
+	vec3 tint = lin / max( dot( lin, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-5 );
+	// Держим множитель умеренным: рассеяние красит градиент, но не «съедает» его.
+	tint = clamp( tint, vec3( 0.35 ), vec3( 1.85 ) );
+	return mix( vec3( 1.0 ), tint, smoothstep( -0.12, 0.08, s.y ) );
+}
+`;
+
+/**
+ * Фаза луны (шаг 4.2): терминатор как проекция освещённой полусферы на диск.
+ * diskUV — координаты диска в [-1, 1]; phaseAngle 0 = новолуние, π = полнолуние
+ * (SunCycle.moonPhaseAngle). Включается только в варианте TF_MOON_PHASE.
+ */
+const TF_MOON_PHASE_GLSL = `
+uniform float uMoonPhaseAngle;
+
+float tfMoonPhaseLit( vec2 diskUV, float phaseAngle ) {
+	float z = sqrt( max( 0.0, 1.0 - dot( diskUV, diskUV ) ) );
+	float lit = diskUV.x * sin( phaseAngle ) - z * cos( phaseAngle );
+	return smoothstep( -0.04, 0.04, lit );
+}
+`;
+
+// Строка диска луны в TF_SKY_FRAG (якорь для варианта с фазой).
+const TF_MOON_DISK_LINE = '\t\tcol += moonCol * ( mDisk * ( 1.0 - uMoonParams.w * ( 1.0 - mare ) ) * uMoonParams.z * mVis * celFade );';
+const TF_MOON_DISK_PHASED = '#ifdef TF_MOON_PHASE\n'
+	+ '\t\tfloat tfMoonLit = tfMoonPhaseLit( muv, uMoonPhaseAngle );\n'
+	+ '\t\tfloat tfMoonShade = mix( 0.04, 1.0, tfMoonLit );\n'
+	+ '\t\tcol += moonCol * ( mDisk * ( 1.0 - uMoonParams.w * ( 1.0 - mare ) ) * uMoonParams.z * mVis * celFade * tfMoonShade );\n'
+	+ '#else\n'
+	+ TF_MOON_DISK_LINE + '\n'
+	+ '#endif';
+
+// Опциональная художественная сумеречная палитра. Общая для неба и облаков;
+// цвета линейные, интенсивность не связана с яркостью прямого света на земле.
+const TF_SUNSET_GLSL = `
+uniform vec3 uSunsetHorizon;
+uniform vec3 uSunsetBand;
+uniform vec3 uSunsetZenith;
+uniform vec4 uSunsetShape; // width, bandHeight, strength, azimuthPower
+uniform vec2 uSunsetRange; // центр и ширина окна по sin(elevation)
+uniform float uSunsetDirectionality; // 0 — весь небосвод, 1 — к солнцу
+uniform vec2 uSunsetCloudLight; // яркость плотного ядра и тонкой кромки
+vec3 tfSunsetColor( float up ) {
+	float h = max( up, 0.0 );
+	vec3 color = mix( uSunsetHorizon, uSunsetBand, smoothstep( 0.0, uSunsetShape.x, h ) );
+	return mix( color, uSunsetZenith, smoothstep( uSunsetShape.x, uSunsetShape.y, h ) );
+}
+float tfSunsetWeight( vec3 dir ) {
+	float t = ( uSunDir.y - uSunsetRange.x ) / uSunsetRange.y;
+	vec2 sunFlat = normalize( uSunDir.xz + vec2( 1e-5 ) );
+	vec2 viewFlat = normalize( dir.xz + vec2( 1e-5 ) );
+	float facing = pow( max( dot( sunFlat, viewFlat ), 0.0 ), uSunsetShape.w );
+	return clamp( exp( -t * t ) * mix( 1.0, facing, uSunsetDirectionality ) * uSunsetShape.z * ( 1.0 - uNightDarkness ), 0.0, 1.0 );
+}
+`;
+
+function tfSkyNumber(value, fallback, min, max = Infinity) {
+	return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
+function createSunsetUniforms(options) {
+	if (options === undefined || options === null || options.enabled !== true) return null;
+	const width = tfSkyNumber(options.width, 0.035, 0.001, 1);
+	return {
+		uSunsetDirectionality: { value: tfSkyNumber(options.directionality, 1, 0, 1) },
+		uSunsetCloudLight: { value: new Vector2(tfSkyNumber(options.cloudAmbient, 0.24, 0, 4), tfSkyNumber(options.cloudLight, 1, 0, 4)) },
+		uSunsetHorizon: { value: new Color(options.horizonColor !== undefined ? options.horizonColor : 0xffdf32)
+			.multiplyScalar(tfSkyNumber(options.horizonIntensity, 3, 0)) },
+		uSunsetBand: { value: new Color(options.bandColor !== undefined ? options.bandColor : 0xff160b)
+			.multiplyScalar(tfSkyNumber(options.bandIntensity, 1.4, 0)) },
+		uSunsetZenith: { value: new Color(options.zenithColor !== undefined ? options.zenithColor : 0x343b62) },
+		uSunsetShape: { value: new Vector4(width,
+			Math.max(width + 0.001, tfSkyNumber(options.bandHeight, 0.22, 0.002, 1)),
+			tfSkyNumber(options.strength, 1, 0, 1), tfSkyNumber(options.azimuthPower, 1, 0.01, 16)) },
+		uSunsetRange: { value: new Vector2(tfSkyNumber(options.elevation, -0.02, -1, 1),
+			tfSkyNumber(options.range, 0.12, 0.001, 1)) }
+	};
+}
+
+function buildSunsetFragment(src, clouds) {
+	src = src.replace('void main() {', TF_SUNSET_GLSL + '\nvoid main() {');
+	// В дымке преобладает горизонтальная оптическая толщина; плотный туман
+	// и подводный режим по-прежнему полностью закрывают также зенит.
+	const fogAngular = '( 1.0 - smoothstep( 0.0, 0.45, up ) * ( 1.0 - smoothstep( 0.55, 0.85, amt ) ) * tfSunsetWeight( dir ) )';
+	if (clouds) {
+		return src.replace('float cFog = clamp( amt * 1.15 + pow( amt, 4.0 ), 0.0, 1.0 );',
+			'float cFog = clamp( amt * 1.15 + pow( amt, 4.0 ), 0.0, 1.0 ) * ' + fogAngular + ';')
+			.replace('\t// --- молния: ядро/низ',
+			'\tcCol = mix( cCol, tfSunsetColor( up ) * mix( uSunsetCloudLight.x, uSunsetCloudLight.y, thin ), tfSunsetWeight( dir ) );\n'
+			+ '\t// --- молния: ядро/низ');
+	}
+	// Базовый ореол не должен размывать новую узкую полосу жёлтого горизонта.
+	return src.replace('fogMask = clamp( max( fogMask, veil ), 0.0, 1.0 );',
+		'fogMask = clamp( max( fogMask, veil ), 0.0, 1.0 ) * ' + fogAngular + ';')
+		.replace('col += uSunColor * ( sunset * azim * azim * azim * band * uSkyParams.z * ( 1.0 - amt * 0.85 ) );',
+		'$&\n\tcol = mix( col, tfSunsetColor( up ), tfSunsetWeight( dir ) );');
+}
+
+/**
+ * Собрать фрагмент неба под опции атмосферы/фазы/заката. Все off → ровно
+ * TF_SKY_FRAG (байт-в-байт, без лишних униформ). Возвращает фактически
+ * включённые слои и define'ы для material.defines; если якорь чанки не
+ * найден, слой остаётся выключенным.
+ */
+function buildSkyFragment(atmosEnabled, moonPhaseEnabled, sunsetEnabled = false) {
+	const off = { shader: TF_SKY_FRAG, atmosphere: false, moonPhase: false, defines: {} };
+	if (!atmosEnabled && !moonPhaseEnabled && !sunsetEnabled) return off;
+	let src = TF_SKY_FRAG;
+	const defines = {};
+	let atmos = false;
+	let moon = false;
+
+	if (atmosEnabled) {
+		if (src.indexOf('\t// --- 2. закатное свечение') === -1) {
+			console.warn('ThreeForge: SkyDome — не найден якорь градиента в TF_SKY_FRAG; атмосфера отключена');
+		} else {
+			src = src.replace('void main() {', '#ifdef TF_ATMOSPHERE\n' + TF_ATMOSPHERE_GLSL + '#endif\nvoid main() {');
+			src = src.replace(
+				'\t// --- 2. закатное свечение',
+				'#ifdef TF_ATMOSPHERE\n'
+				+ '\t// --- 1b. Preetham: рассеяние поверх художественного градиента ---\n'
+				+ '\tcol *= mix( vec3( 1.0 ), tfAtmosScatter( dir, uSunDirAtmos ), clamp( uScatterIntensity, 0.0, 1.0 ) );\n'
+				+ '#endif\n\n'
+				+ '\t// --- 2. закатное свечение');
+			defines.TF_ATMOSPHERE = '1';
+			atmos = true;
+		}
+	}
+
+	if (moonPhaseEnabled) {
+		if (src.indexOf(TF_MOON_DISK_LINE) === -1) {
+			console.warn('ThreeForge: SkyDome — не найден диск луны в TF_SKY_FRAG; moonPhase отключена');
+		} else {
+			src = src.replace('void main() {', '#ifdef TF_MOON_PHASE\n' + TF_MOON_PHASE_GLSL + '#endif\nvoid main() {');
+			src = src.replace(TF_MOON_DISK_LINE, TF_MOON_DISK_PHASED);
+			defines.TF_MOON_PHASE = '1';
+			moon = true;
+		}
+	}
+
+	if (sunsetEnabled) {
+		src = buildSunsetFragment(src, false);
+		defines.TF_SUNSET = '1';
+	}
+	return { shader: src, atmosphere: atmos, moonPhase: moon, defines };
+}
+
 const _sdCamPos = new Vector3();
 
 const SkyDome = class extends Mesh {
@@ -13058,12 +15143,61 @@ const SkyDome = class extends Mesh {
 	 * Вуаль горизонта (H1, v2.9): horizonVeil (1) — сила сведения неба к цвету
 	 *   тумана у горизонта (применяется bindFog), veilHeight (0.3) — высота
 	 *   полосы по dir.y; непрерывность затуманенного террейна на силуэте.
+	 * Атмосфера (шаг 4.2): atmosphere { enabled=false, turbidity=3.0,
+	 *   groundAlbedo=0x4d4b45, scatterIntensity=1.0 } — Preetham-рассеяние
+	 *   поверх градиента (при off шейдер/униформы не меняются).
+	 * Фаза луны (шаг 4.2): moonPhase { enabled=false } — терминатор по
+	 *   SunCycle.moonPhaseAngle (при off луна как раньше).
+	 * Закат: sunset { enabled=false, width=0.035, bandHeight=0.22,
+	 *   horizonColor=0xffdf32, horizonIntensity=3, bandColor=0xff160b,
+	 *   bandIntensity=1.4, zenithColor=0x343b62, strength=1,
+	 *   elevation=-0.02, range=0.12, azimuthPower=1 }. Width/bandHeight —
+	 *   sin угловой высоты над горизонтом; elevation/range — окно солнца.
+	 *   Цвета линейные после Color; HDR применяется до tone mapping.
+	 *   directionality=1: 0 окрашивает весь небосвод, 1 только к солнцу;
+	 *   cloudAmbient=0.24 / cloudLight=1: яркость ядра / кромок облаков.
 	 */
 	constructor(options = {}) {
 		const radius = options.radius !== undefined ? options.radius : 2400;
 		const segments = Math.max(8, options.segments !== undefined ? options.segments : 32);
 		const geometry = new THREE.SphereGeometry(radius, segments, Math.max(6, segments >> 1));
 		const deg = Math.PI / 180;
+
+		// Оба слоя OFF по умолчанию: базовый шейдер и набор униформ — прежние.
+		let atmosphereEnabled = false;
+		let atmosTurbidity = 3.0;
+		let atmosGroundAlbedo = 0x4d4b45;
+		let atmosScatterIntensity = 1.0;
+		if (options.atmosphere !== undefined && options.atmosphere !== null) {
+			if (typeof options.atmosphere !== 'object') {
+				console.warn('ThreeForge: SkyDome — atmosphere должен быть объектом; опция игнорируется');
+			} else {
+				const a = options.atmosphere;
+				atmosphereEnabled = a.enabled === true;
+				if (a.turbidity !== undefined) {
+					if (Number.isFinite(a.turbidity) && a.turbidity > 0) atmosTurbidity = a.turbidity;
+					else console.warn('ThreeForge: SkyDome — atmosphere.turbidity должен быть > 0; используется 3.0');
+				}
+				if (a.groundAlbedo !== undefined && a.groundAlbedo !== null) atmosGroundAlbedo = a.groundAlbedo;
+				if (a.scatterIntensity !== undefined) {
+					if (Number.isFinite(a.scatterIntensity) && a.scatterIntensity >= 0) atmosScatterIntensity = a.scatterIntensity;
+					else console.warn('ThreeForge: SkyDome — atmosphere.scatterIntensity должен быть >= 0; используется 1.0');
+				}
+			}
+		}
+		let moonPhaseEnabled = false;
+		if (options.moonPhase !== undefined && options.moonPhase !== null) {
+			if (typeof options.moonPhase !== 'object') {
+				console.warn('ThreeForge: SkyDome — moonPhase должен быть объектом { enabled }; опция игнорируется');
+			} else {
+				moonPhaseEnabled = options.moonPhase.enabled === true;
+			}
+		}
+		const sunsetUniforms = createSunsetUniforms(options.sunset);
+		const skyVariant = buildSkyFragment(atmosphereEnabled, moonPhaseEnabled, sunsetUniforms !== null);
+		atmosphereEnabled = skyVariant.atmosphere;
+		moonPhaseEnabled = skyVariant.moonPhase;
+
 		const uniforms = {
 			uTime: { value: 0 },
 			uZenith: { value: new Color(0x3f6fb5) },
@@ -13071,6 +15205,7 @@ const SkyDome = class extends Mesh {
 			uSunColor: { value: new Color(0xfff4e2) },
 			uSunIntensity: { value: 3.3 },
 			uNightFactor: { value: 0 },
+			uNightDarkness: { value: 0 },
 			uSkyFogAmt: { value: 0 },
 			// H1 (v2.9): горизонтальная вуаль (0, пока не привязан FogManager)
 			uHorizonVeil: { value: 0 },
@@ -13106,10 +15241,22 @@ const SkyDome = class extends Mesh {
 				options.sunsetGlow !== undefined ? options.sunsetGlow : 0.9,
 				options.belowDarken !== undefined ? options.belowDarken : 0.32) }
 		};
+		if (sunsetUniforms !== null) Object.assign(uniforms, sunsetUniforms);
+		if (atmosphereEnabled) {
+			uniforms.uTurbidity = { value: atmosTurbidity };
+			uniforms.uGroundAlbedo = { value: new Color(atmosGroundAlbedo) };
+			uniforms.uScatterIntensity = { value: atmosScatterIntensity };
+			uniforms.uSunDirAtmos = { value: new Vector3(0, 1, 0) };
+		}
+		if (moonPhaseEnabled) {
+			// π (полнолуние) — нейтральный вид, пока SunCycle не привязан.
+			uniforms.uMoonPhaseAngle = { value: Math.PI };
+		}
 		const material = new ShaderMaterial({
+			defines: skyVariant.defines,
 			uniforms,
 			vertexShader: TF_SKY_VERT,
-			fragmentShader: TF_SKY_FRAG,
+			fragmentShader: skyVariant.shader,
 			side: THREE.BackSide,
 			depthWrite: false,
 			depthTest: true,
@@ -13130,6 +15277,10 @@ const SkyDome = class extends Mesh {
 		this.autoScale = options.autoScale !== false;
 		// H1 (v2.9): сила горизонтальной вуали (применяется bindFog)
 		this.horizonVeil = options.horizonVeil !== undefined ? options.horizonVeil : 1;
+		// Шаг 4.2: фактические флаги слоёв (false → базовый шейдер без изменений).
+		this.atmosphereEnabled = atmosphereEnabled;
+		this.moonPhaseEnabled = moonPhaseEnabled;
+		this.sunsetEnabled = sunsetUniforms !== null;
 
 		this._sunCycle = null;
 		this._fog = null;
@@ -13143,6 +15294,28 @@ const SkyDome = class extends Mesh {
 		if (options.weather !== undefined && options.weather !== null) this.bindWeather(options.weather);
 	}
 
+	/** Живая палитра заката; повторная настройка не перекомпилирует шейдер. */
+	setSunset(options = {}) {
+		const next = createSunsetUniforms(options);
+		const enabled = next !== null;
+		if (enabled) {
+			for (const key of Object.keys(next)) {
+				if (this.uniforms[key] && typeof next[key].value === 'number') this.uniforms[key].value = next[key].value;
+				else if (this.uniforms[key]) this.uniforms[key].value.copy(next[key].value);
+				else this.uniforms[key] = next[key];
+			}
+		}
+		if (enabled !== this.sunsetEnabled) {
+			const variant = buildSkyFragment(this.atmosphereEnabled, this.moonPhaseEnabled, enabled);
+			this.material.fragmentShader = variant.shader;
+			this.material.defines = variant.defines;
+			this.material.needsUpdate = true;
+			this.sunsetEnabled = enabled;
+		}
+		if (!enabled) for (const key of ['uSunsetHorizon', 'uSunsetBand', 'uSunsetZenith', 'uSunsetShape', 'uSunsetRange', 'uSunsetDirectionality', 'uSunsetCloudLight']) delete this.uniforms[key];
+		return this;
+	}
+
 	/**
 	 * Привязать SunCycle: контракт skyUniforms (uZenith/uHorizon/uSunColor/
 	 * uSunIntensity/uNightFactor пишет _apply) + ЖИВЫЕ sunDirection/moonDirection/
@@ -13152,14 +15325,20 @@ const SkyDome = class extends Mesh {
 		if (cycle === undefined || cycle === null) return this;
 		cycle.skyUniforms = this.uniforms;
 		const U = this.uniforms;
-		if (cycle.sunDirection !== undefined && cycle.sunDirection !== null) U.uSunDir.value = cycle.sunDirection;
+		if (cycle.sunDirection !== undefined && cycle.sunDirection !== null) {
+			U.uSunDir.value = cycle.sunDirection;
+			// Шаг 4.2: атмосфера читает то же живое направление (если слой включён).
+			if (U.uSunDirAtmos !== undefined) U.uSunDirAtmos.value = cycle.sunDirection;
+		}
 		if (cycle.moonDirection !== undefined && cycle.moonDirection !== null) U.uMoonDir.value = cycle.moonDirection;
 		if (cycle.zenithColor !== undefined && cycle.zenithColor !== null) U.uZenith.value = cycle.zenithColor;
 		if (cycle.horizonColor !== undefined && cycle.horizonColor !== null) U.uHorizon.value = cycle.horizonColor;
 		if (cycle.sunColor !== undefined && cycle.sunColor !== null) U.uSunColor.value = cycle.sunColor;
 		U.uSunIntensity.value = Number.isFinite(cycle.sunIntensity) ? cycle.sunIntensity : 0;
 		U.uNightFactor.value = Number.isFinite(cycle.nightFactor) ? cycle.nightFactor : 0;
+		U.uNightDarkness.value = cycle.nightDarkness || 0;
 		this._sunCycle = cycle;
+		this._syncMoonPhase();
 		return this;
 	}
 
@@ -13167,6 +15346,18 @@ const SkyDome = class extends Mesh {
 		const c = this._sunCycle;
 		if (c !== null && c !== undefined && c.skyUniforms === this.uniforms) c.skyUniforms = null;
 		this._sunCycle = null;
+		// Без цикла — полнолуние (нейтральный вид, как до включения слоя).
+		if (this.moonPhaseEnabled) this.uniforms.uMoonPhaseAngle.value = Math.PI;
+		return this;
+	}
+
+	/** Синхронизировать uMoonPhaseAngle с уже привязанным SunCycle (шаг 4.2). */
+	_syncMoonPhase() {
+		if (!this.moonPhaseEnabled) return this;
+		const c = this._sunCycle;
+		if (c === null || c === undefined) return this;
+		const angle = Number.isFinite(c.moonPhaseAngle) ? c.moonPhaseAngle : Math.PI;
+		this.uniforms.uMoonPhaseAngle.value = angle;
 		return this;
 	}
 
@@ -13191,7 +15382,7 @@ const SkyDome = class extends Mesh {
 		fog.skyUniforms = this.uniforms;
 		this.uniforms.tfFogColor.value = fog.uniforms.tfFogColor.value;
 		// H1 (v2.9): включаем горизонтальную вуаль — непрерывность тумана на силуэте
-		this.uniforms.uHorizonVeil.value = this.horizonVeil;
+		this.uniforms.uHorizonVeil.value = fog.enabled !== false ? this.horizonVeil : 0;
 		return this;
 	}
 
@@ -13239,6 +15430,7 @@ const SkyDome = class extends Mesh {
 		if (dt > 0.25) dt = 0.25;
 		this.time += dt * this.timeScale;
 		this.uniforms.uTime.value = this.time;
+		this._syncMoonPhase();
 		const fog = this._fog;
 		if (fog !== null && fog.sky === this && fog.camera !== null && fog.camera !== undefined) return this;
 		const f = this.follow;
@@ -13263,6 +15455,7 @@ const SkyDome = class extends Mesh {
 			sunIntensity: +U.uSunIntensity.value.toFixed(3),
 			skyFog: +U.uSkyFogAmt.value.toFixed(3),
 			flash: +U.uFlash.value.toFixed(3),
+			sunset: this.sunsetEnabled,
 			bound: {
 				sunCycle: this._sunCycle !== null,
 				fog: this._fog !== null,
@@ -13297,31 +15490,25 @@ void main() {
 }
 `;
 
-const TF_CLOUD_FRAG = `
-varying vec3 vTfCloudDir;
-
-uniform float uTime;
+/**
+ * Общая чанка плотности облаков: периодный шум + FBM + доменное искажение +
+ * покрытие → маска. Объявляет свои униформы (uWindOff/uCloudParams/
+ * uCloudParams2) — включайте чанку один раз на шейдер и НЕ дублируйте их.
+ * Террейн (шаг 4.4) переиспользует tfCloudDensity для теней облаков.
+ */
+const TF_CLOUD_DENSITY_GLSL = `
 uniform vec2 uWindOff;        // дрейф ветра (шумовое пространство, wrap TF_CLOUD_WRAP)
 uniform vec4 uCloudParams;    // (покрытие 0..1, мягкость, непрозрачность, масштаб шума)
 uniform vec4 uCloudParams2;   // (высота листа, доменное искажение, шаг к солнцу, кайма)
-uniform vec4 uCloudFade;      // (дист-fade start, end, горизонт-soft, усиление молнии)
-uniform vec3 uCloudBright;
-uniform vec3 uCloudDark;
-uniform float uDarken;        // затемнение в осадки (погода)
-// --- контракт SunCycle (обычно общие {value}-объекты с SkyDome) ---
-uniform vec3 uZenith;
-uniform vec3 uHorizon;
-uniform vec3 uSunColor;
-uniform float uSunIntensity;
-uniform float uNightFactor;
-// --- контракт FogManager ---
-uniform float uSkyFogAmt;
-uniform vec3 tfFogColor;
-// --- контракт WeatherManager ---
-uniform float uFlash;
-uniform vec3 uFlashColor;
-// --- живое направление солнца ---
-uniform vec3 uSunDir;
+uniform vec4 uCloudStructure; // variation, massScale, detail, horizonBlur (0 = прежний вид)
+uniform vec3 uCloudCover;     // сплошной слой, грозовое затемнение, снег
+uniform vec2 uCloudLayer;     // высота в метрах (0 = прежняя проекция), толщина
+#ifdef TF_CLOUD_STREAKS
+uniform vec4 uCloudStretch;   // (1/stretch, detail, cos(angle), sin(angle))
+vec2 tfCloudDomain( vec2 p ) {
+	return vec2( dot( p, uCloudStretch.zw ), dot( p, vec2( -uCloudStretch.w, uCloudStretch.z ) ) ) * uCloudStretch.xy;
+}
+#endif
 
 #ifndef TF_CLOUD_OCTAVES
 #define TF_CLOUD_OCTAVES 5
@@ -13362,6 +15549,72 @@ float tfClFbm( vec2 p ) {
 	return s / n;
 }
 
+// Маска плотности листа в точке sheet (проекция dir.xz/max(up,..)·height).
+// cloudParams = (coverage, softness, opacity, scale),
+// cloudParams2 = (height, warp, lightStep, rim). qwOut/tOut — искажённая
+// точка поля и порог покрытия: нужны вызывающему для сэмпла толщины к солнцу.
+float tfCloudDensity( vec2 sheet, vec2 windOff, vec4 cloudParams, vec4 cloudParams2,
+	out vec2 qwOut, out float tOut ) {
+	vec2 q = sheet * cloudParams.w;
+#ifdef TF_CLOUD_STREAKS
+	// Изгиб в исходных координатах разбивает прямые полосы. Ветер добавляется
+	// ПОСЛЕ анизотропии: wrap 128 сохраняет периодичность при любом stretch.
+	float bend = ( tfClFbm2( q * 0.35 + windOff ) - 0.5 ) * cloudParams2.y;
+	q += vec2( -uCloudStretch.w, uCloudStretch.z ) * bend;
+	q = tfCloudDomain( q );
+#endif
+	q += windOff;
+	vec2 wvec = vec2( tfClFbm2( q ), tfClFbm2( q + vec2( 5.2, 1.3 ) ) ) - 0.5;
+	vec2 qw = q + wvec * cloudParams2.y;
+	float base = tfClFbm( qw );
+	// Низкочастотные массы создают большие облака и совершенно чистые окна.
+	// Ветер прибавляется после масштаба: wrap=128 остаётся бесшовным.
+	float blur = uCloudStructure.w * smoothstep( 2.0, 14.0, length( sheet ) );
+	if ( uCloudStructure.x > 0.0 ) {
+		float mass = tfClFbm2( ( q - windOff ) * uCloudStructure.y + windOff + vec2( 28.3, 9.1 ) );
+		base = mix( base, base * 0.4 + mass * 0.6, uCloudStructure.x );
+		base += ( mass - 0.5 ) * uCloudStructure.x * 0.35;
+	}
+	base += ( tfClFbm2( qw * 4.0 ) - 0.5 ) * uCloudStructure.z * 0.12 * ( 1.0 - blur );
+	base = mix( base, tfClFbm2( qw ), blur * 0.8 );
+	// покрытие → порог: cov=0 → t=0.86 (почти нет облаков), cov=1 → t=0.14 (сплошняк)
+	float cov = clamp( cloudParams.x, 0.0, 1.0 );
+	float t = mix( 0.86, 0.14, cov );
+	float mask = smoothstep( t, t + max( cloudParams.y + blur * 0.25, 0.02 ), base );
+	mask *= smoothstep( 0.0, 0.08, cov );
+	mask = mix( mask, 1.0, max( uCloudCover.x, smoothstep( 0.94, 1.0, cov ) ) );
+	qwOut = qw;
+	tOut = t;
+	return mask;
+}
+`;
+
+const TF_CLOUD_FRAG = `
+varying vec3 vTfCloudDir;
+
+uniform float uTime;
+uniform vec4 uCloudFade;      // (дист-fade start, end, горизонт-soft, усиление молнии)
+uniform vec3 uCloudBright;
+uniform vec3 uCloudDark;
+uniform float uDarken;        // затемнение в осадки (погода)
+// --- контракт SunCycle (обычно общие {value}-объекты с SkyDome) ---
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
+uniform vec3 uSunColor;
+uniform float uSunIntensity;
+uniform float uNightFactor;
+uniform float uNightDarkness;
+// --- контракт FogManager ---
+uniform float uSkyFogAmt;
+uniform vec3 tfFogColor;
+// --- контракт WeatherManager ---
+uniform float uFlash;
+uniform vec3 uFlashColor;
+// --- живое направление солнца ---
+uniform vec3 uSunDir;
+
+${TF_CLOUD_DENSITY_GLSL}
+
 void main() {
 	vec3 dir = normalize( vTfCloudDir );
 	float up = dir.y;
@@ -13369,21 +15622,27 @@ void main() {
 	// в «мёртвой» зоне (up < uCloudFade.z) лист перестаёт отвечать на up —
 	// зона отбрасывается целиком, вертикальных «размазов» у горизонта нет
 	float hFade = smoothstep( uCloudFade.z, uCloudFade.z * 3.0 + 0.02, up );
+	hFade = mix( hFade, smoothstep( -0.04, 0.025, up ), uCloudCover.x );
 	if ( hFade <= 0.003 ) discard;
 	vec2 sheet = dir.xz / max( up, uCloudFade.z ) * uCloudParams2.x;
+	if ( uCloudLayer.x > 0.0 ) {
+		// Пересечение луча камеры с горизонтальным слоем в мировых координатах.
+		// Следование сферы за камерой больше не убирает параллакс облаков.
+		float altitude = max( 20.0, uCloudLayer.x - cameraPosition.y );
+		sheet = ( cameraPosition.xz + dir.xz / max( up, uCloudFade.z ) * altitude ) * 0.001 * uCloudParams2.x;
+	}
 	float pd = length( sheet );
 	float dFade = 1.0 - smoothstep( uCloudFade.x, uCloudFade.y, pd );
+	dFade = mix( dFade, 1.0, uCloudCover.x );
 	if ( dFade <= 0.003 ) discard;
 
-	// --- плотность: 5-октавный FBM с доменным искажением ---
-	vec2 q = sheet * uCloudParams.w + uWindOff;
-	vec2 wvec = vec2( tfClFbm2( q ), tfClFbm2( q + vec2( 5.2, 1.3 ) ) ) - 0.5;
-	vec2 qw = q + wvec * uCloudParams2.y;
-	float base = tfClFbm( qw );
-	// покрытие → порог: cov=0 → t=0.86 (почти нет облаков), cov=1 → t=0.14 (сплошняк)
-	float cov = clamp( uCloudParams.x, 0.0, 1.0 );
-	float t = mix( 0.86, 0.14, cov );
-	float mask = smoothstep( t, t + max( uCloudParams.y, 0.02 ), base );
+	// --- плотность: 5-октавный FBM с доменным искажением (TF_CLOUD_DENSITY_GLSL) ---
+	vec2 qw;
+	float t;
+	float mask = tfCloudDensity( sheet, uWindOff, uCloudParams, uCloudParams2, qw, t );
+	// Оптическая толщина делает плотные низкие слои объёмнее тонких верхних.
+	mask = mix( mask, 1.0 - exp( -mask * 5.0 ), uCloudLayer.y );
+	mask = mix( mask, 1.0, uCloudCover.x );
 	if ( mask <= 0.004 ) discard;
 
 	// --- освещение ---
@@ -13399,10 +15658,14 @@ void main() {
 	// ушёл бы за длину корреляции поля — толщина выродилась бы в шум
 	float sunLen = min( 1.5, 1.0 / max( abs( sunDir.y ), 0.25 ) );
 	vec2 sunOff = normalize( sunDir.xz + vec2( 1e-5 ) ) * ( uCloudParams2.z * sunLen );
+#ifdef TF_CLOUD_STREAKS
+	sunOff = tfCloudDomain( sunOff );
+#endif
 	float lit = tfClFbm( qw + sunOff );
 	// ×0.8 — толщина не достигает 1: множественное рассеяние оставляет
 	// свету путь даже в ядре (иначе полдень давал бы «синие пятна»)
 	float thick = smoothstep( t, t + max( uCloudParams.y, 0.02 ), lit ) * 0.8;
+	thick = max( thick, mask * uCloudLayer.y * 0.9 );
 	float thin = 1.0 - thick;                       // 1 = тонкий освещённый край
 	// ambient из живой палитры неба; skyLight — свет НЕБА: в сумерках его много
 	// (горизонт сияет закатом), ночью — минимум; день/ночь — автоматически
@@ -13434,32 +15697,170 @@ void main() {
 	cCol = mix( cCol, bg * ( 0.55 + 0.45 * skyLight ), aerial );
 
 	// --- молния: ядро/низ вспыхивает сильнее краёв (общий uFlash с куполом) ---
+	cCol *= mix( vec3( 1.0 ), vec3( 0.08, 0.12, 0.2 ), uNightDarkness );
+	vec3 canopyColor = mix( vec3( 0.23, 0.27, 0.32 ), vec3( 0.46, 0.49, 0.53 ), uCloudCover.z );
+	float billow = tfClFbm2( ( qw - uWindOff ) * 0.35 + uWindOff );
+	float layerShade = mix( 0.35, 1.2, smoothstep( 0.28, 0.72, billow ) );
+	canopyColor *= layerShade;
+	canopyColor = mix( canopyColor, vec3( 0.035, 0.045, 0.06 ) * layerShade, uCloudCover.y );
+	canopyColor *= mix( 1.0, 0.04, uNightDarkness );
+	cCol = mix( cCol, canopyColor, uCloudCover.x );
+	float horizonMist = uCloudStructure.w * ( 1.0 - smoothstep( 0.015, 0.25, up ) );
+	cCol = mix( cCol, bg, horizonMist * 0.8 );
 	float amt = clamp( uSkyFogAmt, 0.0, 1.0 );
 	float fl = uFlash * ( 1.0 - amt * 0.4 ) * uCloudFade.w;
 	if ( fl > 0.001 ) cCol += uFlashColor * ( fl * ( 0.9 + 0.7 * thick ) );
 
 	// --- вывод: та же конвенция, что SkyDome/WaterSurface ---
-	float alpha = clamp( mask * uCloudParams.z * hFade * dFade, 0.0, 1.0 );
+	float alpha = clamp( mask * mix( uCloudParams.z, 1.0, uCloudCover.x ) * hFade * dFade, 0.0, 1.0 );
 	gl_FragColor = vec4( cCol, alpha );
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
 	// S1: скай-туман растворяет облака (dense → цвет = цвет тумана = цвет неба)
 	float cFog = clamp( amt * 1.15 + pow( amt, 4.0 ), 0.0, 1.0 );
+	cFog *= mix( 1.0, 0.25 + 0.75 * ( 1.0 - smoothstep( 0.0, 0.2, up ) ), uCloudCover.y );
 	gl_FragColor.rgb = mix( gl_FragColor.rgb, tfFogColor, cFog );
 }
 `;
 
+/**
+ * Блок uniforms теней облаков (шаг 4.4 читает их на террейне). Подключается
+ * в фрагмент только при castShadows.enabled — при off шейдер не меняется.
+ */
+const TF_CLOUD_SHADOW_GLSL = `#ifdef TF_CLOUD_SHADOWS
+uniform vec3 uCloudShadowDir;       // направление света для теней облаков
+uniform float uCloudShadowStrength; // сила затенения (0..1)
+uniform float uCloudShadowScale;    // масштаб проекции листа на землю
+#endif
+
+`;
+
+// Вариант фрагмента для enabled: тот же TF_CLOUD_FRAG + блок перед main().
+const TF_CLOUD_FRAG_SHADOWS = TF_CLOUD_FRAG.replace(
+	'void main() {', TF_CLOUD_SHADOW_GLSL + 'void main() {');
+
 const _clCamPos = new Vector3();
+
+// Один mesh из гранёных эллипсоидов; центры и ранг покрытия общие для всех
+// вершин облака. Ветер переносит целые облака, не деформируя их грани.
+function createLowPolyCloudGeometry(radius, options) {
+	const count = Math.floor(tfSkyNumber(options.count, 48, 0, 512));
+	const size = tfSkyNumber(options.size, 0.055, 0.005, 0.15) * radius;
+	const altitude = tfSkyNumber(options.altitude, 0.22, 0.08, 0.5) * radius;
+	const random = createPRNG(tfSkyNumber(options.seed, 1, 0, 0xffffffff));
+	const base = new THREE.IcosahedronGeometry(1, 0);
+	const vertices = base.attributes.position;
+	const positions = [], centers = [], ranks = [];
+	for (let i = 0; i < count; i++) {
+		const cx = (random() * 2 - 1) * radius * 0.62;
+		const cz = (random() * 2 - 1) * radius * 0.62;
+		const cy = altitude * (0.85 + random() * 0.3);
+		const scale = size * (0.65 + random() * 0.7);
+		const rank = (i + 0.5) / Math.max(1, count);
+		const angle = random() * Math.PI * 2, cos = Math.cos(angle), sin = Math.sin(angle);
+		for (let lobe = 0; lobe < 5; lobe++) {
+			const x = (lobe - 2) * scale * 0.65;
+			const y = lobe === 2 ? scale * 0.25 : -scale * 0.12;
+			const s = lobe === 2 ? 1.1 : 0.65 + random() * 0.25;
+			for (let j = 0; j < vertices.count; j++) {
+				const px = x + vertices.getX(j) * scale * s;
+				const pz = vertices.getZ(j) * scale * s * 0.85;
+				positions.push(px * cos - pz * sin, y + vertices.getY(j) * scale * s * 0.65, px * sin + pz * cos);
+				centers.push(cx, cy, cz);
+				ranks.push(rank);
+			}
+		}
+	}
+	base.dispose();
+	const geometry = new BufferGeometry();
+	geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+	geometry.setAttribute('tfCloudCenter', new BufferAttribute(new Float32Array(centers), 3));
+	geometry.setAttribute('tfCloudRank', new BufferAttribute(new Float32Array(ranks), 1));
+	geometry.computeVertexNormals();
+	return geometry;
+}
+
+const TF_LOW_POLY_CLOUD_VERT = `
+attribute vec3 tfCloudCenter;
+attribute float tfCloudRank;
+uniform vec2 uWindOff;
+uniform vec4 uCloudParams;
+uniform float uLowPolyRadius;
+varying vec3 vTfCloudDir;
+varying vec3 vTfCloudNormal;
+varying float vTfCloudFade;
+void main() {
+	float span = uLowPolyRadius * 1.24;
+	vec3 center = tfCloudCenter;
+	center.xz = mod( center.xz + uWindOff / 128.0 * span + span * 0.5, span ) - span * 0.5;
+	float growth = smoothstep( tfCloudRank * 0.9, tfCloudRank * 0.9 + 0.1, uCloudParams.x );
+	vec4 wp = modelMatrix * vec4( center + position * growth, 1.0 );
+	vTfCloudDir = wp.xyz - cameraPosition;
+	vTfCloudNormal = normalize( mat3( modelMatrix ) * normal );
+	// Исчезновение до края периодической области скрывает перенос облака.
+	vTfCloudFade = ( 1.0 - smoothstep( 0.48, 0.6, length( center.xz ) / uLowPolyRadius ) ) * growth;
+	gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const TF_LOW_POLY_CLOUD_FRAG = `
+varying vec3 vTfCloudDir;
+varying vec3 vTfCloudNormal;
+varying float vTfCloudFade;
+uniform vec4 uCloudParams;
+uniform vec3 uCloudCover;
+uniform vec4 uCloudFade;
+uniform vec3 uCloudBright;
+uniform vec3 uCloudDark;
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunIntensity;
+uniform float uNightFactor;
+uniform float uNightDarkness;
+uniform float uDarken;
+uniform float uSkyFogAmt;
+uniform vec3 tfFogColor;
+uniform float uFlash;
+uniform vec3 uFlashColor;
+void main() {
+	vec3 dir = normalize( vTfCloudDir );
+	float up = dir.y;
+	float alpha = clamp( uCloudParams.z * vTfCloudFade * ( 1.0 - uCloudCover.x ), 0.0, 1.0 );
+	float dither = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+	if ( alpha <= dither ) discard;
+	float thin = max( dot( normalize( vTfCloudNormal ), normalize( uSunDir ) ), 0.0 );
+	float daylight = 1.0 - clamp( uNightFactor, 0.0, 1.0 );
+	vec3 ambient = ( uHorizon * 0.55 + uZenith * 0.25 + vec3( 0.12 ) ) * ( 0.15 + 0.85 * daylight );
+	vec3 direct = uSunColor * clamp( uSunIntensity, 0.0, 4.0 ) * thin * 0.35;
+	vec3 cCol = mix( uCloudDark, uCloudBright, 0.35 + thin * 0.65 ) * ( ambient + direct ) * uDarken;
+	cCol *= mix( vec3( 1.0 ), vec3( 0.08, 0.12, 0.2 ), uNightDarkness );
+	float amt = clamp( uSkyFogAmt, 0.0, 1.0 );
+	// --- молния: ядро/низ
+	cCol += uFlashColor * uFlash * uCloudFade.w;
+	gl_FragColor = vec4( cCol, 1.0 );
+	#include <tonemapping_fragment>
+	#include <colorspace_fragment>
+	float cFog = clamp( amt * 1.15 + pow( amt, 4.0 ), 0.0, 1.0 );
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, tfFogColor, cFog );
+}
+`;
 
 const CloudLayer = class extends Mesh {
 	/**
 	 * @param {object} [options]
+	 * @param {'procedural'|'lowpoly'} [options.style='procedural'] вид облаков.
+	 * @param {object} [options.lowpoly] `{count=48, seed=1, size=0.055,
+	 *   altitude=0.22}` — число облаков, seed, размер и высота в долях radius.
+	 *   Lowpoly использует coverage/opacity/ветер/палитру/погоду; шумовые
+	 *   параметры, streaks и процедурные тени castShadows не применяются.
 	 * @param {number} [options.radius=2364] радиус сферы (≈ 0.985·радиус купола).
 	 * @param {number} [options.segments=32] тесселяция.
 	 * @param {number} [options.coverage=0.42] базовое покрытие 0..1 (погода
 	 *   добавляет сверху: дождь +0.42, гроза +0.64, снег +0.30).
 	 * @param {number} [options.softness=0.24] мягкость края (порог smoothstep).
-	 * @param {number} [options.opacity=0.92] общая непрозрачность.
+	 * @param {number} [options.opacity=0.92] общая непрозрачность (lowpoly: 1).
 	 * @param {number} [options.scale=0.9] пространственная частота шума
 	 *   (больше = мельче облака).
 	 * @param {number} [options.height=1] высота «облачного листа» (угловая
@@ -13480,9 +15881,26 @@ const CloudLayer = class extends Mesh {
 	 * @param {number} [options.windSpeed=2.4] дрейф без погоды (м/с).
 	 * @param {number} [options.windAngle=0.6] направление дрейфа без погоды (рад).
 	 * @param {number} [options.windFactor=0.02] шумовых единиц/с на м/с ветра.
+	 * @param {number} [options.altitude=0] высота облачного слоя, м; 0 — прежняя угловая проекция.
+	 * @param {number} [options.thickness=0] оптическая толщина слоя 0..1.
+	 * @param {number} [options.windMultiplier=1] множитель ветра, включая погоду.
+	 * @param {number} [options.windDirectionOffset=0] отклонение ветра слоя, радианы.
+	 * @param {number} [options.seed] независимый начальный сдвиг облачного поля.
 	 * @param {number} [options.coverageResponse=4.5] время сглаживания покрытия (с).
 	 * @param {number} [options.octaves=5] октавы основного FBM (define —
 	 *   смена значения вызывает рекомпиляцию программы).
+	 * @param {object} [options.streaks] `{enabled=false, stretch=8, detail=3,
+	 *   angle=0}` — анизотропия облаков (угол в радианах). Тени террейна
+	 *   через cloudLayer используют тот же домен и живые uniforms.
+	 * @param {object} [options.sunset] независимая сумеречная палитра — как
+	 *   SkyDome.sunset. attachTo(sky) наследует палитру активного заката неба.
+	 * @param {object|boolean} [options.castShadows] тени облаков (по умолчанию
+	 *   выключены). Объект: `{ enabled=false, strength=0.35, scale=1 }` —
+	 *   сила затенения и масштаб проекции листа. При enabled материал получает
+	 *   define TF_CLOUD_SHADOWS и uniforms uCloudShadowDir /
+	 *   uCloudShadowStrength / uCloudShadowScale (направление света, сила,
+	 *   масштаб); сэмплирование теней на террейне выполняет шаг 4.4 — сами
+	 *   облака рисуются как раньше.
 	 * @param {number} [options.renderOrder=-5] порядок в transparent-очереди:
 	 *   облака ДО воды (-1) и погодных полей (0) — дождь/снег видны на их фоне.
 	 * @param {object|null} [options.follow] камера (автономный режим).
@@ -13492,16 +15910,39 @@ const CloudLayer = class extends Mesh {
 	 */
 	constructor(options = {}) {
 		const radius = options.radius !== undefined ? options.radius : 2364;
+		const lowpoly = options.style === 'lowpoly';
 		const segments = Math.max(8, options.segments !== undefined ? options.segments : 32);
-		const geometry = new THREE.SphereGeometry(radius, segments, Math.max(6, segments >> 1));
+		const geometry = lowpoly ? createLowPolyCloudGeometry(radius, options.lowpoly || {})
+			: new THREE.SphereGeometry(radius, segments, Math.max(6, segments >> 1));
 		const octaves = Math.min(8, Math.max(1, options.octaves !== undefined ? options.octaves | 0 : 5));
+		const streaks = !lowpoly && options.streaks !== undefined && options.streaks !== null && options.streaks.enabled === true
+			? options.streaks : null;
+		const sunsetUniforms = createSunsetUniforms(options.sunset);
+		const shadowOpts = options.castShadows;
+		let castShadows = shadowOpts === true;
+		let shadowStrength = 0.35;
+		let shadowScale = 1;
+		if (shadowOpts !== undefined && shadowOpts !== null && shadowOpts !== false && shadowOpts !== true) {
+			if (typeof shadowOpts !== 'object') {
+				console.warn('ThreeForge: CloudLayer — options.castShadows ожидает объект '
+					+ '{ enabled, strength, scale } или boolean; тени выключены');
+			} else {
+				castShadows = shadowOpts.enabled === true;
+				if (Number.isFinite(shadowOpts.strength)) shadowStrength = shadowOpts.strength;
+				if (Number.isFinite(shadowOpts.scale) && shadowOpts.scale > 0) shadowScale = shadowOpts.scale;
+			}
+		}
+		if (lowpoly) castShadows = false;
 		const uniforms = {
 			uTime: { value: 0 },
 			uWindOff: { value: new Vector2(0, 0) },
+			uCloudStructure: { value: new Vector4(0, 0.25, 0, 0) },
+			uCloudCover: { value: new Vector3() },
+			uCloudLayer: { value: new Vector2() },
 			uCloudParams: { value: new Vector4(
 				options.coverage !== undefined ? options.coverage : 0.42,
 				options.softness !== undefined ? options.softness : 0.24,
-				options.opacity !== undefined ? options.opacity : 0.92,
+				options.opacity !== undefined ? options.opacity : lowpoly ? 1 : 0.92,
 				options.scale !== undefined ? options.scale : 0.9) },
 			uCloudParams2: { value: new Vector4(
 				options.height !== undefined ? options.height : 1,
@@ -13522,20 +15963,45 @@ const CloudLayer = class extends Mesh {
 			uSunColor: { value: new Color(0xfff4e2) },
 			uSunIntensity: { value: 3.3 },
 			uNightFactor: { value: 0 },
+			uNightDarkness: { value: 0 },
 			uSkyFogAmt: { value: 0 },
 			tfFogColor: { value: new Color(0.62, 0.75, 0.87) },
 			uFlash: { value: 0 },
 			uFlashColor: { value: new Color(options.flashColor !== undefined ? options.flashColor : 0xdfe9ff) },
 			uSunDir: { value: new Vector3(0, 1, 0) }
 		};
+		const defines = { TF_CLOUD_OCTAVES: String(octaves) };
+		if (lowpoly) uniforms.uLowPolyRadius = { value: radius };
+		if (streaks !== null) {
+			const angle = tfSkyNumber(streaks.angle, 0, -Math.PI * 2, Math.PI * 2);
+			uniforms.uCloudStretch = { value: new Vector4(
+				1 / tfSkyNumber(streaks.stretch, 8, 1, 100), tfSkyNumber(streaks.detail, 3, 0.1, 32),
+				Math.cos(angle), Math.sin(angle)) };
+			defines.TF_CLOUD_STREAKS = '1';
+		}
+		if (sunsetUniforms !== null) {
+			Object.assign(uniforms, sunsetUniforms);
+			defines.TF_SUNSET = '1';
+		}
+		if (castShadows === true) {
+			// Uniforms только при enabled: при off шейдер/набор uniforms нейтральны.
+			uniforms.uCloudShadowDir = { value: new Vector3(0, 1, 0) };
+			uniforms.uCloudShadowStrength = { value: shadowStrength };
+			uniforms.uCloudShadowScale = { value: shadowScale };
+			defines.TF_CLOUD_SHADOWS = '1';
+		}
+		const cloudBaseFragment = lowpoly ? TF_LOW_POLY_CLOUD_FRAG
+			: castShadows === true ? TF_CLOUD_FRAG_SHADOWS : TF_CLOUD_FRAG;
+		let fragmentShader = cloudBaseFragment;
+		if (sunsetUniforms !== null) fragmentShader = buildSunsetFragment(fragmentShader, true);
 		const material = new ShaderMaterial({
-			defines: { TF_CLOUD_OCTAVES: String(octaves) },
+			defines,
 			uniforms,
-			vertexShader: TF_CLOUD_VERT,
-			fragmentShader: TF_CLOUD_FRAG,
-			side: THREE.BackSide,
+			vertexShader: lowpoly ? TF_LOW_POLY_CLOUD_VERT : TF_CLOUD_VERT,
+			fragmentShader,
+			side: lowpoly ? THREE.FrontSide : THREE.BackSide,
 			transparent: true,
-			depthWrite: false,
+			depthWrite: lowpoly,
 			depthTest: true,
 			fog: false
 		});
@@ -13546,21 +16012,41 @@ const CloudLayer = class extends Mesh {
 		this.frustumCulled = false;
 
 		this.radius = radius;
+		this.style = lowpoly ? 'lowpoly' : 'procedural';
 		this.uniforms = uniforms;
 		this.octaves = octaves;
+		this.sunsetEnabled = sunsetUniforms !== null;
+		this.castShadows = castShadows;
+		this._ownSunsetUniforms = sunsetUniforms;
+		this._cloudBaseFragment = cloudBaseFragment;
+		this.shadowStrength = shadowStrength;
+		this.shadowScale = shadowScale;
 		this.baseCoverage = Math.min(1, Math.max(0, options.coverage !== undefined ? options.coverage : 0.42));
 		this.coverage = this.baseCoverage;
 		this.windSpeed = options.windSpeed !== undefined ? options.windSpeed : 2.4;
 		this.windAngle = options.windAngle !== undefined ? options.windAngle : 0.6;
 		this.windFactor = options.windFactor !== undefined ? options.windFactor : 0.02;
 		this.coverageResponse = options.coverageResponse !== undefined ? options.coverageResponse : 4.5;
+		this.brightness = options.brightness !== undefined ? options.brightness : 1.3;
+		this._brightColor = new Color(options.colorBright !== undefined ? options.colorBright : 0xf4f7fb);
+		this.weatherInfluence = 1;
+		this.windMultiplier = 1;
+		this.windDirectionOffset = 0;
+		this.overcast = 0;
+		this._storm = 0;
+		this._snowCover = 0;
+		this._weatherCanopy = null;
+		this._canopySunset = false;
+		this.configure(options);
 		this.timeScale = options.timeScale !== undefined ? options.timeScale : 1;
 		this.follow = options.follow !== undefined ? options.follow : null;
 		this.autoScale = options.autoScale !== false;
 
 		this.time = 0;
-		this._windX = 0;
-		this._windY = 0;
+		const cloudRandom = Number.isFinite(options.seed) ? createPRNG(options.seed) : null;
+		this._windX = cloudRandom !== null ? cloudRandom() * TF_CLOUD_WRAP : 0;
+		this._windY = cloudRandom !== null ? cloudRandom() * TF_CLOUD_WRAP : 0;
+		this.uniforms.uWindOff.value.set(this._windX, this._windY);
 		this._darken = 1;
 		this._weather = null;
 		this._sunCycle = null;
@@ -13590,14 +16076,32 @@ const CloudLayer = class extends Mesh {
 		}
 		const S = sky.uniforms, U = this.uniforms;
 		const keys = [
-			'uZenith', 'uHorizon', 'uSunColor', 'uSunIntensity', 'uNightFactor',
+			'uZenith', 'uHorizon', 'uSunColor', 'uSunIntensity', 'uNightFactor', 'uNightDarkness',
 			'uSunDir', 'uSkyFogAmt', 'tfFogColor', 'uFlash', 'uFlashColor', 'uTime'
 		];
 		for (let i = 0; i < keys.length; i++) {
 			const k = keys[i];
 			if (S[k] !== undefined && U[k] !== undefined) U[k] = S[k];
 		}
+		if (sky.sunsetEnabled === true) {
+			if (!this.sunsetEnabled) {
+				this.material.fragmentShader = buildSunsetFragment(this.material.fragmentShader, true);
+				this.material.defines.TF_SUNSET = '1';
+				this.material.needsUpdate = true;
+				this.sunsetEnabled = true;
+			}
+			for (const key of ['uSunsetHorizon', 'uSunsetBand', 'uSunsetZenith', 'uSunsetShape', 'uSunsetRange', 'uSunsetDirectionality', 'uSunsetCloudLight']) U[key] = S[key];
+		} else if (this._ownSunsetUniforms !== null) {
+			Object.assign(U, this._ownSunsetUniforms);
+		} else if (this.sunsetEnabled) {
+			this.material.fragmentShader = this._cloudBaseFragment;
+			delete this.material.defines.TF_SUNSET;
+			for (const key of ['uSunsetHorizon', 'uSunsetBand', 'uSunsetZenith', 'uSunsetShape', 'uSunsetRange', 'uSunsetDirectionality', 'uSunsetCloudLight']) delete U[key];
+			this.sunsetEnabled = false;
+			this.material.needsUpdate = true;
+		}
 		this._ownsTime = false;
+		if (this._weatherCanopy !== null) this._syncWeatherCanopy();
 		return this;
 	}
 
@@ -13629,6 +16133,7 @@ const CloudLayer = class extends Mesh {
 		if (cycle.sunColor !== undefined && cycle.sunColor !== null) U.uSunColor.value = cycle.sunColor;
 		U.uSunIntensity.value = Number.isFinite(cycle.sunIntensity) ? cycle.sunIntensity : 0;
 		U.uNightFactor.value = Number.isFinite(cycle.nightFactor) ? cycle.nightFactor : 0;
+		U.uNightDarkness.value = cycle.nightDarkness || 0;
 		if (cycle.skyUniforms === null || cycle.skyUniforms === undefined) cycle.skyUniforms = this.uniforms;
 		this._sunCycle = cycle;
 		return this;
@@ -13717,7 +16222,50 @@ const CloudLayer = class extends Mesh {
 		return this;
 	}
 
-	/** Ручное покрытие 0..1 (без погоды/поверх базового — погода всё равно добавит). */
+	/** Живая форма облаков; числовые параметры не перекомпилируют материал. */
+	configure(options = {}) {
+		const U = this.uniforms;
+		const set = (vector, index, name, min, max) => {
+			if (options[name] !== undefined) vector.setComponent(index, tfSkyNumber(options[name], vector.getComponent(index), min, max));
+		};
+		if (options.coverage !== undefined) this.setCoverage(options.coverage);
+		for (const [index, name, min, max] of [[1, 'softness', 0.02, 1], [2, 'opacity', 0, 1], [3, 'scale', 0.01, 100]]) set(U.uCloudParams.value, index, name, min, max);
+		for (const [index, name, min, max] of [[0, 'height', 0.01, 10], [1, 'warp', 0, 10], [2, 'lightStep', 0, 3], [3, 'silver', 0, 3]]) set(U.uCloudParams2.value, index, name, min, max);
+		for (const [index, name, min, max] of [[0, 'variation', 0, 1], [1, 'massScale', 0.03, 3], [2, 'detail', 0, 2], [3, 'horizonBlur', 0, 1]]) set(U.uCloudStructure.value, index, name, min, max);
+		for (const [index, name, min, max] of [[0, 'fadeStart', 0, 100], [1, 'fadeEnd', 0.01, 200], [2, 'horizonSoft', 0.001, 0.3]]) set(U.uCloudFade.value, index, name, min, max);
+		U.uCloudFade.value.y = Math.max(U.uCloudFade.value.x + 0.01, U.uCloudFade.value.y);
+		this.brightness = tfSkyNumber(options.brightness, this.brightness, 0, 10);
+		if (options.colorBright !== undefined) this._brightColor.set(options.colorBright);
+		if (options.colorDark !== undefined) U.uCloudDark.value.set(options.colorDark);
+		U.uCloudBright.value.copy(this._brightColor).multiplyScalar(this.brightness);
+		this.weatherInfluence = tfSkyNumber(options.weatherInfluence, this.weatherInfluence, 0, 1);
+		this.windMultiplier = tfSkyNumber(options.windMultiplier, this.windMultiplier, 0, 5);
+		this.windDirectionOffset = tfSkyNumber(options.windDirectionOffset, this.windDirectionOffset, -Math.PI * 2, Math.PI * 2);
+		set(U.uCloudLayer.value, 0, 'altitude', 0, 12000);
+		set(U.uCloudLayer.value, 1, 'thickness', 0, 1);
+		return this;
+	}
+
+	/** Low-poly во время осадков получает сплошной процедурный подслой. */
+	_syncWeatherCanopy() {
+		if (this._weatherCanopy === null) {
+			const material = new ShaderMaterial({ uniforms: this.uniforms,
+				defines: { TF_CLOUD_OCTAVES: String(this.octaves) }, vertexShader: TF_CLOUD_VERT,
+				fragmentShader: TF_CLOUD_FRAG, side: THREE.BackSide, transparent: true, depthWrite: false });
+			this._weatherCanopy = new Mesh(new THREE.SphereGeometry(this.radius * 0.999, 32, 16), material);
+			this._weatherCanopy.frustumCulled = false;
+			this._weatherCanopy.renderOrder = this.renderOrder;
+			this.add(this._weatherCanopy);
+		}
+		if (this._canopySunset !== this.sunsetEnabled) {
+			this._weatherCanopy.material.fragmentShader = this.sunsetEnabled ? buildSunsetFragment(TF_CLOUD_FRAG, true) : TF_CLOUD_FRAG;
+			this._weatherCanopy.material.needsUpdate = true;
+			this._canopySunset = this.sunsetEnabled;
+		}
+		this._weatherCanopy.visible = this.overcast > 0.001;
+	}
+
+	/** Ручное покрытие 0..1; осадки закрывают просветы независимо от базы. */
 	setCoverage(v) {
 		this.baseCoverage = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
 		return this;
@@ -13731,26 +16279,39 @@ const CloudLayer = class extends Mesh {
 			this.time += dt * this.timeScale;
 			this.uniforms.uTime.value = this.time;
 		}
+		if (this._sunCycle !== null) this.uniforms.uNightDarkness.value = this._sunCycle.nightDarkness || 0;
 		const w = this._weather;
 		let tCov = this.baseCoverage;
 		let tDark = 1;
+		let tOvercast = 0, tStorm = 0, tSnow = 0;
 		let ws = this.windSpeed;
 		let wa = this.windAngle;
 		if (w !== null && w !== undefined) {
 			const rain = Number.isFinite(w.rain) && w.rain > 0 ? w.rain : 0;
 			const snow = Number.isFinite(w.snow) && w.snow > 0 ? w.snow : 0;
 			const storm = w.mode === 'storm' ? 1 : 0;
-			tCov = Math.min(1, this.baseCoverage + 0.42 * rain + 0.30 * snow + 0.22 * storm);
-			tDark = 1 - 0.45 * Math.min(1, rain + 0.3 * storm) - 0.10 * snow;
+			const wet = Math.min(1, Math.max(rain / 0.85, snow)) * this.weatherInfluence;
+			tOvercast = _scSmooth(0, 0.65, wet);
+			tStorm = storm * this.weatherInfluence;
+			tSnow = snow * this.weatherInfluence;
+			tCov = this.baseCoverage + (1 - this.baseCoverage) * tOvercast;
+			tDark = 1 - 0.45 * wet - 0.35 * tStorm;
 			if (Number.isFinite(w.windSpeed)) ws = Math.max(0.35, w.windSpeed);
 			if (Number.isFinite(w.windAngle)) wa = w.windAngle;
 		}
 		const k = 1 - Math.exp(-dt / Math.max(0.25, this.coverageResponse));
 		this.coverage += (tCov - this.coverage) * k;
 		this._darken += (tDark - this._darken) * k;
+		this.overcast += (tOvercast - this.overcast) * k;
+		this._storm += (tStorm - this._storm) * k;
+		this._snowCover += (tSnow - this._snowCover) * k;
+		if (Math.abs(this.overcast - tOvercast) < 0.001) this.overcast = tOvercast;
+		this.uniforms.uCloudCover.value.set(this.overcast, this._storm, this._snowCover);
+		if (this.style === 'lowpoly' && (this.overcast > 0.001 || this._weatherCanopy !== null)) this._syncWeatherCanopy();
 		this.uniforms.uCloudParams.value.x = this.coverage;
 		this.uniforms.uDarken.value = this._darken;
-		const wf = this.windFactor * ws * dt;
+		wa += this.windDirectionOffset;
+		const wf = this.windFactor * ws * this.windMultiplier * dt;
 		if (Number.isFinite(wf)) {
 			const W = TF_CLOUD_WRAP;
 			this._windX = ((this._windX + Math.cos(wa) * wf) % W + W) % W;
@@ -13778,13 +16339,20 @@ const CloudLayer = class extends Mesh {
 
 	getState() {
 		return {
+			style: this.style,
+			altitude: this.uniforms.uCloudLayer.value.x,
+			thickness: this.uniforms.uCloudLayer.value.y,
 			coverage: +this.coverage.toFixed(3),
 			baseCoverage: +this.baseCoverage.toFixed(3),
+			overcast: this.overcast,
+			storm: this._storm,
 			darken: +this._darken.toFixed(3),
 			windSpeed: +this.windSpeed.toFixed(2),
 			windOff: [+this._windX.toFixed(2), +this._windY.toFixed(2)],
 			octaves: this.octaves,
-			attached: this._attached !== null
+			attached: this._attached !== null,
+			sunset: this.sunsetEnabled,
+			streaks: this.uniforms.uCloudStretch !== undefined
 		};
 	}
 
@@ -13793,6 +16361,10 @@ const CloudLayer = class extends Mesh {
 		this.unbindWeather();
 		this.unbindFog();
 		this.unbindWeatherUniforms();
+		if (this._weatherCanopy !== null) {
+			this._weatherCanopy.geometry.dispose(); this._weatherCanopy.material.dispose();
+			this.remove(this._weatherCanopy); this._weatherCanopy = null;
+		}
 		if (this.parent !== null && this.parent !== undefined) this.parent.remove(this);
 		this._attached = null;
 		this.geometry.dispose();
@@ -13814,12 +16386,98 @@ const CloudLayer = class extends Mesh {
  *   softness/warp/octaves/... — см. JSDoc CloudLayer; radius по умолчанию
  *   0.985·radius купола).
  * priority — приоритет системы Engine (по умолчанию 5).
+	 * look — ключ SKY_LOOK_PRESETS; setLook(name, overrides) применяет время,
+	 * палитру связанного SunCycle, облака и FogManager. Без look всё нейтрально.
  * autoBind — false отключает автопривязку SunCycle/Fog/Weather/Post/Water
  *   (default true; объекты, явно переданные в sky/clouds-опциях, привязываются
  *   их конструкторами как обычно).
  * @returns {object} фасад {group, sky, clouds, uniforms, update, setTime,
  *   setCloudCoverage, getState, dispose}.
  */
+/** Художественные опорные состояния: цвета неба, облаков, света и дымки. */
+const SKY_LOOK_PRESETS = {
+	'winter-day': {
+		time: 11, hemiIntensityScale: 1.1,
+		palette: { zenithDay: 0x2565a0, horizonDay: 0xb1cee0, hemiSkyDay: 0xc8e3ff, groundDay: 0x91a5b4, sunWhite: 0xe9f3ff },
+		sunset: { enabled: false },
+		clouds: { coverage: 0.58, softness: 0.12, scale: 4.5, warp: 1.1, height: 1, brightness: 1.4, colorBright: 0xf2f8ff, colorDark: 0x7a9dbb, horizonSoft: 0.012 },
+		fog: { color: 0xa6c3d9, distanceScale: 4, preset: 'haze' }
+	},
+	'rose-dusk': {
+		time: 18.55, hemiIntensityScale: 5,
+		palette: { zenithDay: 0x816786, zenithNight: 0x755273, horizonDay: 0xf88d9c, horizonNight: 0xdb698e,
+			hemiSkyDay: 0xffbbc9, hemiSkyNight: 0xdc8eaf, groundNight: 0x765b79, sunset: 0xff5d81, moon: 0xdbb7e5 },
+		sunset: { enabled: true, horizonColor: 0xff8498, horizonIntensity: 1.1, bandColor: 0xf65a91, bandIntensity: 1.05,
+			zenithColor: 0x594057, width: 0.07, bandHeight: 0.45, directionality: 0.08, elevation: -0.15, range: 0.22, cloudAmbient: 1.1, cloudLight: 1.9 },
+		clouds: { coverage: 0.61, softness: 0.16, scale: 3.4, warp: 1.3, height: 0.8, brightness: 1.25, colorBright: 0xffb0c7, colorDark: 0x945880, horizonSoft: 0.008 },
+		fog: { color: 0xc07698, distanceScale: 3.6, preset: 'haze' }
+	},
+	'coral-sunset': {
+		time: 18.05, hemiIntensityScale: 3,
+		palette: { zenithDay: 0xa27587, zenithNight: 0x664a70, horizonDay: 0xffb095, horizonNight: 0xe7798d,
+			hemiSkyDay: 0xffc7c3, hemiSkyNight: 0xbe88a5, groundDay: 0x977d8b, groundNight: 0x66516d, sunset: 0xff716e, sunDeep: 0xff9d8e },
+		sunset: { enabled: true, horizonColor: 0xffac84, horizonIntensity: 1.25, bandColor: 0xff727e, bandIntensity: 1.1,
+			zenithColor: 0x896780, width: 0.12, bandHeight: 0.85, directionality: 0.2, elevation: -0.015, range: 0.2, cloudAmbient: 0.85, cloudLight: 1.5 },
+		clouds: { coverage: 0.54, softness: 0.18, scale: 3, warp: 1.15, height: 0.85, brightness: 1.3, colorBright: 0xffc2ae, colorDark: 0x956a8a, horizonSoft: 0.008 },
+		fog: { color: 0xd994a2, distanceScale: 3.5, preset: 'haze' }
+	}
+};
+Object.assign(SKY_LOOK_PRESETS, {
+	'golden-dawn': {
+		time: 6.35, hemiIntensityScale: 1.8,
+		palette: { zenithDay: 0x789fc3, horizonDay: 0xffd2a1, sunset: 0xffad73, hemiSkyDay: 0xffe0bd, groundDay: 0xb4a18e },
+		sunset: { enabled: true, horizonColor: 0xffd092, bandColor: 0xf5a184, zenithColor: 0x8ba2c7, horizonIntensity: 1.3, bandIntensity: 1.1, width: 0.08, bandHeight: 0.65, directionality: 0.4, elevation: 0.1, range: 0.23, cloudAmbient: 0.85, cloudLight: 1.5 },
+		clouds: { coverage: 0.4, softness: 0.16, scale: 2, warp: 1.3, height: 0.8, brightness: 1.25, colorBright: 0xffe0be, colorDark: 0x9c91aa, horizonSoft: 0.015, variation: 0.8, massScale: 0.22, detail: 0.5, horizonBlur: 0.8 },
+		fog: { color: 0xd4b7a4, distanceScale: 4, preset: 'haze' }
+	},
+	'clear-noon': {
+		time: 12.5, hemiIntensityScale: 1,
+		palette: { zenithDay: 0x185696, horizonDay: 0xaccde8, sunWhite: 0xfffaef, hemiSkyDay: 0xd9edff, groundDay: 0xa1aaa3 },
+		sunset: { enabled: false },
+		clouds: { coverage: 0.25, softness: 0.12, scale: 2.8, warp: 1.5, height: 1, brightness: 1.2, colorBright: 0xffffff, colorDark: 0x839bb3, horizonSoft: 0.015, variation: 0.9, massScale: 0.2, detail: 0.65, horizonBlur: 0.9 },
+		fog: { color: 0xb3cbdf, distanceScale: 7, preset: 'haze' }
+	},
+	'blue-hour': {
+		time: 19.1, hemiIntensityScale: 3,
+		palette: { zenithNight: 0x172a53, horizonNight: 0x7e7ba2, hemiSkyNight: 0x9ba8d6, groundNight: 0x525e83, moon: 0xc5d9ff },
+		sunset: { enabled: true, horizonColor: 0xd6a8b5, bandColor: 0x8b80ac, zenithColor: 0x283d68, horizonIntensity: 0.9, bandIntensity: 0.8, width: 0.04, bandHeight: 0.4, directionality: 0.2, elevation: -0.3, range: 0.2, cloudAmbient: 0.6, cloudLight: 0.9 },
+		clouds: { coverage: 0.42, softness: 0.18, scale: 2.5, warp: 1.4, height: 1, brightness: 0.8, colorBright: 0xb6bbdc, colorDark: 0x454c70, horizonSoft: 0.02, variation: 0.8, massScale: 0.2, detail: 0.3, horizonBlur: 0.9 },
+		fog: { color: 0x737e9e, distanceScale: 4, preset: 'haze' }
+	},
+	'starry-night': {
+		time: 23, hemiIntensityScale: 2.2,
+		palette: { zenithNight: 0x050c23, horizonNight: 0x1b3052, hemiSkyNight: 0x667ba9, groundNight: 0x283a5c, moon: 0xd7e6ff },
+		sunset: { enabled: false },
+		clouds: { coverage: 0.17, softness: 0.18, scale: 1.8, warp: 1.3, height: 1, brightness: 0.8, colorBright: 0x9baac7, colorDark: 0x24354e, horizonSoft: 0.02, variation: 0.9, massScale: 0.18, detail: 0.3, horizonBlur: 1 },
+		fog: { color: 0x263c5c, distanceScale: 5, preset: 'haze' }
+	}
+});
+
+// Colors интерполируются в linear RGB, время — по короткой дуге через полночь.
+function tfAtmosphereMix(a, b, t) {
+	if (a && a.isColor) return a.clone().lerp(b, t);
+	if (typeof a === 'number' && typeof b === 'number') return a + (b - a) * t;
+	if (a && typeof a === 'object') return Object.fromEntries(Object.keys(a).map(key => [key, tfAtmosphereMix(a[key], b[key], t)]));
+	return t < 1 ? a : b;
+}
+function tfAtmosphereMerge(base, patch = {}) {
+	const result = {};
+	for (const key of Object.keys(base)) {
+		const value = patch[key] !== undefined ? patch[key] : base[key];
+		if (base[key] && base[key].isColor) result[key] = new Color(value);
+		else if (base[key] && typeof base[key] === 'object') result[key] = tfAtmosphereMerge(base[key], value);
+		else if (typeof base[key] === 'number') result[key] = Number.isFinite(value) ? value : base[key];
+		else result[key] = value;
+	}
+	return result;
+}
+
+for (const preset of Object.values(SKY_LOOK_PRESETS)) {
+	for (const value of Object.values(preset)) if (value && typeof value === 'object') Object.freeze(value);
+	Object.freeze(preset);
+}
+Object.freeze(SKY_LOOK_PRESETS);
+
 function createSkySystem(options = {}) {
 	const scene = options.scene !== undefined && options.scene !== null ? options.scene : null;
 	const camera = options.camera !== undefined && options.camera !== null ? options.camera : null;
@@ -13833,6 +16491,10 @@ function createSkySystem(options = {}) {
 		: (options.lights !== undefined && options.lights !== null && options.lights.cycle !== undefined && options.lights.cycle !== null
 			? options.lights.cycle : null);
 	const autoBind = options.autoBind !== false;
+	if (options.look !== undefined && sunCycle === null) throw new Error('createSkySystem: look требует lights или sunCycle');
+	if (options.night && sunCycle !== null) sunCycle.setNight(options.night);
+	const originalPalette = sunCycle !== null
+		? Object.fromEntries(Object.entries(sunCycle.palette).map(([key, color]) => [key, color.clone()])) : {};
 
 	const ownsGroup = options.group === undefined || options.group === null;
 	const group = ownsGroup ? new Group() : options.group;
@@ -13848,17 +16510,34 @@ function createSkySystem(options = {}) {
 
 	const cloudOptsIn = typeof options.clouds === 'object' && options.clouds !== null ? options.clouds : {};
 	let clouds = null;
+	const cloudLayers = [];
+	const layerSpecs = Array.isArray(cloudOptsIn.layers) && cloudOptsIn.layers.length > 0
+		? cloudOptsIn.layers.slice(0, 4).map(value => value || {}) : [{}];
+	let layerSpread = tfSkyNumber(cloudOptsIn.layerSpread, 1, 0, 3);
 	if (options.clouds !== false) {
-		clouds = new CloudLayer(Object.assign({
-			radius: sky !== null ? sky.radius * 0.985 : 2364,
-			follow: sky === null ? camera : null
-		}, cloudOptsIn));
-		if (sky !== null) {
-			clouds.attachTo(sky);
-		} else {
-			group.add(clouds);
+		for (let i = 0; i < layerSpecs.length; i++) {
+			const layer = new CloudLayer(Object.assign({
+				radius: sky !== null ? sky.radius * 0.985 : 2364,
+				follow: sky === null ? camera : null,
+				renderOrder: -5 - i
+			}, cloudOptsIn, layerSpecs[i]));
+			layer.renderOrder = Number.isFinite(layerSpecs[i].renderOrder) ? layerSpecs[i].renderOrder
+				: (Number.isFinite(cloudOptsIn.renderOrder) ? cloudOptsIn.renderOrder : -5) - i;
+			if (i > 0) {
+				const first = cloudLayers[0], spec = layerSpecs[i], baseAltitude = first.uniforms.uCloudLayer.value.x;
+				layer.configure({ coverage: first.baseCoverage * tfSkyNumber(spec.coverageMultiplier, 0.65, 0, 2),
+					opacity: first.uniforms.uCloudParams.value.z * tfSkyNumber(spec.opacityMultiplier, 0.65, 0, 1),
+					scale: first.uniforms.uCloudParams.value.w * tfSkyNumber(spec.scaleMultiplier, 1, 0.1, 5),
+					altitude: baseAltitude + (tfSkyNumber(spec.altitude, baseAltitude + 1000 * i, 0, 12000) - baseAltitude) * layerSpread });
+			}
+			layer.name = 'tfCloudLayer' + i;
+			cloudLayers.push(layer);
+			if (sky !== null) layer.attachTo(sky);
+			else group.add(layer);
 		}
+		clouds = cloudLayers[0];
 	}
+	const initialAltitude = clouds !== null ? clouds.uniforms.uCloudLayer.value.x : 0;
 
 	const primary = sky !== null ? sky : clouds;
 	let cycleBound = false, fogBound = false, weatherBound = false, waterBound = false;
@@ -13879,7 +16558,7 @@ function createSkySystem(options = {}) {
 			clouds.bindWeatherUniforms(weather);
 			weatherBound = weather.skyUniforms === clouds.uniforms;
 		}
-		if (weather !== null && clouds !== null) clouds.bindWeather(weather);
+		if (weather !== null) for (const layer of cloudLayers) layer.bindWeather(weather);
 		if (water !== null && sunCycle !== null &&
 			(water._sunCycle === null || water._sunCycle === undefined) &&
 			typeof water.bindSunCycle === 'function') {
@@ -13891,7 +16570,7 @@ function createSkySystem(options = {}) {
 	if (post !== null && autoBind) {
 		if (Array.isArray(post.prepassExclude)) {
 			if (sky !== null && post.prepassExclude.indexOf(sky) === -1) post.prepassExclude.push(sky);
-			if (clouds !== null && post.prepassExclude.indexOf(clouds) === -1) post.prepassExclude.push(clouds);
+			for (const layer of cloudLayers) if (post.prepassExclude.indexOf(layer) === -1) post.prepassExclude.push(layer);
 			postBound = true;
 		}
 		if ((post.sunDirection === null || post.sunDirection === undefined) && sunCycle !== null) {
@@ -13899,17 +16578,117 @@ function createSkySystem(options = {}) {
 		}
 	}
 
+	let atmosphereTransition = null;
+	function captureAtmosphere() {
+		const U = clouds !== null ? clouds.uniforms : null;
+		const S = sky !== null ? sky.uniforms : null;
+		const defaults = createSunsetUniforms({ enabled: true });
+		const read = key => S && S[key] ? S[key].value : defaults[key].value;
+		return {
+			time: sunCycle !== null ? sunCycle.time : 12,
+			hemiIntensityScale: sunCycle !== null ? sunCycle.hemiIntensityScale : 1,
+			night: sunCycle !== null ? tfAtmosphereMerge(sunCycle.nightOptions) : { enabled: false, strength: 0 },
+			palette: sunCycle !== null ? Object.fromEntries(Object.entries(sunCycle.palette).map(([k, c]) => [k, c.clone()])) : {},
+			sunset: { enabled: sky !== null && sky.sunsetEnabled,
+				horizonColor: read('uSunsetHorizon').clone(), horizonIntensity: 1,
+				bandColor: read('uSunsetBand').clone(), bandIntensity: 1, zenithColor: read('uSunsetZenith').clone(),
+				width: read('uSunsetShape').x, bandHeight: read('uSunsetShape').y,
+				strength: sky !== null && sky.sunsetEnabled ? read('uSunsetShape').z : 0,
+				azimuthPower: read('uSunsetShape').w, elevation: read('uSunsetRange').x, range: read('uSunsetRange').y,
+				directionality: read('uSunsetDirectionality'), cloudAmbient: read('uSunsetCloudLight').x, cloudLight: read('uSunsetCloudLight').y },
+			clouds: { coverage: clouds !== null ? clouds.baseCoverage : 0,
+				softness: U ? U.uCloudParams.value.y : 0.24, opacity: U ? U.uCloudParams.value.z : 0.92,
+				scale: U ? U.uCloudParams.value.w : 0.9, height: U ? U.uCloudParams2.value.x : 1,
+				warp: U ? U.uCloudParams2.value.y : 0.65, lightStep: U ? U.uCloudParams2.value.z : 0.4, silver: U ? U.uCloudParams2.value.w : 0.55,
+				brightness: clouds !== null ? clouds.brightness : 1.3,
+				colorBright: clouds !== null ? clouds._brightColor.clone() : new Color(0xffffff), colorDark: U ? U.uCloudDark.value.clone() : new Color(0x8b98ac),
+				variation: U ? U.uCloudStructure.value.x : 0, massScale: U ? U.uCloudStructure.value.y : 0.25,
+				detail: U ? U.uCloudStructure.value.z : 0, horizonBlur: U ? U.uCloudStructure.value.w : 0,
+				fadeStart: U ? U.uCloudFade.value.x : 7, fadeEnd: U ? U.uCloudFade.value.y : 18, horizonSoft: U ? U.uCloudFade.value.z : 0.05,
+				weatherInfluence: clouds !== null ? clouds.weatherInfluence : 1,
+				altitude: U ? U.uCloudLayer.value.x : 0, thickness: U ? U.uCloudLayer.value.y : 0, layerSpread },
+			fog: { color: new Color(fog !== null && fog.baseColor !== null ? fog.baseColor : 0xa6c3d9),
+				distanceScale: fog !== null ? fog.distanceScale : 1, preset: fog !== null ? fog.preset : 'haze' }
+		};
+	}
+	const defaultAtmosphere = captureAtmosphere();
+	function lookAtmosphere(name, overrides = {}) {
+		const base = SKY_LOOK_PRESETS[name];
+		if (base === undefined) throw new Error('createSkySystem.setLook: неизвестный пресет "' + name + '"');
+		const settings = Object.assign({}, base, overrides);
+		for (const key of ['palette', 'sunset', 'clouds', 'fog']) settings[key] = Object.assign({}, base[key], overrides[key]);
+		settings.palette = Object.assign({}, originalPalette, settings.palette);
+		// Погашенный закат не переносит нулевую силу на следующую опорную точку.
+		settings.sunset.strength = settings.sunset.enabled ? tfSkyNumber(settings.sunset.strength, 1, 0, 1) : 0;
+		const state = tfAtmosphereMerge(defaultAtmosphere, settings);
+		if (!state.sunset.enabled) {
+			// Неактивная полоса берёт цвета своего неба, а не последнего заката.
+			const se = Math.sin(Math.sin((state.time - 6) / 12 * Math.PI) * (sunCycle !== null ? sunCycle.maxElevation : 1.08));
+			const day = _scSmooth(-0.05, 0.22, se), P = state.palette;
+			state.sunset.zenithColor.copy(P.zenithNight).lerp(P.zenithDay, day);
+			state.sunset.horizonColor.copy(P.horizonNight).lerp(P.horizonDay, Math.pow(day, 0.8));
+			state.sunset.bandColor.copy(state.sunset.horizonColor);
+			state.sunset.horizonIntensity = state.sunset.bandIntensity = 1;
+		}
+		return state;
+	}
+	function applyAtmosphere(state) {
+		if (sunCycle !== null) {
+			for (const [key, color] of Object.entries(state.palette)) sunCycle.palette[key].copy(color);
+			sunCycle.hemiIntensityScale = tfSkyNumber(state.hemiIntensityScale, 1, 0, 10);
+			sunCycle.setNight(state.night);
+			sunCycle.setTime(state.time);
+		}
+		if (sky !== null) {
+			sky.setSunset(state.sunset);
+			if (clouds !== null) clouds.shareSkyUniforms(sky);
+		}
+		if (clouds !== null) {
+			layerSpread = tfSkyNumber(state.clouds.layerSpread, 1, 0, 3);
+			clouds.configure(state.clouds);
+			for (let i = 1; i < cloudLayers.length; i++) {
+				const spec = layerSpecs[i];
+				cloudLayers[i].configure(Object.assign({}, state.clouds, spec, {
+					coverage: state.clouds.coverage * tfSkyNumber(spec.coverageMultiplier, 0.65, 0, 2),
+					opacity: state.clouds.opacity * tfSkyNumber(spec.opacityMultiplier, 0.65, 0, 1),
+					scale: state.clouds.scale * tfSkyNumber(spec.scaleMultiplier, 1, 0.1, 5),
+					altitude: state.clouds.altitude + (tfSkyNumber(spec.altitude, initialAltitude + 1000 * i, 0, 12000) - initialAltitude) * layerSpread
+				}));
+				if (sky !== null) cloudLayers[i].shareSkyUniforms(sky);
+			}
+		}
+		if (fog !== null) {
+			if (fog.baseColor && fog.baseColor.isColor) fog.baseColor.copy(state.fog.color);
+			else fog.baseColor = state.fog.color.clone();
+			fog.setDistanceScale(tfSkyNumber(state.fog.distanceScale, 1, 0.1, 100));
+			if (fog.preset !== state.fog.preset) fog.setPreset(state.fog.preset);
+		}
+	}
+
 	const tick = {
 		name: 'tfSkySystem',
 		update(dt) {
+			if (atmosphereTransition !== null) {
+				const tr = atmosphereTransition;
+				tr.elapsed = Math.min(tr.duration, tr.elapsed + Math.max(0, Number.isFinite(dt) ? dt : 0));
+				const t = tr.elapsed / tr.duration, eased = t * t * (3 - 2 * t);
+				const state = tfAtmosphereMix(tr.from, tr.to, eased);
+				state.time = ((tr.from.time + (((tr.to.time - tr.from.time + 36) % 24) - 12) * eased) % 24 + 24) % 24;
+				state.sunset.enabled = t < 1 ? tr.from.sunset.enabled || tr.to.sunset.enabled : tr.to.sunset.enabled;
+				state.night.enabled = t < 1 ? tr.from.night.enabled || tr.to.night.enabled : tr.to.night.enabled;
+				applyAtmosphere(state);
+				if (t === 1) atmosphereTransition = null;
+			}
+
 			if (sky !== null) sky.update(dt);
-			if (clouds !== null) clouds.update(dt);
+			for (const layer of cloudLayers) layer.update(dt);
 		}
 	};
 	if (engine !== null) engine.addSystem(tick, options.priority !== undefined ? options.priority : 5);
 
 	const system = {
-		group, sky, clouds,
+		group, sky, clouds, cloudLayers,
+		look: null,
 		uniforms: primary !== null ? primary.uniforms : null,
 		engine, scene, camera, fog, sunCycle, weather, post,
 
@@ -13926,13 +16705,51 @@ function createSkySystem(options = {}) {
 		},
 		/** Базовое покрытие облаков 0..1 (погода добавляет сверху). */
 		setCloudCoverage(v) {
-			if (clouds !== null) clouds.setCoverage(v);
+			for (let i = 0; i < cloudLayers.length; i++) cloudLayers[i].setCoverage(v * (i === 0 ? 1 : tfSkyNumber(layerSpecs[i].coverageMultiplier, 0.65, 0, 2)));
 			return this;
 		},
+		/** Частичная настройка и переход из текущего видимого состояния. */
+		setAtmosphere(settings = {}, transitionOptions = {}) {
+			if (sunCycle === null) throw new Error('setAtmosphere: передайте lights или sunCycle');
+			const from = captureAtmosphere();
+			const to = tfAtmosphereMerge(from, settings);
+			from.night.strength = from.night.enabled ? from.night.strength : 0;
+			to.night.strength = to.night.enabled ? to.night.strength : 0;
+			to.sunset.strength = to.sunset.enabled ? to.sunset.strength : 0;
+			const duration = tfSkyNumber(transitionOptions.duration, 0, 0, 3600);
+			atmosphereTransition = duration > 0 ? { from, to, duration, elapsed: 0 } : null;
+			if (duration === 0) applyAtmosphere(to);
+			this.look = 'custom';
+			if (post !== null) post.resetHistory();
+			return this;
+		},
+		/** Библиотека — только отправные точки для произвольной настройки. */
+		setLook(name, overrides = {}, transitionOptions = {}) {
+			this.setAtmosphere(lookAtmosphere(name, overrides), transitionOptions);
+			this.look = name;
+			return this;
+		},
+		/** Смешать две опорные атмосферы, amount в [0,1]. */
+		blendLooks(a, b, amount, transitionOptions = {}) {
+			const from = lookAtmosphere(a), to = lookAtmosphere(b);
+			const t = tfSkyNumber(amount, 0, 0, 1);
+			const mix = tfAtmosphereMix(from, to, t);
+			mix.time = ((from.time + (((to.time - from.time + 36) % 24) - 12) * t) % 24 + 24) % 24;
+			mix.sunset.enabled = mix.sunset.strength > 0.00001;
+			this.setAtmosphere(mix, transitionOptions);
+			this.look = a + ' / ' + b;
+			return this;
+		},
+		/** Копия конфигурации; цвета — независимые THREE.Color. */
+		getAtmosphere() { return captureAtmosphere(); },
+
 		getState() {
 			return {
+				look: this.look,
+				transition: atmosphereTransition !== null ? atmosphereTransition.elapsed / atmosphereTransition.duration : 1,
 				sky: sky !== null ? sky.getState() : null,
-				clouds: clouds !== null ? clouds.getState() : null
+				clouds: clouds !== null ? clouds.getState() : null,
+				cloudLayers: cloudLayers.map(layer => layer.getState())
 			};
 		},
 		dispose() {
@@ -13942,8 +16759,8 @@ function createSkySystem(options = {}) {
 					const ix = post.prepassExclude.indexOf(sky);
 					if (ix !== -1) post.prepassExclude.splice(ix, 1);
 				}
-				if (clouds !== null) {
-					const iy = post.prepassExclude.indexOf(clouds);
+				for (const layer of cloudLayers) {
+					const iy = post.prepassExclude.indexOf(layer);
 					if (iy !== -1) post.prepassExclude.splice(iy, 1);
 				}
 			}
@@ -13954,11 +16771,12 @@ function createSkySystem(options = {}) {
 			}
 			if (fogBound && primary !== null) primary.unbindFog();
 			if (cycleBound && primary !== null) primary.unbindSunCycle();
-			if (clouds !== null) clouds.dispose();
+			for (const layer of cloudLayers) layer.dispose();
 			if (sky !== null) sky.dispose();
 			if (ownsGroup && group.parent !== null && group.parent !== undefined) group.parent.remove(group);
 		}
 	};
+	if (options.look !== undefined) system.setLook(options.look, options.lookOptions || {});
 	return system;
 }
 
@@ -13990,7 +16808,7 @@ export {
 	TF_QUALITY_MUL, TF_QUALITY_ORDER, TF_QUALITY_TIERS,
 	WEATHER_MODES, WEATHER_ORDER, defaultFogUniforms,
 	createPRNG, SimplexNoise, fbm, SIMPLEX_GRAD3, SIMPLEX_F2, SIMPLEX_G2,
-	Terrain, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_ROCK, TERRAIN_GRASS_A, TERRAIN_GRASS_B,
+	Terrain, TerrainHeightfield, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_ROCK, TERRAIN_GRASS_A, TERRAIN_GRASS_B,
 	RigidBody, SpatialHashGrid, PhysicsWorld,
 	InputManager, AudioManager,
 	TF_FS_VERT, TF_AO_FRAG, TF_AO_BLUR_FRAG, TF_COMPOSITE_FRAG, TF_DEBUG_FRAG,
@@ -14006,19 +16824,19 @@ export {
 	StaticBatcher,
 	buildTerrainWorkerSource, TerrainStreamer,
 	TERRAIN_TEXTURE_KINDS, TF_TERRAIN_TEX_STYLE,
-	createTerrainTexture, createTerrainNormalMap, createTerrainTextureSet,
+	createTerrainTexture, createTerrainNormalMap, createTerrainTextureSet, createTerrainSplatmap,
 	tfNormalMapFromHeight,
-	TF_TERRAIN_DETAIL_GLSL, TF_TERRAIN_DETAIL_VERT,
+	TF_TERRAIN_DETAIL_GLSL, TF_TERRAIN_DETAIL_VERT, TF_TERRAIN_SPLAT_GLSL,
 	TF_TERRAIN_DETAIL_COLOR, TF_TERRAIN_DETAIL_ROUGH, TF_TERRAIN_DETAIL_NORMAL,
 	createTerrainDetailUniforms, installTerrainDetailPatch, createTerrainMaterial,
 	TF_SWAY_TIME, TF_SWAY_GLSL, TF_SWAY_VERT, installSwayPatch,
 	createTreeGeometry, createRockGeometry, createBushGeometry, createGrassGeometry,
 	createSwordGeometry, createFistGeometry, createFlowerGeometry, scatterProps,
 	createDetailMaterial, TF_DETAIL_DEFAULTS, TF_DETAIL_TYPES, TerrainDetailManager,
-	TF_WATER_WAVES_GLSL, TF_WATER_VERT, TF_WATER_FRAG, TF_WATER_DEFAULT_WAVES,
-	createShoreHeightTexture, WaterSurface,
+	TF_WATER_WAVES_GLSL, TF_WATER_REFLECTION_GLSL, TF_WATER_VERT, TF_WATER_FRAG, TF_WATER_DEFAULT_WAVES,
+	createShoreHeightTexture, WaterSurface, PlanarReflection,
 	createTerrainSystem,
-	TF_SKY_VERT, TF_SKY_FRAG, SkyDome,
-	TF_CLOUD_WRAP, TF_CLOUD_VERT, TF_CLOUD_FRAG, CloudLayer,
-	createSkySystem
+	TF_SKY_VERT, TF_SKY_FRAG, TF_ATMOSPHERE_GLSL, SkyDome,
+	TF_CLOUD_WRAP, TF_CLOUD_VERT, TF_CLOUD_FRAG, TF_CLOUD_DENSITY_GLSL, CloudLayer,
+	createSkySystem, SKY_LOOK_PRESETS
 };

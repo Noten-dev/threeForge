@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101c24">
+<title>Эхо Кузни · ThreeForge</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%238ee6cb' d='M32 2 58 32 32 62 6 32Z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./echo-forge/style.css">
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","threeforge":"/src/threeforge-v2_6_0.js"}}</script>
+</head>
+<body>
+<div id="world"></div>
+<div id="damage"></div>
+<header class="topbar"><a href="./forge-showcase.html" class="brand">◇ <span>THREEFORGE</span></a><span class="edition">ЭКСПЕДИЦИЯ / 001</span><button id="menu-button" title="Открыть меню">ESC <span>Меню</span></button></header>
+<div id="game-hud" hidden>
+	<div class="objective"><span class="eyebrow">ТЕКУЩАЯ ЦЕЛЬ</span><h2 id="objective">Пробудите пять рун</h2><p id="objective-detail">Приблизьтесь к любому святилищу</p><div id="rune-dots"></div></div>
+	<div class="radar"><canvas id="radar" width="190" height="190" aria-label="Карта святилищ"></canvas><span id="biome">ДОЛИНА КУЗНИ</span></div>
+	<div class="vitals"><div><span>ЖИЗНЬ</span><b id="health-label">100</b></div><div class="meter"><i id="health-bar"></i></div><div><span>ЭНЕРГИЯ</span><b id="energy-label">100</b></div><div class="meter energy"><i id="energy-bar"></i></div></div>
+	<div class="abilities"><span><kbd>ЛКМ</kbd> Клинок</span><span id="pulse-label"><kbd>Q</kbd> Импульс</span><span><kbd>E</kbd> Взаимодействие</span></div>
+	<div id="toast" role="status"></div><div id="target-marker"></div>
+</div>
+<main id="menu" class="overlay">
+	<section class="intro"><span class="eyebrow"><i class="status-dot"></i> ПРОЦЕДУРНЫЙ МИР · ЖИВАЯ ЭКСПЕДИЦИЯ</span><h1>ЭХО<br><em>КУЗНИ</em><span class="title-mark">◇</span></h1><p class="lead" id="menu-description">Мир погас. Пять рун ещё помнят свет.<br>Найдите их, одолейте стражей и разожгите Кузню.</p><div class="menu-actions"><button id="start" class="primary" disabled>Создаём долину… <span>↗</span></button><button id="continue" hidden>Продолжить экспедицию</button><button id="restart" hidden>Новая экспедиция</button></div><p class="save-note" id="save-note">Прогресс сохраняется после каждой руны · 10–15 минут</p><div class="controls"><span><kbd>W A S D</kbd> Движение</span><span><kbd>SHIFT</kbd> Бег</span><span><kbd>SPACE</kbd> Прыжок</span><span><kbd>ЛКМ</kbd> Удар</span><span><kbd>Q</kbd> Импульс</span><span><kbd>E</kbd> Руна</span><span><kbd>M</kbd> Карта</span><span><kbd>ESC</kbd> Пауза</span></div><p class="desktop-note">Клавиатура и мышь · либо геймпад: стики, A, X, B, RT</p></section>
+	<aside class="side-panel"><span class="eyebrow">ПЯТЬ СИЛ ОДНОГО МИРА</span><div id="rune-list"></div><details id="settings"><summary>Настройки мира <span>＋</span></summary><label>Атмосфера<select id="look"><option value="coral-sunset">Коралловый закат</option><option value="rose-dusk">Розовые сумерки</option><option value="winter-day">Холодный день</option><option value="golden-dawn">Золотой рассвет</option><option value="clear-noon">Ясный полдень</option><option value="blue-hour">Синий час</option><option value="starry-night">Звёздная ночь</option></select></label><label>Смешать с<select id="look-to"><option value="rose-dusk">Розовые сумерки</option><option value="winter-day">Холодный день</option><option value="coral-sunset">Коралловый закат</option><option value="golden-dawn">Золотой рассвет</option><option value="clear-noon">Ясный полдень</option><option value="blue-hour">Синий час</option><option value="starry-night">Звёздная ночь</option></select></label><label>Смешивание<input id="look-mix" aria-label="Смешивание атмосфер" type="range" min="0" max="100" value="0"></label><label>Графика<select id="quality"><option value="balanced">Сбалансированная</option><option value="high">Максимальная</option><option value="low">Быстрая</option></select></label><label>Сглаживание<select id="aa"><option value="fxaa">FXAA</option><option value="taa">TAA + векторы движения</option></select></label><label>Облака<select id="clouds"><option value="procedural">Процедурные + тени</option><option value="lowpoly">Объёмные low-poly</option></select></label><label>Громкость<input id="volume" aria-label="Громкость" type="range" min="0" max="100" value="35"></label><label><span>Статистика и каскады теней</span><input id="debug" type="checkbox"></label><a href="./atmosphere-studio.html">Студия атмосферы ↗</a></details><div class="panel-footer"><span>01 — 05</span><span>СВЕТ ВЕРНЁТСЯ</span></div></aside>
+</main>
+<section id="map-panel" class="map-panel" hidden><button id="close-map">Закрыть ×</button><span class="eyebrow">АТЛАС ЭКСПЕДИЦИИ</span><h2>Пять путей к свету</h2><canvas id="map" width="540" height="540" aria-label="Карта мира"></canvas><p>◇ Кузня · ● Вы · ◆ Руны · Красные точки — стражи</p><p>Выберите святилище в списке, чтобы поставить путевую метку.</p><div id="map-targets"></div></section>
+<pre id="stats" hidden></pre>
+<p id="fatal" hidden role="alert"></p>
+<footer id="footer"><span>ПОСТРОЕНО НА THREEFORGE</span><span>РЕЛЬЕФ / ПОГОДА / ФИЗИКА / СВЕТ</span><span id="loading">Загрузка систем…</span></footer>
+<script type="module">
+import('./echo-forge/game.js').catch(error => {
+	console.error(error);
+	document.querySelector('#fatal').hidden = false;
+	document.querySelector('#fatal').textContent = 'Не удалось запустить игру. Нужен браузер с WebGL2 и локальный сервер npm run serve. ' + error.message;
+	document.querySelector('#loading').textContent = 'Ошибка запуска';
+});
+</script>
+</body>
+</html>

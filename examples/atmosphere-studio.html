@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ThreeForge · Студия атмосферы</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#192f42;color:#f2f2ec;font:13px Arial}canvas{display:block}header{position:fixed;top:24px;left:30px;right:30px;display:flex;justify-content:space-between;align-items:center;z-index:2;text-shadow:0 2px 10px #000}header strong{font-size:12px;letter-spacing:3px}a{color:inherit}aside{position:fixed;bottom:28px;left:30px;width:365px;max-width:calc(100vw - 24px);max-height:calc(100vh - 110px);overflow:auto;padding:20px;background:#122635d9;backdrop-filter:blur(14px);border:1px solid #fff3}h1{font:32px Georgia;margin:0 0 12px}p{color:#ced8df;line-height:1.6;font-size:11px}nav{display:flex;gap:6px;flex-wrap:wrap;margin:18px 0}button,select{font:12px Arial;padding:10px;color:#f3f7ff;border:1px solid #fff5;background:#294355;cursor:pointer}button[aria-pressed=true]{background:#a1d6d2;color:#163437}label{display:flex;align-items:center;justify-content:space-between;gap:22px;margin-top:14px}select{max-width:175px}input[type=color]{width:60px;height:27px;padding:0;border:0;background:none}details{margin-top:16px}summary{cursor:pointer;color:#b5dcd8}input{accent-color:#a1d6d2;width:180px}output{font-size:11px;color:#b5dcd8}#error{position:fixed;top:80px;left:30px;background:#6f2435;padding:20px}footer{position:fixed;right:28px;bottom:28px;font-size:10px;letter-spacing:2px;text-shadow:0 2px 5px #000}@media(max-width:600px){aside{left:12px;right:12px;bottom:12px;padding:15px}h1{font-size:25px}footer{display:none}}
+</style><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","threeforge":"/src/threeforge-v2_6_0.js"}}</script></head>
+<body><header><strong>THREEFORGE / ATMOSPHERE</strong><a href="./echo-forge.html">Вернуться в игру ↗</a></header><aside><h1>Живая атмосфера</h1><p>Смешивайте настроения, меняйте цвета и форму облаков. Все изменения перетекают плавно.</p>
+<label>От <select id="look-from" aria-label="Начальное настроение"></select></label>
+<label>К <select id="look-to" aria-label="Конечное настроение"></select></label>
+<label>Смешивание <input id="mix" aria-label="Смешивание" type="range" min="0" max="100" value="0"><output id="mix-value">0%</output></label>
+<label>Переход, с <input id="duration" aria-label="Длительность перехода" type="range" min="0" max="12" step="0.5" value="4"><output id="duration-value">4</output></label>
+<nav><button id="apply">Перейти к настроению</button><button id="auto" aria-pressed="false">Автопереходы</button></nav>
+<label>Время <input id="time" aria-label="Время" type="range" min="0" max="23.99" step="0.01"><output id="clock"></output></label>
+<nav aria-label="Погода"><button data-weather="clear" aria-pressed="true">Ясно</button><button data-weather="rain">Дождь</button><button data-weather="snow">Снег</button><button data-weather="storm">Гроза</button></nav>
+<details open><summary>Облака</summary><p><output id="layer-heights"></output></p>
+<label>Покрытие <input id="coverage" aria-label="Облачность" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+<label>Нижний слой, м <input id="cloud-altitude" aria-label="Высота облаков" type="range" min="200" max="1600" step="25" value="550"></label>
+<label>Разброс высот <input id="layer-depth" aria-label="Разброс высот облаков" type="range" min="0.2" max="2" step="0.05" value="1"></label>
+<label>Размер облаков <input id="cloud-size" aria-label="Размер облаков" type="range" min="0.5" max="5" step="0.05" value="2"></label>
+<label>Крупные массивы <input id="variation" aria-label="Крупные массивы" type="range" min="0" max="1" step="0.01" value="0.85"></label>
+<label>Размер массивов <input id="mass-size" aria-label="Размер массивов" type="range" min="0.08" max="1" step="0.01" value="0.25"></label>
+<label>Детализация края <input id="detail" aria-label="Детализация края" type="range" min="0" max="1.5" step="0.01" value="0.6"></label>
+<label>Размытие горизонта <input id="horizon-blur" aria-label="Размытие горизонта" type="range" min="0" max="1" step="0.01" value="0.9"></label></details>
+<details><summary>Цвета и свет</summary>
+<label>Зенит <input id="zenith" aria-label="Цвет зенита" type="color"></label>
+<label>Горизонт <input id="horizon" aria-label="Цвет горизонта" type="color"></label>
+<label>Закатная полоса <input id="band" aria-label="Цвет закатной полосы" type="color"></label>
+<label>Светлые облака <input id="cloud-bright" aria-label="Цвет облаков" type="color"></label>
+<label>Тени облаков <input id="cloud-dark" aria-label="Цвет теней облаков" type="color"></label>
+<label>Дымка <input id="fog-color" aria-label="Цвет дымки" type="color"></label>
+<label>Темнота ночи <input id="night-darkness" aria-label="Темнота ночи" type="range" min="0" max="1" step="0.01" value="1"></label>
+<label>Рассеянный свет <input id="ambient" aria-label="Рассеянный свет" type="range" min="0.1" max="6" step="0.1"></label>
+<label>Дальность дымки <input id="haze" aria-label="Дальность дымки" type="range" min="1" max="12" step="0.1" value="4"></label></details>
+<p>В осадки покрытие становится сплошным; базовая форма сохраняется для ясной погоды. Перетаскивание — обзор · Колесо — угол зрения<br><output id="state"></output></p></aside><footer>ЖИВОЙ WEBGL · БЕЗ ТЕКСТУР НЕБА</footer><p id="error" hidden></p>
+<script type="module">import('./atmosphere-studio.js').catch(e=>{document.querySelector('#error').hidden=false;document.querySelector('#error').textContent=e.message;console.error(e);});</script></body></html>

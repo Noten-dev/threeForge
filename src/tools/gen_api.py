@@ -4,7 +4,7 @@
 import json, re, sys
 
 STRUCT = sys.argv[1] if len(sys.argv) > 1 else 'structure.json'
-OUT = sys.argv[2] if len(sys.argv) > 2 else 'threeforge/API.md'
+OUT = sys.argv[2] if len(sys.argv) > 2 else 'src/API.md'
 LINES_FROM = sys.argv[3] if len(sys.argv) > 3 else None  # structure-clean.json — для номеров строк
 
 d = json.load(open(STRUCT))

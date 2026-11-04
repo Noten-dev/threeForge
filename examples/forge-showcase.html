@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThreeForge — Forge Showcase</title>
+<style>
+	:root {
+		--bg: #05070d;
+		--panel: rgba(8, 11, 20, 0.62);
+		--border: rgba(255, 255, 255, 0.18);
+		--border-soft: rgba(255, 255, 255, 0.08);
+		--border-strong: rgba(255, 255, 255, 0.32);
+		--text: #aeb8d6;
+		--text-bright: #d3dbee;
+		--text-dim: #6f7a9e;
+		--accent: #7c8acb;
+		--accent-bright: #96a3de;
+		--accent-text: #c8d1ff;
+		--mono: ui-monospace, Menlo, Consolas, monospace;
+	}
+
+	html, body { width: 100%; height: 100%; margin: 0; }
+	body {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		overflow: hidden;
+		background: var(--bg);
+		font-family: var(--mono);
+		color: var(--text);
+	}
+	canvas { display: block; }
+
+	/* ---------------------------------------------------------------- бейдж */
+	#note {
+		position: fixed;
+		top: 10px;
+		right: 12px;
+		z-index: 5;
+		padding: 4px 8px;
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		background: var(--panel);
+		color: var(--text);
+		font-size: 11px;
+		letter-spacing: 0.3px;
+		pointer-events: none;
+	}
+
+	/* ---------------------------------------------------------------- панель */
+	#ui-panel, .ui-panel {
+		position: fixed;
+		top: 44px;
+		right: 12px;
+		z-index: 4;
+		width: 248px;
+		max-height: calc(100vh - 56px);
+		overflow-y: auto;
+		overflow-x: hidden;
+		box-sizing: border-box;
+		padding: 10px 12px 12px;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		backdrop-filter: blur(4px);
+		-webkit-backdrop-filter: blur(4px);
+		font-family: var(--mono);
+		color: var(--text);
+	}
+	#ui-panel::-webkit-scrollbar, .ui-panel::-webkit-scrollbar { width: 6px; }
+	#ui-panel::-webkit-scrollbar-track, .ui-panel::-webkit-scrollbar-track { background: transparent; }
+	#ui-panel::-webkit-scrollbar-thumb, .ui-panel::-webkit-scrollbar-thumb {
+		background: rgba(255, 255, 255, 0.16);
+		border-radius: 3px;
+	}
+
+	/* ---------------------------------------------------------------- секция */
+	.ui-section {
+		padding: 8px 0 10px;
+		border-bottom: 1px solid var(--border-soft);
+	}
+	.ui-section:last-child { border-bottom: none; padding-bottom: 2px; }
+
+	.ui-section-title {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		margin: 0 0 8px;
+		font-size: 10px;
+		letter-spacing: 1.4px;
+		text-transform: uppercase;
+		color: var(--text-dim);
+	}
+	.ui-section-title::before {
+		content: '';
+		width: 9px;
+		height: 1px;
+		background: var(--accent);
+	}
+
+	/* ---------------------------------------------------------------- кнопки */
+	.ui-btn {
+		appearance: none;
+		-webkit-appearance: none;
+		background: rgba(20, 26, 46, 0.4);
+		border: 1px solid var(--border);
+		border-radius: 3px;
+		padding: 4px 8px;
+		font-family: var(--mono);
+		font-size: 11px;
+		letter-spacing: 0.3px;
+		color: var(--text);
+		cursor: pointer;
+		transition: border-color 0.12s, color 0.12s, background 0.12s;
+	}
+	.ui-btn:hover {
+		border-color: var(--border-strong);
+		color: var(--text-bright);
+		background: rgba(28, 35, 60, 0.5);
+	}
+	.ui-btn:active { background: rgba(36, 44, 74, 0.55); }
+	.ui-btn.active {
+		border-color: var(--accent);
+		color: var(--accent-text);
+		background: rgba(124, 138, 203, 0.16);
+		box-shadow: 0 0 0 1px rgba(124, 138, 203, 0.12);
+	}
+
+	/* ---------------------------------------------------------------- слайдер */
+	.ui-slider {
+		-webkit-appearance: none;
+		appearance: none;
+		width: 100%;
+		height: 14px;
+		margin: 0;
+		background: transparent;
+		cursor: ew-resize;
+	}
+	.ui-slider::-webkit-slider-runnable-track {
+		height: 2px;
+		background: rgba(174, 184, 214, 0.28);
+		border-radius: 1px;
+	}
+	.ui-slider::-webkit-slider-thumb {
+		-webkit-appearance: none;
+		appearance: none;
+		width: 11px;
+		height: 11px;
+		margin-top: -4.5px;
+		background: var(--accent);
+		border: 1px solid rgba(255, 255, 255, 0.4);
+		border-radius: 2px;
+		cursor: ew-resize;
+	}
+	.ui-slider::-moz-range-track {
+		height: 2px;
+		background: rgba(174, 184, 214, 0.28);
+		border-radius: 1px;
+	}
+	.ui-slider::-moz-range-thumb {
+		width: 9px;
+		height: 9px;
+		background: var(--accent);
+		border: 1px solid rgba(255, 255, 255, 0.4);
+		border-radius: 2px;
+		cursor: ew-resize;
+	}
+	.ui-slider:hover::-webkit-slider-thumb { background: var(--accent-bright); }
+	.ui-slider:hover::-moz-range-thumb { background: var(--accent-bright); }
+
+	/* ---------------------------------------------------------------- чекбоксы */
+	.ui-check {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		font-size: 11px;
+		color: var(--text);
+		cursor: pointer;
+		user-select: none;
+	}
+	.ui-check input[type="checkbox"] {
+		width: 12px;
+		height: 12px;
+		margin: 0;
+		accent-color: var(--accent);
+		cursor: pointer;
+	}
+	.ui-check:hover { color: var(--text-bright); }
+
+	/* ---------------------------------------------------------------- статистика */
+	.ui-stat {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 1px 0;
+		font-size: 11px;
+		color: var(--text-dim);
+	}
+	.ui-stat b {
+		font-weight: 600;
+		color: var(--text-bright);
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* ---------------------------------------------------------------- значение слайдера */
+	.ui-value {
+		min-width: 50px;
+		text-align: right;
+		color: var(--text-bright);
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* ---------------------------------------------------------------- подсказка секции */
+	.ui-hint {
+		margin: 2px 0 6px;
+		font-size: 10px;
+		line-height: 1.45;
+		color: var(--text-dim);
+	}
+
+	/* ---------------------------------------------------------------- бейдж-ярлык */
+	.ui-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 1px 5px;
+		border: 1px solid var(--border);
+		border-radius: 3px;
+		font-size: 9px;
+		letter-spacing: 0.5px;
+		color: var(--accent);
+		background: rgba(124, 138, 203, 0.08);
+	}
+
+	/* ---------------------------------------------------------------- вспомогательные */
+	.ui-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.ui-btn-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px;
+	}
+	.ui-slider-label {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		font-size: 10px;
+		letter-spacing: 0.4px;
+		color: var(--text-dim);
+	}
+
+	/* ---------------------------------------------------------------- адаптив */
+	@media (max-width: 768px) {
+		#ui-panel, .ui-panel {
+			width: min(216px, calc(100vw - 20px));
+			right: 10px;
+			top: 40px;
+			max-height: calc(100vh - 52px);
+		}
+		#note { top: 8px; right: 10px; }
+	}
+</style>
+</head>
+<body>
+<div id="note">ThreeForge · Forge Showcase · витрина движка</div>
+<div id="ui-panel" class="ui-panel"></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "threeforge": "/src/threeforge-v2_6_0.js"
+  }
+}
+</script>
+
+<script type="module" src="./forge-showcase.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-# ThreeForge Engine v2.6.0 — QUICKSTART
+# ThreeForge Engine — QUICKSTART
 
 Практическое руководство по интеграции. Полный справочник — [API.md](API.md), история изменений — [CHANGELOG.md](CHANGELOG.md).
 
@@ -254,6 +254,32 @@ audio.playAmbient('wind', { gain: 0.15, loop: true }); // play(name, {gain, loop
 ```
 
 ---
+
+## Настройка дождя и снега
+
+```js
+const particles = new ParticleManager({ scene, camera, fog });
+const weather = new WeatherManager({
+  particles, camera, fog, splashes: true,
+  groundFn: (x, z) => world.groundHeight(x, z),
+  waterLevel: world.waterLevel,
+  rain: { speed: 18, width: 0.045, length: 0.55 },
+  snow: { size: [0.08, 0.24], sway: 0.65, flutter: 0.75 }
+});
+engine.addSystem(weather, -1); // сначала обновляем ветер и плотность
+engine.addSystem(particles);  // GPU update и CPU fixedUpdate
+weather.setMode('rain');
+weather.configure({ intensity: 0.6, wind: { speed: 4, direction: 30, gusts: 0.25 } });
+// Позже: weather.setMode('snow');
+// Автоветер: weather.configure({ wind: { speed: null, direction: null } });
+// При завершении: weather.dispose(); particles.dispose();
+```
+
+`ParticleManager` и `WeatherManager` импортируются из `threeforge`.
+`configure()` сохраняет непереданные настройки. `getSettings()` возвращает копию.
+Без `groundFn`/`terrain` осадки не отсекаются по высоте. Брызги опциональны,
+появляются на суше; переданный извне `splashSystem` остаётся у владельца.
+В Showcase настройки доступны в зоне «Погода и частицы».
 
 ## 6. Частицы
 
@@ -541,3 +567,61 @@ MeshToonMaterial со ступенчатым светом и rim-френеле�
 | Светящиеся текстуры (окна, лава) | `EmissiveManager` / `installEmissivePatch` |
 | Бюджет источников света | `LightManager` |
 | Бюджет обновлений теневых карт | `LightManager` (`shadowBudget`, `shadowRate`, `setShadowRate`) |
+
+
+## Художественная зимняя атмосфера
+
+```js
+const atmosphere = createSkySystem({
+  scene, camera, engine, fog, lights: rig, post,
+  look: 'rose-dusk',
+  sky: { moonPhase: { enabled: true }, starDensity: 1 },
+  clouds: { octaves: 6 }
+});
+atmosphere.setLook('coral-sunset', {
+  sunset: { directionality: 0.15, bandColor: 0xff7788 },
+  clouds: { coverage: 0.6 },
+  fog: { distanceScale: 5 }
+});
+atmosphere.setLook('winter-day');
+```
+
+Пресеты меняют согласованно небо/облака/свет/туман и выставляют опорное время;
+позже можно вызвать `atmosphere.setTime(hours)`. Без `look` сохраняются
+прежние дефолты. Снежный ландшафт настраивается отдельно от атмосферы.
+Визуальная настройка — `examples/atmosphere-studio.html`.
+
+
+### Плавный климат вместо отдельных вариантов
+
+```js
+sky.blendLooks('winter-day', 'rose-dusk', 0.45, { duration: 4 });
+sky.setAtmosphere({
+  palette: { zenithDay: '#416c9d', horizonDay: '#d5b5c8' },
+  clouds: { coverage: 0.5, variation: 0.85, massScale: 0.2,
+    detail: 0.6, horizonBlur: 0.9 },
+  fog: { color: '#9faebf', distanceScale: 5 }
+}, { duration: 3 });
+weather.setMode('storm'); // слой сгущается и темнеет; базовые настройки сохранены
+```
+
+Передайте `weather` в createSkySystem. Семь записей SKY_LOOK_PRESETS служат
+отправными точками; цвета, форма и смешивание доступны независимо от них.
+Студия позволяет редактировать всё это и включать автопереходы.
+
+
+### Многоуровневые облака
+
+```js
+const sky = createSkySystem({ scene, camera, engine, fog, lights: rig, weather,
+  night: { enabled: true },
+  clouds: { layers: [
+    { altitude: 550, thickness: 0.85, seed: 31, windMultiplier: 0.75 },
+    { altitude: 1350, thickness: 0.5, seed: 73, coverageMultiplier: 0.7,
+      opacityMultiplier: 0.7, windMultiplier: 1.1 },
+    { altitude: 2700, thickness: 0.18, seed: 109, coverageMultiplier: 0.45,
+      opacityMultiplier: 0.5, windMultiplier: 1.5 }
+  ] }
+});
+sky.setAtmosphere({clouds: {layerSpread: 1.5}}, {duration: 2});
+```

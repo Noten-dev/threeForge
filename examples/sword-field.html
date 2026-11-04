@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThreeForge — «Поле мечей»</title>
+<style>
+	html, body { width: 100%; height: 100%; margin: 0; }
+	body {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		overflow: hidden;
+		background: #05070d;
+		font-family: ui-monospace, Menlo, Consolas, monospace;
+	}
+	canvas { display: block; }
+	#note {
+		position: fixed;
+		top: 10px;
+		right: 12px;
+		z-index: 5;
+		padding: 4px 8px;
+		border: 1px solid rgba(255, 255, 255, 0.18);
+		border-radius: 4px;
+		background: rgba(8, 11, 20, 0.62);
+		color: #aeb8d6;
+		font-size: 11px;
+		letter-spacing: 0.3px;
+		pointer-events: none;
+	}
+</style>
+</head>
+<body>
+<div id="note">ThreeForge · ночное поле мечей · Gameplay Kit</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "threeforge": "/src/threeforge-v2_6_0.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import * as TF from 'threeforge';
+
+// ---------------------------------------------------------------- bootstrap
+const renderer = new THREE.WebGLRenderer({
+	antialias: false,
+	powerPreference: 'high-performance'
+});
+renderer.shadowMap.enabled = true;
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 5000);
+camera.position.set(0, 12, 30);
+
+// ---------------------------------------------------------------- свет: ночь
+const rig = TF.createLightRig({ scene, camera, moonShadow: true });
+rig.setTime(22.6);
+rig.cycle.autoAdvance = false;
+
+// Туман в цвет ночного горизонта (SunCycle.horizonNight).
+const fog = new TF.FogManager({ scene, waterLevel: 0 });
+fog.camera = camera;
+fog.sunCycle = rig.cycle;
+fog.uniforms.tfFogSunDir.value = rig.cycle.sunDirection; // живое направление луны/солнца
+fog.baseColor = new THREE.Color(0x0c1220);
+fog.setPreset('auto', true);
+
+// ---------------------------------------------------------------- движок
+const engine = new TF.Engine({ renderer, scene, camera });
+engine.addSystem(rig, -20);
+engine.addSystem(fog, -15);
+
+// ---------------------------------------------------------------- постобработка
+const post = new TF.PostPipeline({
+	renderer, scene, camera, fog,
+	bloom: { enabled: true, threshold: 1.05, intensity: 0.42 },
+	grade: { vignette: 0.34, saturation: 1.1, tint: 0xc9d2ff },
+	ao: { lights: { hemi: rig.hemi, sun: rig.sun, moon: rig.moon } }
+});
+post.attach(engine);
+
+// ---------------------------------------------------------------- мир
+const world = TF.createTerrainSystem({
+	scene, camera, engine, fog, lights: rig,
+	terrain: {
+		seed: 7,
+		amplitude: 46,
+		scale: 0.004,
+		octaves: 5,
+		ridgeMix: 0.32,
+		waterLevel: -6,
+		// F4: без явных весов цветы не сеются — палитра v2.7 их не содержит.
+		scatterWeights: { tree: 0.02, rock: 0.06, bush: 0.06, grass: 0.44, flower: 0.42 }
+	},
+	streamer: { chunkSize: 64, viewDistance: 5, workers: 2, budgetMs: 6 },
+	water: { size: 1100 },
+	details: {
+		types: {
+			flower: { density: 1.6, budget: 26000, emissive: 0x39325a }
+		}
+	}
+});
+
+// Фасад createTerrainSystem уже выставляет world.streamer (shot.mjs читает
+// world.streamer.stats). Явное присваивание не нужно, но контракт фиксируем:
+if (world.streamer === undefined || world.streamer === null) {
+	throw new Error('sword-field: createTerrainSystem не вернул streamer');
+}
+
+const sky = TF.createSkySystem({
+	scene, camera, engine, fog, lights: rig, post,
+	water: world.water,
+	sky: {
+		radius: 2400,
+		starDensity: 1.15,
+		starBrightness: 1.7,
+		starTwinkle: 0.5,
+		moonSizeDeg: 1.5,
+		moonBrightness: 1.8,
+		moonHalo: 0.12
+	},
+	clouds: {
+		coverage: 0.2,
+		opacity: 0.8,
+		brightness: 1.05,
+		colorBright: 0xa9b8d8,
+		colorDark: 0x2a3346
+	}
+});
+
+// ---------------------------------------------------------------- игрок
+const input = new TF.InputManager(renderer.domElement);
+const ctl = new TF.FirstPersonController({
+	camera, input,
+	groundFn: (x, z) => world.groundHeight(x, z),
+	speed: 5.2,
+	sprintSpeed: 9.0,
+	eyeHeight: 1.7,
+	jumpSpeed: 4.8
+});
+ctl.attach(engine);
+renderer.domElement.addEventListener('click', () => ctl.lock());
+
+// Точка обзора: wide — высокий сэмпл в кольце 36..84 м (вид на поле),
+// close — высокий сэмпл ближе к центру (крупный план вьюмодели).
+// Выбираем только сушу: берег/вода дали бы камеру под водой.
+const params = new URLSearchParams(location.search);
+const SHOT = params.get('shot') === '1';
+const camMode = params.get('cam') || 'wide';
+
+function findViewpoint(radii) {
+	let best = null;
+	for (let i = 0; i < 72; i++) {
+		const a = (i / 72) * Math.PI * 2;
+		for (const r of radii) {
+			const x = Math.cos(a) * r;
+			const z = Math.sin(a) * r;
+			const h = world.groundHeight(x, z);
+			if (h < world.waterLevel + 2.5) continue;
+			if (best === null || h > best.h) best = { x, z, h };
+		}
+	}
+	return best !== null ? best : { x: 0, z: 0, h: world.groundHeight(0, 0) };
+}
+
+const spawn = camMode === 'close'
+	? findViewpoint([10, 14, 18, 22])
+	: findViewpoint([36, 52, 68, 84]);
+ctl.teleport(spawn.x, spawn.h, spawn.z);
+ctl.yaw = Math.atan2(spawn.x, spawn.z);
+ctl.pitch = -0.05;
+
+// ---------------------------------------------------------------- вьюмодель
+const vm = new TF.ViewModel({ camera, swayAmp: 0.02, bobAmp: 0.014 });
+const fistMat = TF.createStylizedMaterial({ color: 0xffffff, steps: 3, rim: 0.3 });
+fistMat.vertexColors = true; // createFistGeometry красит кожу/манжету поэлементно
+const fist = new THREE.Mesh(TF.createFistGeometry(), fistMat);
+
+const bladeMat = TF.createStylizedMaterial({ color: 0xffffff, steps: 3, rim: 0.55 });
+bladeMat.vertexColors = true; // клинок/перекрестье/рукоять — свои цвета геометрии
+const sword = new THREE.Mesh(TF.createSwordGeometry({ bladeLength: 0.92 }), bladeMat);
+fist.add(sword);
+
+vm.add(fist, {
+	offset: { x: 0.3, y: -0.33, z: -0.62 },
+	rotation: { x: 0.18, y: -0.42, z: 0.12 }
+});
+vm.attach(engine); // строго после post.attach(engine)
+engine.addSystem({ update: dt => vm.update(dt, ctl) }, 50);
+
+// ---------------------------------------------------------------- поле мечей
+const giantMat = TF.createStylizedMaterial({
+	color: 0xffffff, steps: 3, rim: 0.42, emissive: 0x0b1220
+});
+giantMat.vertexColors = true;
+
+const swords = TF.scatterProps({
+	geometry: TF.createSwordGeometry({ bladeLength: 1.05, bladeWidth: 0.085 }),
+	material: giantMat,
+	count: 64,
+	seed: 5,
+	radius: 150,
+	chunkSize: 64,
+	// 3-й аргумент heightFn — масштаб инстанса (API.md, F3): поднимаем
+	// перекрестье над землёй, чтобы клинок был виден над поверхностью.
+	heightFn: (x, z, s) => world.groundHeight(x, z) + s * 0.62,
+	scale: [7, 15],
+	tiltMax: 0.24,
+	sink: 1.4,
+	baseRotation: [Math.PI, 0, 0]
+});
+scene.add(swords.group);
+
+// ---------------------------------------------------------------- парящие камни
+const floating = new TF.FloatingProps();
+const rockGeo = TF.createRockGeometry({ radius: 1, seed: 11, detail: 1 });
+const rockMat = TF.createStylizedMaterial({ color: 0xffffff, steps: 3, rim: 0.35, flatShading: true });
+rockMat.vertexColors = true;
+
+const rockSpots = [
+	{ x: -34, y: 36, z: -46, s: 5.5, phase: 0.0, rot: 0.008 },
+	{ x: 42, y: 28, z: -58, s: 3.6, phase: 1.7, rot: -0.012 },
+	{ x: -66, y: 44, z: 24, s: 4.4, phase: 3.1, rot: 0.006 },
+	{ x: 24, y: 52, z: 62, s: 2.8, phase: 4.6, rot: -0.009 }
+];
+for (const spot of rockSpots) {
+	const rock = new THREE.Mesh(rockGeo, rockMat);
+	rock.position.set(spot.x, spot.y, spot.z);
+	rock.scale.setScalar(spot.s);
+	rock.castShadow = true;
+	rock.receiveShadow = true;
+	scene.add(rock);
+	floating.add(rock, {
+		amp: 1.1 + spot.s * 0.08,
+		freq: 0.05 + spot.s * 0.003,
+		phase: spot.phase,
+		rotSpeed: spot.rot,
+		tilt: 0.02
+	});
+}
+floating.attach(engine);
+
+// ---------------------------------------------------------------- HUD
+const hud = new TF.Hud({
+	title: 'ИГРА',
+	hints: ['WASD — идти', 'Shift — бег', 'Space — прыжок', 'Клик — мышь']
+});
+if (SHOT) hud.setPrompt('');
+else hud.setPrompt('Клик — захват мыши');
+
+document.addEventListener('pointerlockchange', () => {
+	const locked = document.pointerLockElement === renderer.domElement;
+	hud.setPrompt(locked || SHOT ? '' : 'Клик — захват мыши');
+});
+
+// ---------------------------------------------------------------- resize
+addEventListener('resize', () => {
+	camera.aspect = innerWidth / innerHeight;
+	camera.updateProjectionMatrix();
+	renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------------------------------------------------------------- старт
+engine.start();
+
+// Контракт tools/dev/shot.mjs: __ready, затем __dbg.world.streamer.stats и stop().
+window.__dbg = { world, engine };
+window.__ready = true;
+</script>
+</body>
+</html>
