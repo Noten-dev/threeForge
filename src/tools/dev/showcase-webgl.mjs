@@ -1,0 +1,101 @@
+/** Сборка всех зон, навигация API и реальные действия лаборатории в WebGL. */
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { chromium } from 'playwright-core';
+import { createDevServer } from './serve.mjs';
+const out = process.env.SHOWCASE_OUTPUT || '/tmp/threeforge-showcase';
+await mkdir(out, { recursive: true });
+const server = createDevServer();
+await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+let browser;
+const errors = [];
+try {
+	browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox'] });
+	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+	page.on('pageerror', e => errors.push(e.message));
+	page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text()); });
+	const origin = `http://127.0.0.1:${server.address().port}`;
+	await page.goto(origin + '/examples/forge-showcase.html?shot=1&zone=lab&cam=wide&api=WaterSurface');
+	await page.waitForFunction(() => window.__showcase, null, { timeout: 120000 });
+	assert.deepEqual(await page.evaluate(() => window.__showcase.errors), []);
+	assert.equal(await page.evaluate(() => window.__ready), true);
+	await page.waitForFunction(() => window.__dbg.world.streamer.chunks.size > 8, null, { timeout: 120000 });
+	const result = await page.evaluate(async () => {
+		const app = window.__showcase, { world, engine, renderer, sky, TF } = app.context;
+		engine.stop();
+		const before = world.groundHeight(88, -98);
+		app.lab.actions['terrain-raise']();
+		const after = world.groundHeight(88, -98);
+		const collider = world.heightfield.height(88, -98);
+		app.lab.actions['terrain-reset']();
+		const reset = world.groundHeight(88, -98);
+		for (const preset of TF.getModelPresets()) app.lab.actions.model(preset.name);
+		app.lab.actions['sky-blend'](); app.lab.actions['cloud-streaks']();
+		app.lab.actions['swing']();
+		for (let i = 0; i < 6; i++) engine.frame(1 / 60);
+		if (!app.context.vm.visible) throw new Error("Взмах должен показывать вьюмодель");
+		app.lab.actions.reflection(); engine.frame(1 / 60); app.lab.actions.reflection();
+		app.lab.actions.refraction(); engine.frame(1 / 60); app.lab.actions.refraction();
+		app.lab.actions['cloud-style'](); engine.frame(1 / 60); app.lab.actions['cloud-style']();
+		engine.frame(1 / 60);
+		return { before, after, collider, reset, exports: app.catalog.exports.length, zones: app.zones.length,
+			gl: renderer.getContext().getError(), layers: sky.cloudLayers.length,
+			reflection: !!app.lab.water.planarReflection.texture, profile: engine.getProfile().length };
+	});
+	assert.ok(result.after > result.before + 1.5, JSON.stringify(result));
+	assert.ok(Math.abs(result.collider - result.after) < 1e-6, JSON.stringify(result));
+	assert.equal(result.before, result.reset);
+	assert.equal(result.exports, 200); assert.equal(result.zones, 6);
+	assert.equal(result.layers, 2); assert.equal(result.gl, 0); assert.ok(result.reflection); assert.ok(result.profile > 0);
+	await page.evaluate(() => { const { engine, vm } = window.__showcase.context; engine.frame(0.25); if (vm.visible) throw new Error('Вьюмодель должна скрываться после взмаха вне pointer lock'); });
+	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('WaterSurface');
+	await page.getByRole('listbox', { name: 'Экспорты API' }).selectOption('WaterSurface');
+	assert.equal(await page.locator('#api-explorer h3').textContent(), 'WaterSurface');
+	await page.screenshot({ path: `${out}/laboratory-api.png` });
+	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('no-such-api-xyz');
+	assert.equal(await page.locator('#api-explorer article').textContent(), '');
+	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('');
+	for (const [name, zone] of [['InstancedBatcher', 'core'], ['LightManager', 'lighting'], ['ParticleManager', 'weather'], ['PhysicsWorld', 'physics'], ['createModel', 'props'], ['WaterSurface', 'lab']]) {
+		await page.evaluate(({ name }) => { window.__showcase.show(name, true); window.__dbg.engine.frame(1 / 60); }, { name });
+		assert.equal(await page.evaluate(() => window.__currentZone), zone);
+	}
+	const combinations = await page.evaluate(() => {
+		const { engine, post, weather, rig, lights, TF, renderer } = window.__showcase.context;
+		post.setTAA({ enabled: true }); post.setGodRays(true);
+		for (const mode of ['rain', 'snow', 'storm', 'clear']) {
+			weather.setMode(mode, true); engine.frame(1 / 60);
+		}
+		for (const quality of ['low', 'high']) {
+			TF.applyShadowQuality(quality, { rig, lights }); engine.frame(1 / 60);
+		}
+		post.setTAA({ enabled: false }); post.setGodRays(false); engine.frame(1 / 60);
+		return renderer.getContext().getError();
+	});
+	assert.equal(combinations, 0);
+	await page.locator('[data-action="audio"]').click();
+	await page.waitForFunction(() => window.__showcase.context.audio.ctx?.state === 'running');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.evaluate(() => window.__dbg.engine.frame(1 / 60));
+	await page.screenshot({ path: `${out}/mobile-api.png` });
+	assert.ok(await page.locator('#api-explorer').evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+	await page.evaluate(() => { window.__dispose(); window.__dispose(); });
+	assert.deepEqual(errors, []);
+	// Обычный вход без shot/api тоже должен собрать весь мир и сохранить ходьбу.
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto(origin + '/');
+	await page.waitForFunction(() => window.__ready === true, null, { timeout: 120000 });
+	await page.waitForFunction(() => window.__dbg.world.streamer.chunks.size > 8, null, { timeout: 120000 });
+	assert.equal(await page.evaluate(() => window.__showcase.context.ctl.gravity), 14);
+	await page.evaluate(() => { window.__dbg.engine.stop(); window.__dbg.engine.frame(1 / 60); });
+	await page.screenshot({ path: `${out}/overview.png` });
+	assert.equal(await page.evaluate(() => window.__showcase.context.renderer.getContext().getError()), 0);
+	await page.evaluate(() => window.__dispose());
+	assert.deepEqual(errors, []);
+	console.log('Showcase WebGL OK:', result, `screenshots: ${out}`);
+} catch (error) {
+	console.error('Showcase browser errors:', [...new Set(errors)]);
+	throw error;
+} finally {
+	if (browser) await browser.close();
+	await new Promise(resolve => server.close(resolve));
+}

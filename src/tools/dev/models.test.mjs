@@ -329,7 +329,7 @@ test('createModelSchema: JSON-safe, заморожена, покрывает т�
 	const schema = createModelSchema();
 	const json = JSON.stringify(schema);
 	assert.ok(json.length > 1000);
-	assert.equal(schema.version, 1);
+	assert.equal(schema.version, 2);
 	for (const type of ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'plane', 'lathe', 'extrude', 'tube', 'tree', 'rock', 'bush', 'grass', 'flower', 'sword', 'fist']) {
 		assert.ok(schema.types[type] !== undefined, 'тип ' + type);
 	}
@@ -442,4 +442,45 @@ test('ревизия: дефолты типов совпадают со схем
 	const instance = new THREE.MeshStandardMaterial();
 	assert.throws(() => createModel({ materials: { m: instance }, parts: [{ material: 'm', color: 0xff0000 }] }), /color/);
 	instance.dispose();
+});
+
+test('components: вложенные ссылки, замена полей, repeat/mirror и неизменность рецепта', () => {
+	const recipe = { components: {
+		panel: { type: 'box', geometry: { width: 2 }, position: [9, 0, 0] },
+		module: { parts: [{ use: 'panel', name: 'panel', position: [1, 0, 0] }] }
+	}, parts: [{ use: 'module', name: 'module', position: [3, 0, 0], mirror: 'x', repeat: { count: 2, step: [0, 2, 0] } }] };
+	const saved = JSON.stringify(recipe);
+	assert.equal(validateModelRecipe(recipe).ok, true);
+	const model = createModel(recipe);
+	assert.equal(model.children.length, 4);
+	assert.equal(model.getObjectByName('module').getObjectByName('panel').getWorldPosition(new THREE.Vector3()).x, 4);
+	assert.equal(JSON.stringify(recipe), saved);
+	model.dispose(); model.dispose();
+});
+
+test('components: отсутствующие ссылки, циклы, ошибочные определения и лимит глубины', () => {
+	for (const recipe of [
+		{ parts: [{ use: 'missing' }] },
+		{ components: {}, parts: [{ use: 'missing' }] },
+		{ components: { a: { use: 'b' }, b: { parts: [{ use: 'a' }] } }, parts: [{ type: 'box' }] },
+		{ components: { a: { typo: true } }, parts: [{ use: 'a' }] },
+		{ components: { a: null }, parts: [{ type: 'box' }] },
+		{ components: { a: { parts: [] } }, parts: [{ use: 'a' }] }
+	]) {
+		assert.equal(validateModelRecipe(recipe).ok, false, JSON.stringify(recipe));
+		assert.throws(() => createModel(recipe));
+	}
+	assert.match(validateModelRecipe({ components: { wide: { parts: Array.from({ length: 10001 }, () => ({ type: 'box' })) } }, parts: [{ use: 'wide' }] }).errors.join(), /лимит/);
+	let part = { type: 'box' };
+	for (let i = 0; i < 70; i++) part = { parts: [part] };
+	assert.match(validateModelRecipe({ components: { deep: part }, parts: [{ use: 'deep' }] }).errors.join(), /лимит/);
+});
+
+test('components: внешние материалы сохраняют идентичность и владение', () => {
+	const material = new THREE.MeshStandardMaterial();
+	let disposed = 0; material.addEventListener('dispose', () => disposed++);
+	const model = createModel({ components: { a: { material } }, parts: [{ use: 'a' }, { use: 'a', position: [2, 0, 0] }] });
+	assert.equal(model.children[0].material, material);
+	assert.equal(model.children[1].material, material);
+	model.dispose(); assert.equal(disposed, 0); material.dispose();
 });

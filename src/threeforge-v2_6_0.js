@@ -1,5 +1,5 @@
 /**
- * ThreeForge Engine v2.6.0 + v2.7 Shadow Overhaul + v2.8 Gameplay Kit + v2.9 Horizon & Contact-AO & Day fix — единый ESM-модуль для three.js r186
+ * ThreeForge Engine v3.0.0 — единый ESM-модуль для three.js r186
  * (без внешних зависимостей).
  *
  * v2.7 (SH1..SH9): конфигурируемые каскады CSM 1–4 (setSunCascadeCount, splitLambda,
@@ -21,7 +21,7 @@
  * режим с CSM (moon.shadow.needsUpdate), build-standalone.
  *
  * Документация:
- *   API.md       — справочник (186 экспортов: 40 классов, 49 функций, GLSL-чанки, пресеты);
+ *   API.md / API.json — справочник 200 экспортов и примеры;
  *   QUICKSTART.md — подключение и рабочие примеры интеграции (8.5 — тени, 8.6 — Gameplay Kit);
  *   CHANGELOG.md — история исправлений (метки T/F/R/S/L/N/M/SH/GK).
  *
@@ -2707,7 +2707,11 @@ const LightManager = class extends EventDispatcher {
 		for (let i = 0; i < wants.length; i++) {
 			const s = wants[i];
 			const e = s.entry;
-			if (this.shadowBudget > 0 && granted >= this.shadowBudget) {
+			// Первая карта обязательна даже сверх бюджета: r186 использует
+			// shadow sampler для каждого castShadow-слота. Без карты подставляется
+			// обычная texture, что даёт GL_INVALID_OPERATION на освещённых мешах.
+			const uninitialized = s.light.shadow.map === null || s.light.shadow.map === undefined;
+			if (!uninitialized && this.shadowBudget > 0 && granted >= this.shadowBudget) {
 				s.light.shadow.needsUpdate = false;
 				continue;
 			}
@@ -13407,10 +13411,34 @@ const TF_MODEL_PRESETS = _tfDeepFreeze({
 			{ name: 'flame', type: 'cone', geometry: { radius: 0.24, height: 0.62, segments: 7 }, position: [0, 0.42, 0], material: 'flame', castShadow: false },
 			{ name: 'flameCore', type: 'cone', geometry: { radius: 0.13, height: 0.4, segments: 6 }, position: [0, 0.34, 0], material: 'core', castShadow: false }
 		]
+	},
+	rover: {
+		name: 'rover', anchor: 'base',
+		materials: { body: { color: 0xc78d39, metalness: 0.35 }, tire: { color: 0x252c35 }, metal: { color: 0x96b5c4, metalness: 0.7 }, lens: { color: 0x55ccff, emissive: 0x116699 } },
+		components: {
+			wheel: { parts: [
+				{ type: 'torus', geometry: { radius: 0.3, tube: 0.12 }, rotation: [0, Math.PI / 2, 0], material: 'tire' },
+				{ type: 'cylinder', geometry: { radius: 0.2, height: 0.25 }, rotation: [0, 0, Math.PI / 2], material: 'metal' }
+			] },
+			axle: { parts: [
+				{ type: 'cylinder', geometry: { radius: 0.07, height: 1.65 }, rotation: [0, 0, Math.PI / 2], material: 'metal' },
+				{ use: 'wheel', name: 'wheel', position: [0.85, 0, 0], mirror: 'x' }
+			] }
+		},
+		parts: [
+			{ name: 'chassis', type: 'box', geometry: { width: 1.3, height: 0.45, depth: 2, bevel: 0.09 }, position: [0, 0.7, 0], material: 'body' },
+			{ use: 'axle', name: 'axle', position: [0, 0.42, -0.7], repeat: { count: 3, step: [0, 0, 0.7] } },
+			{ name: 'mast', type: 'cylinder', geometry: { radius: 0.06, height: 0.9 }, position: [0, 1.3, -0.3], material: 'metal' },
+			{ name: 'head', position: [0, 1.8, -0.3], parts: [
+				{ type: 'box', geometry: { width: 0.65, height: 0.28, depth: 0.35, bevel: 0.04 }, material: 'body' },
+				{ type: 'sphere', geometry: { radius: 0.09 }, position: [0.18, 0, 0.18], mirror: 'x', material: 'lens' }
+			] }
+		]
 	}
 });
 
 const TF_MODEL_PRESET_INFO = _tfDeepFreeze({
+	rover: 'Шестиколёсный ровер: компоненты wheel → axle, repeat/mirror, поворотный узел head.',
 	house: 'Одноэтажный дом: стены, двускатная крыша (extrude), дверь, окна (mirror), труба.',
 	windmill: 'Мельница: башня (lathe), коническая крыша, группа лопастей "blades" (repeat circle) — вращайте blades.rotation.z.',
 	well: 'Колодец: каменная шахта, кольцо (torus), стойки (mirror), четырёхскатная крыша, ворот с ведром.',
@@ -13532,6 +13560,7 @@ function _tfModelPartPath(part, index, parentPath) {
 }
 
 function _tfModelBuildPart(part, path, ctx, inherited, index) {
+	if (part && part.use !== undefined) throw new Error(path + ".use: требуется библиотека components");
 	if (part === null || typeof part !== 'object' || Array.isArray(part)) {
 		throw new TypeError('createModel: ' + path + ' должен быть объектом');
 	}
@@ -13717,10 +13746,40 @@ function _tfModelSchemaTypes() {
 	return types;
 }
 
+// Раскрытие библиотеки деталей до валидации/сборки. Не мутирует рецепт и runtime-материалы.
+function _tfModelResolveComponents(recipe) {
+	if (!recipe || recipe.components === undefined) return recipe;
+	const library = recipe.components;
+	if (!library || typeof library !== 'object' || Array.isArray(library)) throw new Error('components: ожидается объект {имя: деталь}');
+	let count = 0;
+	const expand = (part, path, stack = [], depth = 0) => {
+		if (++count > 10000 || depth > 64) throw new Error(path + ': превышен лимит раскрытия компонентов (10000 узлов / 64 уровня)');
+		if (!part || typeof part !== 'object' || Array.isArray(part)) throw new Error(path + ': ожидается объект детали');
+		let result = { ...part };
+		if (part.use !== undefined) {
+			const name = part.use;
+			if (typeof name !== 'string' || !Object.hasOwn(library, name)) throw new Error(path + '.use: неизвестный компонент "' + String(name) + '"');
+			if (stack.includes(name)) throw new Error(path + '.use: цикл компонентов ' + [...stack, name].join(' → '));
+			result = { ...expand(library[name], 'components.' + name, [...stack, name], depth + 1), ...part };
+			delete result.use;
+		}
+		if (result.parts !== undefined && Array.isArray(result.parts)) {
+			result.parts = result.parts.map((child, i) => expand(child, path + '.parts[' + i + ']', stack, depth + 1));
+		}
+		return result;
+	};
+	// Проверяем также неиспользуемые определения: скрытых циклов в библиотеке нет.
+	const definitions = Object.fromEntries(Object.keys(library).map(name => [name, expand(library[name], 'components.' + name, [name])]));
+	const result = { ...recipe, components: definitions };
+	if (Array.isArray(recipe.parts)) result.parts = recipe.parts.map((part, i) => expand(part, 'parts[' + i + ']'));
+	return result;
+}
+
 const TF_MODEL_SCHEMA = _tfDeepFreeze({
-	version: 1,
+	version: 2,
 	usage: 'createModel(recipe) → THREE.Group. Рекомендуемый цикл агента: getModelPresets()/createModelSchema() → рецепт → validateModelRecipe(recipe) → createModel(recipe).',
 	root: {
+		components: 'object — библиотека именованных деталей; ссылки use, максимум 64 уровня / 10000 раскрытых узлов',
 		name: 'string — имя группы (по умолчанию "tfModel" или имя пресета)',
 		preset: 'string — имя пресета из TF_MODEL_PRESETS; остальные поля переопределяют его, materials сливается по именам',
 		type: 'string — тип одиночной модели (игнорируется при parts)',
@@ -13740,6 +13799,7 @@ const TF_MODEL_SCHEMA = _tfDeepFreeze({
 		sunShadow: 'boolean — CSM-патч для создаваемых материалов'
 	},
 	part: {
+		use: 'string — имя из components; поля детали заменяют поля определения целиком, трансформации не складываются',
 		name: 'string — имя узла для getObjectByName(); копии получают суффиксы _1..N (repeat) и _mirror[_ось] (mirror)',
 		type: 'string — тип геометрии (по умолчанию "box"); недопустим вместе с parts',
 		geometry: 'object — параметры типа (см. types)',
@@ -13766,8 +13826,8 @@ const TF_MODEL_SCHEMA = _tfDeepFreeze({
  */
 function createModelSchema() { return TF_MODEL_SCHEMA; }
 
-const TF_MODEL_ROOT_KEYS = ['name', 'preset', 'type', 'geometry', 'material', 'materials', 'color', 'parts', 'anchor', 'position', 'rotation', 'scale', 'castShadow', 'receiveShadow', 'merge', 'fog', 'sunShadow'];
-const TF_MODEL_PART_KEYS = ['name', 'type', 'geometry', 'material', 'color', 'parts', 'position', 'rotation', 'scale', 'mirror', 'repeat', 'castShadow', 'receiveShadow'];
+const TF_MODEL_ROOT_KEYS = ['components', 'name', 'preset', 'type', 'geometry', 'material', 'materials', 'color', 'parts', 'anchor', 'position', 'rotation', 'scale', 'castShadow', 'receiveShadow', 'merge', 'fog', 'sunShadow'];
+const TF_MODEL_PART_KEYS = ['use', 'name', 'type', 'geometry', 'material', 'color', 'parts', 'position', 'rotation', 'scale', 'mirror', 'repeat', 'castShadow', 'receiveShadow'];
 const TF_MODEL_REPEAT_KEYS = ['count', 'mode', 'step', 'rotateStep', 'axis', 'center', 'arc', 'orient'];
 
 function _tfValidateValue(spec, value, at, errors) {
@@ -13885,6 +13945,7 @@ function _tfValidatePart(part, path, palette, errors) {
 	for (const key of Object.keys(part)) {
 		if (!TF_MODEL_PART_KEYS.includes(key)) errors.push(path + ': неизвестное поле "' + key + '"');
 	}
+	if (part.use !== undefined) errors.push(path + '.use: требуется библиотека components с определением ' + String(part.use));
 	if (part.name !== undefined && typeof part.name !== 'string') errors.push(path + '.name: ожидается строка');
 	_tfValidateTransforms(part, path, errors);
 	_tfValidateShadowFlags(part, path, errors);
@@ -13928,11 +13989,16 @@ function validateModelRecipe(recipe) {
 		}
 		effective = _tfModelApplyPreset(recipe);
 	}
+	try { effective = _tfModelResolveComponents(effective); }
+	catch (error) { return { ok: false, errors: [error.message] }; }
 	const palette = (effective.materials !== null && typeof effective.materials === 'object' && !Array.isArray(effective.materials))
 		? effective.materials
 		: {};
 	for (const key of Object.keys(recipe)) {
 		if (!TF_MODEL_ROOT_KEYS.includes(key)) errors.push('неизвестное поле "' + key + '"');
+	}
+	if (effective.components) for (const [name, part] of Object.entries(effective.components)) {
+		_tfValidatePart(part, 'components.' + name, palette, errors);
 	}
 	if (effective.name !== undefined && typeof effective.name !== 'string') errors.push('name: ожидается строка');
 	if (effective.anchor !== undefined && !['origin', 'base', 'center'].includes(effective.anchor)) errors.push('anchor: "origin" | "base" | "center"');
@@ -13986,6 +14052,7 @@ function validateModelRecipe(recipe) {
  * @param {object} [options.materials] Палитра: имя → параметры MeshStandardMaterial или экземпляр; детали ссылаются через `material: 'имя'`.
  * @param {THREE.Material|object|string} [options.material] Общий материал деталей без собственного (экземпляр, параметры или имя палитры).
  * @param {number|string} [options.color] Быстрый цвет одиночной модели.
+ * @param {object} [options.components] Библиотека деталей {имя: деталь}; parts[].use ссылается на определение. Поля экземпляра заменяют поля определения целиком.
  * @param {object[]} [options.parts] Детали: {name, type, geometry, material, color, parts, position, rotation, scale, mirror, repeat, castShadow, receiveShadow}.
  * @param {'origin'|'base'|'center'} [options.anchor='origin'] Локальный pivot до корневой трансформации.
  * @param {number[]} [options.position] [x,y,z]; rotation — Euler XYZ в радианах; scale — число или [x,y,z].
@@ -13998,7 +14065,11 @@ function validateModelRecipe(recipe) {
  * dispose() освобождает собственные геометрии/материалы; переданные материалы и текстуры остаются у вызывающего.
  */
 function createModel(options = {}) {
-	const recipe = _tfModelApplyPreset(options);
+	const recipe = _tfModelResolveComponents(_tfModelApplyPreset(options));
+	if (recipe.components !== undefined) {
+		const check = validateModelRecipe(recipe);
+		if (!check.ok) throw new Error('createModel: ' + check.errors.join('; '));
+	}
 	const group = new Group();
 	group.name = recipe.name !== undefined ? recipe.name : 'tfModel';
 	const geometries = new Set(), materials = new Set();
@@ -14971,7 +15042,8 @@ const WaterSurface = class extends Mesh {
 	 *   clipBias=0.0, scene?, renderer? } — PlanarReflection (по умолчанию off).
 	 * @param {object|boolean} [options.refraction] { enabled=false, strength=0.02,
 	 *   underwaterTint=0x1a4a55, depthTexture?, post? } — depth-based поглощение
-	 *   по уже существующему sceneRT.depthTexture (без второго прохода сцены).
+	 *   из отдельного depth-prepass PostPipeline (refractionDepthRT). Внешняя
+	 *   depthTexture не должна принадлежать текущему framebuffer рендера воды.
 	 * Цвета: colorDeep, colorShallow, colorFoam, zenith, horizon.
 	 * Параметры: normalStrength, foamScale, opacity, specStrength, gloss,
 	 * skyGlow, foamThreshold, shoreRange, depthWrite, renderOrder, timeScale.
@@ -15200,7 +15272,7 @@ const WaterSurface = class extends Mesh {
 		return this;
 	}
 
-	/** Прямая привязка depth-текстуры (например, sceneRT.depthTexture). */
+	/** Глубина отдельного прохода; не texture текущего framebuffer. null отключает глубину. */
 	setDepthTexture(texture) {
 		if (this._refractionEnabled !== true) {
 			console.warn('ThreeForge: WaterSurface.setDepthTexture — refraction выключен');
@@ -15230,7 +15302,7 @@ const WaterSurface = class extends Mesh {
 		return this;
 	}
 
-	/** near/far и размер drawing-buffer — для линеаризации sceneRT.depthTexture. */
+	/** near/far и размер drawing-buffer — для линеаризации входной depth-текстуры. */
 	_refreshRefractionUniforms(camera, renderer) {
 		if (this._refractionEnabled !== true) return this;
 		const u = this.uniforms;

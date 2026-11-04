@@ -1,0 +1,18 @@
+#api-toggle { position: fixed; top: 14px; left: 16px; z-index: 32; padding: 9px 14px; color: #adf0de; background: #10242a; border: 1px solid #527a78; border-radius: 7px; cursor: pointer; font: 13px system-ui; }
+#api-explorer { position: fixed; top: 58px; left: 16px; z-index: 31; width: min(375px, calc(100vw - 32px)); max-height: calc(100vh - 140px); overflow: auto; box-sizing: border-box; padding: 18px; color: #d8e7e8; background: rgba(10, 24, 31, .94); border: 1px solid #3b575e; border-radius: 10px; font: 13px/1.55 system-ui; box-shadow: 0 12px 36px #0005; }
+#api-explorer[hidden] { display: none; }
+#api-explorer h2 { margin: 0; font-size: 21px; color: #f1faf7; }
+#api-explorer h3 { overflow-wrap: anywhere; color: #a5ebd2; font-size: 18px; margin: 15px 0 6px; }
+#api-explorer p { margin: 8px 0 12px; }
+#api-explorer input, #api-explorer select, #api-explorer button, #ui-panel select { box-sizing: border-box; width: 100%; padding: 7px; margin: 4px 0; color: #e2eeee; background: #17323b; border: 1px solid #4c6a75; border-radius: 5px; font: inherit; }
+#api-explorer select[size] { padding: 3px; }
+#api-explorer option { padding: 4px; }
+#api-explorer button, #api-explorer summary { cursor: pointer; }
+#api-explorer a { color: #9edccd; }
+#api-explorer code, #api-explorer pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.65 ui-monospace, monospace; }
+#api-explorer pre { padding: 10px; background: #091a21; border-radius: 5px; }
+#api-explorer details { margin-top: 12px; }
+#api-explorer summary { color: #a8d6e0; }
+#api-explorer :focus-visible, #api-toggle:focus-visible { outline: 2px solid #a5ebd2; outline-offset: 2px; }
+#ui-panel [data-section="lab"] button { margin: 3px; }
+@media (max-width: 760px) { #api-explorer { width: calc(100vw - 32px); background: #0a181f; max-height: calc(100vh - 170px); } }

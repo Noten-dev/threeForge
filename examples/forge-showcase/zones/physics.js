@@ -62,9 +62,7 @@ export function build(ctx) {
 			friction: 0.6
 		});
 
-		// RigidBody v2.6 не хранит ориентацию (боксы — AABB), но синхронизация
-		// меша ожидает поле quaternion — даём телу нейтральный кватернион.
-		body.quaternion = new THREE.Quaternion();
+		// Боксы — AABB: синхронизируем только позицию, ориентации у тела нет.
 
 		const mesh = new THREE.Mesh(
 			isSphere ? sphereGeometry : boxGeometry,
@@ -83,7 +81,6 @@ export function build(ctx) {
 		update: () => {
 			for (const pair of pairs) {
 				pair.mesh.position.copy(pair.body.position);
-				pair.mesh.quaternion.copy(pair.body.quaternion);
 			}
 		}
 	};

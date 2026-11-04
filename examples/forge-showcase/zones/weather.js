@@ -150,7 +150,7 @@ export function build(ctx) {
 
 	// ---------------------------------------------------------------- GPU-поле
 	const field = particles.createField({
-		mode: 'gpu-sprite',
+		mode: 'sprite',
 		additive: false,
 		color: new THREE.Color(0xcfe0ff),
 		opacity: 0.55,

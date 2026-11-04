@@ -54,6 +54,7 @@ scene.add(ground);
 // ---------------------------------------------------------------- модели
 // Задний ряд — пресеты; передний — примитивы и кастомный рецепт.
 const placements = [
+	{ preset: 'rover', position: [16, 0], rotY: -0.4 },
 	{ preset: 'house', position: [-18, 0], rotY: 0.35 },
 	{ preset: 'windmill', position: [-11, 0], rotY: -0.3 },
 	{ preset: 'tower', position: [-4.5, 0] },

@@ -3,7 +3,7 @@
  * Запуск: npm run showcase   (или node src/tools/dev/smoke-showcase.mjs)
  *
  * Проверяет:
- *  1. acorn-синтаксис entry и 5 модулей зон (sourceType: 'module');
+ *  1. acorn-синтаксис entry и 6 модулей зон (sourceType: 'module');
  *  2. статический import зон в Node: meta (id/label/spawn/description) + build();
  *  3. отсутствие запрещённых API: terrain.heightAt, setSunCascadeCount.
  *
@@ -19,7 +19,7 @@ import * as acorn from 'acorn';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../..');
 const entryPath = path.join(root, 'examples/forge-showcase.js');
-const ZONE_NAMES = ['core', 'lighting', 'weather', 'physics', 'props'];
+const ZONE_NAMES = ['core', 'lighting', 'weather', 'physics', 'props', 'lab'];
 const zonePaths = ZONE_NAMES.map(name => path.join(root, 'examples/forge-showcase/zones', name + '.js'));
 const FORBIDDEN = ['terrain.heightAt', 'setSunCascadeCount'];
 
@@ -48,6 +48,10 @@ function parseModule(file) {
 }
 
 const sources = new Map();
+for (const name of ['features', 'api-explorer']) {
+	const file = path.join(root, 'examples/forge-showcase', name + '.js');
+	sources.set(file, parseModule(file));
+}
 sources.set(entryPath, parseModule(entryPath));
 const lightingPath = path.join(root, 'examples/lighting-reference.js');
 sources.set(lightingPath, parseModule(lightingPath));

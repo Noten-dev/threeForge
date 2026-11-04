@@ -102,7 +102,7 @@ mill.dispose();
 
 ## 6. Пресеты
 
-`house`, `windmill`, `well`, `cart`, `character`, `torch`, `tower`, `campfire`.
+`house`, `windmill`, `well`, `cart`, `character`, `torch`, `tower`, `campfire`, `rover`.
 Все — чистые рецепты с палитрой и `anchor: 'base'`; демонстрируют иерархию,
 `mirror`, `repeat`, `lathe`/`extrude`/`torus`/`tube`.
 
@@ -184,3 +184,55 @@ createModel({ type: 'tube', anchor: 'base', material: { color: 0x8a8f98, metalne
 - `merge: true` уменьшает draw calls ценой имён деталей и раздельной анимации.
 - Для сотен одинаковых моделей в мире — не `createModel` в цикле, а одна
   геометрия (`create…Geometry` или merged-меш) + `scatterProps`/инстансинг.
+
+## 10. Компоненты сложных сборок (3.0)
+
+`components` — библиотека деталей на корне. `use` ссылается на определение;
+компоненты могут включать другие компоненты. Это обычные детали с прежними
+`parts`, материалами, трансформациями, `repeat` и `mirror`.
+
+```js
+const recipe = {
+  materials: { stone: { color: 0x8899aa } },
+  components: {
+    column: { type: 'cylinder', geometry: { radius: 0.15, height: 2 }, material: 'stone' },
+    arch: { parts: [
+      { use: 'column', position: [1, 1, 0], mirror: 'x' },
+      { type: 'box', geometry: { width: 2.4, height: 0.3, depth: 0.4 }, position: [0, 2.1, 0], material: 'stone' }
+    ] }
+  },
+  parts: [{ use: 'arch', name: 'arcade', repeat: { count: 5, step: [0, 0, 2] } }]
+};
+const check = validateModelRecipe(recipe);
+if (!check.ok) throw new Error(check.errors.join('\n'));
+const arcade = createModel(recipe);
+```
+
+Поля экземпляра **заменяют** одноимённые поля определения целиком: `geometry`
+и `parts` не сливаются, трансформации не складываются. Материалы берутся из общей
+корневой палитры. При переопределении пресета `components` заменяет библиотеку
+целиком; для точечной правки возьмите `getModelPreset('rover')`.
+
+Валидатор проверяет также неиспользуемые определения. Неизвестные ссылки,
+циклы и превышение лимита раскрытия (64 уровня / 10000 посещённых узлов)
+отклоняются до создания GPU-ресурсов. Схема рецептов имеет `version: 2`;
+старые рецепты остаются рабочими. Разные включения компонента создают независимые
+узлы/геометрии; для разделения геометрии используйте `repeat`/`mirror`.
+
+Пресет `rover` показывает цепочку wheel → axle → сборка, шесть колёс и отдельный
+узел `head`. Он доступен в селекторе лаборатории общей сцены и в галерее моделей.
+Дочерние имена повторяются внутри разных компонентов: ищите их от нужной группы,
+например `model.getObjectByName('axle_1').getObjectByName('wheel')`.
+
+## 11. Проверка JSON-рецепта из терминала
+
+```sh
+npm run model:inspect -- path/to/recipe.json
+npm run model:inspect -- --preset rover
+```
+
+Команда проверяет рецепт и собирает его без браузера, выводит JSON с bounds,
+размером, числом мешей, треугольников (со всеми копиями), уникальных геометрий и
+материалов, именами и дублями имён. При ошибке возвращает код 1. Ресурсы временной
+модели освобождаются; файл рецепта не изменяется. Число треугольников — оценка
+сложности, для оценки FPS нужна реальная WebGL-сцена.

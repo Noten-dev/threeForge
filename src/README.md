@@ -1,8 +1,8 @@
-# ThreeForge Engine — комплект для интеграции
+# ThreeForge Engine 3.0 — комплект для интеграции
 
 Игровой движок поверх **three.js r186**: единый ESM-файл без других зависимостей.
-Имя `threeforge-v2_6_0.js` историческое: package.json содержит v2.9.0,
-в рабочем коде также есть расширения v3.0 (см. API и CHANGELOG).
+Текущая версия — **3.0.0**. Имя `threeforge-v2_6_0.js` сохранено для совместимости импортов.
+Составные модели поддерживают библиотеку компонентов; см. [MODELS.md](MODELS.md).
 Процедурный мир «под ключ»: игровой цикл с фиксированным шагом, дневной цикл и CSM-тени,
 туман, погода, частицы (GPU/CPU), потоковый террейн с растительностью и водой, небо и облака,
 физика тел, ввод, звук, постобработка (SSAO/TAA/bloom/god-rays/FXAA), куллинг, LOD, инстансинг.
@@ -18,11 +18,13 @@
 
 | Файл | Назначение |
 |---|---|
-| [`threeforge-v2_6_0.js`](threeforge-v2_6_0.js) | Движок (~16 тыс. строк, включая доработки после исходной v2.6.0) |
-| [`API.md`](API.md) | Полный справочник: 200 экспортов — 42 класса (опции конструкторов, методы, события), 56 функций, GLSL-чанки, пресеты |
+| [`threeforge-v2_6_0.js`](threeforge-v2_6_0.js) | Движок (единый ESM-модуль с расширениями после исходной v2.6.0) |
+| [`AGENT_GUIDE.md`](AGENT_GUIDE.md) | Вход для агента: выбор API, типы, зависимости, жизненный цикл, примеры и управление общей сценой |
+| [`API.json`](API.json) | Проверяемый каталог 200 экспортов, сигнатур и фактических вызовов из демо (`docs:build` / `docs:check`) |
+| [`API.md`](API.md) | Справочник 200 экспортов: назначение, входы, методы, события, GLSL и пресеты |
 | [`MODELS.md`](MODELS.md) | Руководство по рецептам `createModel`: формат, палитры, иерархии, mirror/repeat, пресеты, цикл агента, чек-лист качества |
 | [`QUICKSTART.md`](QUICKSTART.md) | Руководство по интеграции: подключение, рабочий минимум, открытый мир, физика, ввод/звук, частицы, оптимизация, чек-лист ошибок |
-| [`CHANGELOG.md`](CHANGELOG.md) | История изменений v2.4 → v2.9 с метками фиксов (T/F/R/S/L/N/M/SH/GK) |
+| [`CHANGELOG.md`](CHANGELOG.md) | История изменений v2.4 → v3.0 с метками фиксов (T/F/R/S/L/N/M/SH/GK) |
 | [`../PLAN-fixes.md`](../PLAN-fixes.md) | План и статусы v2.9 (горизонт, contact-AO, дневной режим) + разбор причин |
 | [`tools/dev/`](tools/dev/) | Dev-стенд: GLSL-валидатор (`npm run shaders`), smoke-тесты (`npm run smoke`, `npm run shadow`, `npm run showcase`), headless-скриншоты демо (`npm run shot`) |
 
@@ -31,23 +33,28 @@
 Правила и команды — в [`../AGENTS.md`](../AGENTS.md),
 план и результаты аудита — в [`../AUDIT.md`](../AUDIT.md).
 
-1. Прочитать **QUICKSTART.md** — TL;DR и раздел «Подключение» (import map / npm).
+1. Прочитать **AGENT_GUIDE.md**, затем **QUICKSTART.md** — TL;DR и раздел «Подключение» (import map / npm).
 2. Поставить `three@0.186.0` (ровно r186 — модуль опирается на `THREE.Timer` и внутренние shadow-классы).
 3. Импортировать нужное из `threeforge-v2_6_0.js`; детали конкретных классов — в **API.md** (номера строк справочные; сигнатуры проверять в исходнике). Составные модели и пресеты описываются рецептами — формат, образцы и цикл агента в **MODELS.md**.
 4. Системы подключаются в `Engine` через `addSystem({ fixedUpdate?, update? }, priority)`; `PostPipeline` — через `attach(engine)`; `PhysicsWorld.step(dt)` оборачивается в `fixedUpdate`.
 
 ## Демо «Forge Showcase»
 
-Витрина-песочница: `examples/forge-showcase.html` + entry `examples/forge-showcase.js`, 6 зон —
-Hub и 5 тематических (`core`, `lighting`, `weather`, `physics`, `props`). Каждая зона — отдельный
+Витрина-песочница: `examples/forge-showcase.html` + entry `examples/forge-showcase.js`, общий мир с Hub и 6 тематическими зонами (`core`, `lighting`, `weather`, `physics`, `props`, `lab`). Каждая зона — отдельный
 модуль в `examples/forge-showcase/zones/` с `meta` (id/label/spawn/description) и `build(ctx)`.
 
+- Поиск всех экспортов API, входы/выходы/очистка и исходник примера прямо в сцене.
+  Прямой переход: `?api=WaterSurface`; лаборатория: `?zone=lab&shot=1&cam=wide`.
+- Лаборатория: кисть рельефа с коллайдером/splatmap, бассейн с отражением и глубиной,
+  атмосфера и слои облаков, все пресеты моделей, взмах и пространственный звук.
+- Доступ агента: `window.__showcase.find/show/catalog/context`; контракт описан в AGENT_GUIDE.
+- Полная браузерная проверка: `npm run test:showcase:webgl` (свой сервер, Chromium, кадры в `/tmp/threeforge-showcase`).
 - Запуск: `npm run serve` → открыть `/` (рут отдаёт `forge-showcase.html`;
   `sword-field.html` остаётся по прямому пути `/examples/sword-field.html`).
 - Витрина моделей и пресетов без террейна: `examples/models-gallery.html`
   (`?shot=1` — статичный кадр для headless-скриншотов); рецепты и цикл агента —
   в [MODELS.md](MODELS.md).
-- Smoke без браузера/WebGL: `npm run showcase` — acorn-синтаксис entry+зон, Node-import
+- Smoke без браузера/WebGL: `npm run showcase` — acorn-синтаксис entry+навигатор+зон, Node-import
   зон (`meta`/`build`), запрет `terrain.heightAt` и `setSunCascadeCount`.
 - Emissive-патч зоны `lighting` исправлен: объявления находятся вне `main()`,
   Fresnel получает нормаль параметром. Компиляция покрыта `npm run shaders`.

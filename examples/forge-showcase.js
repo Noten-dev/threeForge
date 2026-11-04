@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as TF from 'threeforge';
+import { createApiExplorer } from './forge-showcase/api-explorer.js';
 
 // ---------------------------------------------------------------- URL / shot
 const params = new URLSearchParams(location.search);
@@ -8,14 +9,16 @@ const CAM_PARAM = params.get('cam');
 const CAM_MODE = CAM_PARAM === 'wide' || CAM_PARAM === 'close' ? CAM_PARAM : null;
 const ZONE_PARAM = params.get('zone');
 
-// Реестр зон. Файлы пишутся отдельно и могут отсутствовать — import() ниже
-// ловится, отсутствующая зона просто выпадает из реестра.
+// Все зоны строятся в одной сцене. Ошибки импорта/сборки доступны
+// в __showcase.errors и не позволяют выставить __ready=true.
+const zoneErrors = [];
 const ZONE_MODULES = [
 	'./forge-showcase/zones/core.js',
 	'./forge-showcase/zones/lighting.js',
 	'./forge-showcase/zones/weather.js',
 	'./forge-showcase/zones/physics.js',
-	'./forge-showcase/zones/props.js'
+	'./forge-showcase/zones/props.js',
+	'./forge-showcase/zones/lab.js'
 ];
 
 // ---------------------------------------------------------------- renderer
@@ -48,7 +51,7 @@ fog.baseColor = new THREE.Color(0x0c1220);
 fog.setPreset('haze');
 
 // ---------------------------------------------------------------- движок
-const engine = new TF.Engine({ renderer, scene, camera });
+const engine = new TF.Engine({ renderer, scene, camera, profile: true });
 engine.addSystem(rig, -20);
 engine.addSystem(fog, -15);
 
@@ -80,6 +83,9 @@ weather.setMode('clear');
 // ---------------------------------------------------------------- террейн
 const world = TF.createTerrainSystem({
 	scene, camera, engine, physics, fog, lights: rig,
+	edits: { cellSize: 2 },
+	collision: { cellSize: 2 },
+	splatmap: { textureSize: 64 },
 	terrain: {
 		seed: 7,
 		amplitude: 46,
@@ -104,10 +110,11 @@ weather.setGround((x, z) => world.groundHeight(x, z));
 
 // ---------------------------------------------------------------- небо
 const sky = TF.createSkySystem({
-	scene, camera, engine, fog, lights: rig, post,
+	scene, camera, engine, fog, lights: rig, weather, post,
 	water: world.water,
-	sky: { radius: 2400 },
-	clouds: { coverage: 0.35 }
+	sky: { radius: 2400, atmosphere: { enabled: true, scatterIntensity: 0.3 }, moonPhase: { enabled: true } },
+	clouds: { coverage: 0.35, castShadows: true, streaks: { enabled: true, stretch: 1, detail: 1 },
+		layers: [{}, { altitude: 2500, seed: 17, coverageMultiplier: 0.4, opacityMultiplier: 0.45 }] }
 });
 
 // ---------------------------------------------------------------- световые слоты
@@ -146,11 +153,14 @@ ctl.attach(engine);
 if (!SHOT) renderer.domElement.addEventListener('click', () => ctl.lock());
 
 // ---------------------------------------------------------------- вьюмодель
-const vm = new TF.ViewModel({ camera, swayAmp: 0.02, bobAmp: 0.014 });
+const vm = new TF.ViewModel({ camera, visible: false, swayAmp: 0.02, bobAmp: 0.014 });
+// Вьюмодель рендерится в собственной сцене: свет основного мира сюда не попадает.
+vm.scene.add(new THREE.HemisphereLight(0xd7e5ff, 0x66515a, 2.5));
 
 const fistMat = TF.createStylizedMaterial({ color: 0xffffff, steps: 3, rim: 0.3 });
 fistMat.vertexColors = true;
 const fist = new THREE.Mesh(TF.createFistGeometry(), fistMat);
+fist.scale.setScalar(0.55);
 
 const bladeMat = TF.createStylizedMaterial({ color: 0xffffff, steps: 3, rim: 0.55 });
 bladeMat.vertexColors = true;
@@ -178,7 +188,7 @@ if (!SHOT) {
 // ---------------------------------------------------------------- HUD
 const hud = new TF.Hud({
 	title: 'FORGE SHOWCASE',
-	hints: ['WASD — идти', 'Shift — бег', 'Space — прыжок', '1 — Hub · 2-6 — зоны', 'Клик — захват мыши']
+	hints: ['WASD — идти', 'Shift — бег', 'Space — прыжок', '1 — Hub · 2-7 — зоны', 'Клик — захват мыши']
 });
 if (SHOT) hud.setPrompt('');
 else hud.setPrompt('Клик — захват мыши');
@@ -186,6 +196,7 @@ else hud.setPrompt('Клик — захват мыши');
 if (!SHOT) {
 	document.addEventListener('pointerlockchange', () => {
 		const locked = document.pointerLockElement === renderer.domElement;
+		vm.visible = locked;
 		hud.setPrompt(locked ? '' : 'Клик — захват мыши');
 	});
 }
@@ -298,6 +309,7 @@ function registerStat(get) {
 
 function teleport(x, z) {
 	ctl.teleport(x, world.groundHeight(x, z) + 1, z);
+	post.resetHistory();
 }
 
 function ground(x, z) {
@@ -326,15 +338,17 @@ async function loadZones() {
 		try {
 			const mod = await import(path);
 			if (mod === null || typeof mod !== 'object' || typeof mod.build !== 'function') {
-				console.warn('[forge-showcase] зона без build():', path);
+				zoneErrors.push({ zone: path, message: 'Нет build()' });
+				console.error('[forge-showcase] зона без build():', path);
 				return null;
 			}
 			const meta = normalizeMeta(mod.meta, path);
-			if (meta === null) return null;
+			if (meta === null) { zoneErrors.push({ zone: path, message: 'Неверные meta' }); return null; }
 			return { meta, build: mod.build, path, slot };
 		} catch (err) {
 			const reason = err !== null && err !== undefined ? (err.message || err) : err;
-			console.warn('[forge-showcase] зона не загружена:', path, reason);
+			zoneErrors.push({ zone: path, message: String(reason) });
+			console.error('[forge-showcase] зона не загружена:', path, reason);
 			return null;
 		}
 	}));
@@ -403,6 +417,7 @@ function findViewpoint(radii) {
 }
 
 function applySpawn(x, z) {
+	ctl.gravity = 14;
 	teleport(x, z);
 	ctl.yaw = Math.atan2(x, z);
 	ctl.pitch = -0.05;
@@ -707,16 +722,31 @@ for (const entry of zoneEntries) {
 
 // Зоны строятся после всех базовых секций: их addSection-ы идут следом.
 const zoneDisposers = [];
+const zoneApis = new Map();
 for (const entry of zoneEntries) {
 	try {
 		const api = await entry.build(ctx);
+		zoneApis.set(entry.meta.id, api);
 		if (api !== null && api !== undefined && typeof api.dispose === 'function') {
 			zoneDisposers.push(api.dispose.bind(api));
 		}
 	} catch (err) {
-		console.warn('[forge-showcase] build зоны «' + entry.meta.id + '»:', err);
+		zoneErrors.push({ zone: entry.meta.id, message: String(err.message || err) });
+		console.error('[forge-showcase] build зоны «' + entry.meta.id + '»:', err);
 	}
 }
+
+const explorer = await createApiExplorer({
+	goToZone(id) {
+		if (id === 'hub') goPanorama();
+		else {
+			const entry = zoneEntries.find(zone => zone.meta.id === id);
+			if (entry) applyShotZone(entry);
+		}
+		post.resetHistory();
+	},
+	zoneErrors
+});
 
 // ---------------------------------------------------------------- стартовая точка
 const initialZone = ZONE_PARAM !== null
@@ -743,7 +773,9 @@ if (initialZone !== null) {
 	goHub();
 }
 
-// ---------------------------------------------------------------- клавиши 1..6
+if (params.get('api')) explorer.show(params.get('api'), true);
+
+// ---------------------------------------------------------------- клавиши 1..7
 window.addEventListener('keydown', (event) => {
 	if (event.ctrlKey || event.metaKey || event.altKey) return;
 	const target = event.target;
@@ -751,7 +783,7 @@ window.addEventListener('keydown', (event) => {
 		const tag = target.tagName;
 		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable === true) return;
 	}
-	const match = /^(?:Digit|Numpad)([1-6])$/.exec(event.code);
+	const match = /^(?:Digit|Numpad)([1-7])$/.exec(event.code);
 	if (match === null) return;
 	event.preventDefault();
 	const index = Number(match[1]);
@@ -771,6 +803,7 @@ function disposeAll() {
 	if (disposed === true) return;
 	disposed = true;
 	try { engine.stop(); } catch { /* уже остановлен */ }
+	explorer.dispose();
 
 	// Зоны строились по порядку реестра — снимаем их в обратном порядке,
 	// чтобы зависимые от общих менеджеров объекты ушли первыми.
@@ -812,4 +845,13 @@ window.addEventListener('pagehide', disposeAll, { once: true });
 engine.start();
 
 window.__dbg = { world, engine, ctl, zone: () => window.__currentZone };
-window.__ready = true;
+window.__showcase = {
+	catalog: explorer.catalog,
+	find: explorer.find,
+	show: explorer.show,
+	zones: zoneEntries.map(entry => entry.meta),
+	errors: zoneErrors,
+	context: ctx,
+	lab: zoneApis.get('lab')
+};
+window.__ready = zoneErrors.length === 0;

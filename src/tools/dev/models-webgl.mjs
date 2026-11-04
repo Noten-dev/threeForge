@@ -33,6 +33,7 @@ try {
 		ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 		const fog = new TF.FogManager({ density: 0.002 });
 		const recipes = [
+			{ preset: 'rover', position: [0, 0, 2.8], scale: 0.8 },
 			{ type: 'rock', geometry: { radius: 1, detail: 2 }, position: [-2.5, 0, 0] },
 			{ type: 'bush', geometry: { radius: 0.7 }, position: [0, 0, -2] },
 			{ type: 'sword', scale: 1.6, position: [2.6, 0, 0], rotation: [0, -0.6, -0.15] },
@@ -62,7 +63,7 @@ try {
 		const chest = group.getObjectByName('rounded-chest');
 		return { count: group.children.length, chestParts: chest.children.length };
 	});
-	assert.deepEqual(gallery, { count: 7, chestParts: 3 });
+	assert.deepEqual(gallery, { count: 9, chestParts: 3 });
 	await page.locator('canvas').first().screenshot({ path: `${out}/showcase.png` });
 	await page.evaluate(() => window.__dispose());
 	assert.deepEqual(errors, []);

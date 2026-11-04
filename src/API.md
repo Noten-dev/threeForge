@@ -3,7 +3,7 @@
 Единый **ESM-модуль** для **three.js r186** (единственный импорт — `three`, других зависимостей нет).
 Файл: `threeforge-v2_6_0.js`. Все системы **опциональны**: подключайте только то, что нужно.
 
-**Экспортов: 200** — 42 класса, 56 функций, 45 GLSL-чанка, 57 констант/пресетов.
+**Экспортов: 200.** Актуальные сигнатуры всех экспортов и публичных методов — в [API.json](API.json), проверка синхронизации: `npm run docs:check`. Начните с [AGENT_GUIDE.md](AGENT_GUIDE.md): входы, выходы, жизненный цикл, исполняемые примеры.
 
 > **v2.7 Shadow Overhaul**: каскады 1–4 (`setSunCascadeCount`), тиры PCF и soft-режим
 > (`setShadowQuality`), пресеты (`applyShadowQuality`), лунные тени, бюджет обновлений
@@ -87,7 +87,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 | `TerrainStreamer` | чанки террейна | `update(dt)` (внутренний бюджет) |
 | `FogManager` | туман (пресеты, авто, погода) | `update(dt)` |
 | `WeatherManager` | погода: осадки, ветер, молнии | `update(dt)` |
-| `ParticleManager` | частицы (GPU/CPU) | `update(dt, camera)` |
+| `ParticleManager` | частицы (GPU/CPU) | `fixedUpdate(h)` + `update(dt, alpha, engine)` |
 | `SceneCuller` / `OcclusionCuller` | отсечение невидимого | `update(dt)` |
 | `PostPipeline` | постобработка | `attach(engine)` — сама ставит `renderOverride` |
 
@@ -116,9 +116,9 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 
 *extends `EventDispatcher`; строка 36*
 
-Игровой цикл с фиксированным шагом физики: `fixedUpdate(h)` систем вызывается строго `fixedTimeStep` раз в секунду (аккумулятор, защита от «спирали смерти» — `maxSubSteps`, `maxFrameDelta`), `update(dt, alpha)` — каждый кадр; `alpha` — доля аккумулятора для интерполяции рендера. Работает через `renderer.setAnimationLoop` (если renderer задан) или rAF.
+Игровой цикл с фиксированным шагом физики: `fixedUpdate(h)` систем вызывается с шагом `fixedTimeStep` секунд (аккумулятор, защита от «спирали смерти» — `maxSubSteps`, `maxFrameDelta`), `update(dt, alpha)` — каждый кадр; `alpha` — доля аккумулятора для интерполяции рендера. Работает через `renderer.setAnimationLoop` (если renderer задан) или rAF.
 
-**`new Engine(options)`**
+**`new Engine(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
@@ -136,16 +136,16 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 
 | Сигнатура | Описание |
 |---|---|
-| `addSystem(system, priority = 0)` |  |
-| `removeSystem(system)` |  |
-| `start()` |  |
-| `stop()` |  |
-| `pause()` |  |
-| `resume()` |  |
+| `addSystem(system, priority = 0)` | Регистрирует объект с fixedUpdate(h, engine) и/или update(dt, alpha, engine); priority — число, меньшие выполняются раньше. Возвращает engine (this). Не регистрируйте фасады повторно. |
+| `removeSystem(system)` | Удаляет регистрацию переданного system по идентичности; dispose у системы не вызывает. |
+| `start()` | Запускает цикл renderer.setAnimationLoop/rAF; повторный запуск безопасен. |
+| `stop()` | Останавливает автоматические кадры, сохраняя системы и ресурсы. |
+| `pause()` | Приостанавливает симуляцию; автоматический цикл остаётся зарегистрирован. |
+| `resume()` | Возобновляет симуляцию и обновляет таймер. |
 | `step(h = this.fixedTimeStep)` | Ручной одиночный шаг (отладка, тесты, покадровая запись). |
 | `frame(dt)` | Один кадр с ЯВНОЙ дельтой времени. |
 | `getProfile()` | снимок профиля систем, отсортированный по суммарной стоимости. |
-| `resetProfile()` |  |
+| `resetProfile()` | Очищает накопленные per-system тайминги (для profile: true). |
 | `dispose()` | Остановка цикла + освобождение всех ссылок. |
 
 *Приватные (`_…`, не часть публичного контракта): 4 — `_tick`, `_simulate`, `_frame`, `_profRun`*
@@ -162,33 +162,33 @@ InstancedBatcher — пул инстансов поверх THREE.InstancedMesh 
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `pageSize` | `16384` | — |
-| `parent` | `null` | — |
-| `bounds` | `'grow'` | — |
-| `useColor` | `false` | — |
+| `pageSize` | `16384` | number: положительное целое, максимум инстансов в одной GPU-странице. |
+| `parent` | `null` | THREE.Object3D или null: куда автоматически добавлять созданные меши. |
+| `bounds` | `'grow'` |'grow' расширяет bounds при добавлении/движении; 'none' отключает frustum culling страниц. |
+| `useColor` | `false` | boolean: выделять instanceColor и разрешить индивидуальные цвета инстансов. |
 | `castShadow` | `false` | 'grow' \| 'none' |
-| `receiveShadow` | `false` | — |
-| `frustumCulled` | `true` | — |
-| `geometry` | — | — |
-| `material` | — | — |
+| `receiveShadow` | `false` | boolean: меши принимают тени источников. |
+| `frustumCulled` | `true` | boolean: разрешить отсечение мешей страниц камерой. |
+| `geometry` | — | THREE.BufferGeometry, обязательная геометрия инстансов; владелец — вызывающий. |
+| `material` | — | THREE.Material, материал рендера; должен соответствовать геометрии и её атрибутам. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `add(matrix, color = null)` |  |
-| `setMatrix(handle, matrix, growBounds = true)` |  |
-| `setTransform(handle, position, quaternion = null, scale = null)` |  |
-| `setColor(handle, color)` |  |
-| `getMatrix(handle, out)` |  |
+| `add(matrix, color = null)` | matrix: THREE.Matrix4 локально относительно parent; color: ColorRepresentation или null. Возвращает стабильный handle; после изменений вызовите flush(). |
+| `setMatrix(handle, matrix, growBounds = true)` | handle от add(), matrix: Matrix4; growBounds=true расширяет bounds страницы. Возвращает this; нужен flush(). |
+| `setTransform(handle, position, quaternion = null, scale = null)` | handle от add(); position/scale: Vector3, quaternion: Quaternion. null означает единичные поворот/масштаб. Нужен flush(). |
+| `setColor(handle, color)` | Задаёт ColorRepresentation для handle; работает при useColor: true. После изменений нужен flush(). |
+| `getMatrix(handle, out)` | Записывает матрицу инстанса в переданный THREE.Matrix4 out и возвращает out; невалидный handle даёт identity. |
 | `remove(handle)` | Занятые слоты остаются плотными [0, used) — free-list не нужен. |
 | `flush()` | Загружает на GPU только изменённые диапазоны матриц/цвета. |
 | `computeBounds()` | Вызывать периодически, если инстансы двигаются (grow-only границы только растут). |
 | `clear()` | Мгновенно удалить все инстансы (страницы и GPU-буферы сохраняются). |
-| `get capacity()` |  |
-| `get pageCount()` |  |
-| `forEachInstance(callback)` |  |
-| `dispose()` |  |
+| `get capacity()` | Суммарная выделенная вместимость страниц, число слотов (не число живых инстансов). |
+| `get pageCount()` | Число выделенных InstancedMesh-страниц. |
+| `forEachInstance(callback)` | Для каждого инстанса вызывает callback(matrix: Matrix4, pageIndex: number, slot: number). matrix — переиспользуемый scratch; для хранения клонируйте. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 5 — `_allocatePage`, `_validHandle`, `_markDirty`, `_markColorDirty`, `_growBounds`*
 
@@ -204,10 +204,10 @@ P5: скретч вместо matrixWorld.clone()
 
 | Сигнатура | Описание |
 |---|---|
-| `computeBoundingSphere()` |  |
-| `setBoundingSphereFromWorldBox(box)` |  |
-| `intersectsFrustum(frustum)` |  |
-| `copy(source, recursive)` |  |
+| `computeBoundingSphere()` | Пересчитывает boundingSphere по геометрии потомков; вызовите после изменений трансформаций. Возвращает this. |
+| `setBoundingSphereFromWorldBox(box)` | box: THREE.Box3 в мировых координатах; обновляет сферу группы. Возвращает this. |
+| `intersectsFrustum(frustum)` | frustum: THREE.Frustum; возвращает boolean пересечения с мировой сферой группы (без сферы — true). |
+| `copy(source, recursive)` | Копирует настройки из экземпляра того же класса; recursive управляет копированием дочерних Object3D. Возвращает this. |
 
 ---
 
@@ -227,9 +227,9 @@ SunLight — солнце: параллельные лучи, направлен
 
 | Сигнатура | Описание |
 |---|---|
-| `dispose()` |  |
-| `copy(source, recursive)` |  |
-| `toJSON(meta)` |  |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
+| `copy(source, recursive)` | Копирует настройки из экземпляра того же класса; recursive управляет копированием дочерних Object3D. Возвращает this. |
+| `toJSON(meta)` | Сериализует объект в JSON-структуру three.js; meta — необязательный кэш ресурсов сериализации. |
 
 ### SunLightShadow
 
@@ -251,13 +251,13 @@ SunLight — солнце: параллельные лучи, направлен
 | Сигнатура | Описание |
 |---|---|
 | `setCascadeCount(n)` | Число каскадов 1..4 (пересоздаёт камеры/атлас; карта будет пересобрана). |
-| `getCascadeCount()` |  |
+| `getCascadeCount()` | Возвращает число каскадов этой тени (1..4). |
 | `setSplitLambda(x)` | Схема сплитов: 0 = логарифмическая, 1 = равномерная (дефолт 0.5). |
 | `setCascadeFade(f)` | Доля глубины каскада, растворяющаяся в следующем (0.02..0.9). |
 | `setCascadeTiles(tiles)` | Веса каскадов в атласе ([2,1,1,1] — ближний вдвое детальнее); null = по 1. |
-| `getCamera(cascadeIndex = 0)` |  |
-| `getMatrix(cascadeIndex = 0)` |  |
-| `getFrustum(cascadeIndex = 0)` |  |
+| `getCamera(cascadeIndex = 0)` | Возвращает камеру каскада по целому индексу от 0; используйте индекс меньше getCascadeCount(). |
+| `getMatrix(cascadeIndex = 0)` | Возвращает матрицу тени каскада по индексу от 0; это живой объект Matrix4. |
+| `getFrustum(cascadeIndex = 0)` | Возвращает frustum каскада по индексу от 0; используется рендерером для отсечения. |
 | `updateMatrices(light, viewCamera)` | viewCamera — камера, которой рендерится сцена (срезы её frustum'а). |
 | `copy(source, recursive)` | Переносит в т.ч. splitLambda/cascadeFade/cascadeTiles/число каскадов. |
 | `toJSON()` | + cascades, splitLambda, cascadeFade, cascadeTiles. |
@@ -269,30 +269,30 @@ SunLight — солнце: параллельные лучи, направлен
 
 PointLight — точечный источник. ИСПРАВЛЕНО/ДОРАБОТАНО (L2): прежняя версия была заглушкой без shadow, без power и без copy/toJSON/dispose, а комментарий запрещал castShadow («PointLightShadow в бандл не вошёл»). В реальном three r186 (import из 'three') PointLightShadow ЕСТЬ, а WebGLShadowMap.render() для light.isPointLight рендерит куб-карту (6 граней, WebGLCubeRenderTarget) и сам выставляет camera.far = light.distance || camera.far. Поэтому тени точечных источников доступны «из коробки»; по-прежнему opt-in (castShadow = false по умолчанию — куб-тени дороги). Контракт WebGLLights для…
 
-**`new PointLight(options)`**
+**`new PointLight(color, intensity, distance = 0, decay = 2, options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `shadowMapSize` | `512` | — |
-| `shadowBias` | `0.005` | — |
-| `shadowNormalBias` | `0.02` | — |
-| `shadowRadius` | `2` | — |
-| `priority` | `1` | Поле для LightManager (не влияет на рендерер напрямую): |
+| `shadowMapSize` | `512` | number: размер стороны shadow map в пикселях; для point — размер грани. |
+| `shadowBias` | `0.005` | number: смещение сравнения глубины для борьбы с shadow acne; подбирается под масштаб сцены. |
+| `shadowNormalBias` | `0.02` | number: смещение точки вдоль нормали, мировые единицы. |
+| `shadowRadius` | `2` | number: радиус фильтрации тени; эффект зависит от режима теней. |
+| `priority` | `1` | number: приоритет источника при отборе LightManager; напрямую на рендерер не влияет. |
 | `castShadow` | `false` | Куб-тени: 6 граней |
-| `shadowNear` | — | — |
-| `shadowFar` | — | — |
+| `shadowNear` | — | number > 0: ближняя плоскость теневой камеры. |
+| `shadowFar` | — | number > shadowNear: дальняя плоскость теневой камеры. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `get power()` | Световой поток в люменах (изотропный источник: |
-| `power(p)` |  |
+| `get power()` | Световой поток в люменах: power = 4π × intensity (intensity в канделах). |
+| `power(p)` | Setter: p — световой поток; пересчитывает intensity = p / (4π). |
 | `enableShadow(mapSize = 512, o = {})` | Включить куб-тени и настроить качество. |
-| `disableShadow()` |  |
-| `dispose()` |  |
-| `copy(source, recursive)` |  |
-| `toJSON(meta)` |  |
+| `disableShadow()` | Выключает castShadow. Возвращает this. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
+| `copy(source, recursive)` | Копирует настройки из экземпляра того же класса; recursive управляет копированием дочерних Object3D. Возвращает this. |
+| `toJSON(meta)` | Сериализует объект в JSON-структуру three.js; meta — необязательный кэш ресурсов сериализации. |
 
 ### SunCycle
 
@@ -300,23 +300,23 @@ PointLight — точечный источник. ИСПРАВЛЕНО/ДОРА�
 
 SunCycle — директор времени суток. Считает положение/палитру солнца, луны и неба для часа time ∈ [0..24) и записывает результат в связанные цели (всё опционально, null = не трогать): sun (SunLight), hemi (HemisphereLight), moon (DirectionalLight; v2.7 — опционально с тенями), fogColor (общий Color тумана/фона/горизонта), skyUniforms, waterUniforms. v2.7: вместо булева порога — ПЛАВНЫЕ shadow.intensity солнца и луны по высоте светила (поля shadowFactor/moonShadowFactor): ночью застывшая карта заката больше не сэмплируется (интенсивность 0), рассвет/закат без щелчка; shadow-проход по-прежнему выключается (экономия без рекомпиляции программ). sunDirection/moonDirection/sunColor — ЖИВЫЕ объекты: можно отдавать их напрямую в value униформ (uSunDir.value =…
 
-**`new SunCycle(options)`**
+**`new SunCycle(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `time` | `10.0` | — |
+| `time` | `10.0` | number: начальное время суток в часах [0,24). |
 | `hoursPerSecond` | `0.1` | часы [0..24) |
 | `autoAdvance` | `true` | сутки = 240 с |
-| `maxElevationDeg` | `62` | — |
-| `sunDistance` | `1000` | — |
-| `sunIntensityMax` | `3.3` | — |
-| `moonIntensityMax` | `0.25` | — |
-| `sun` | `null` | — |
-| `hemi` | `null` | — |
-| `moon` | `null` | — |
-| `fogColor` | `null` | — |
-| `skyUniforms` | `null` | — |
-| `waterUniforms` | `null` | — |
+| `maxElevationDeg` | `62` | number: максимальная высота солнца, градусы. |
+| `sunDistance` | `1000` | number: расстояние виртуального солнца от центра сцены, мировые единицы. |
+| `sunIntensityMax` | `3.3` | number: пиковая дневная intensity солнца. |
+| `moonIntensityMax` | `0.25` | number: пиковая ночная intensity луны. |
+| `sun` | `null` | SunLight или совместимый направленный источник: солнце, чьи положение/цвет/intensity обновляются. |
+| `hemi` | `null` | THREE.HemisphereLight: заполняющий свет неба/земли. |
+| `moon` | `null` | направленный источник: луна; может быть null. |
+| `fogColor` | `null` | THREE.Color или null: цвет, который цикл обновляет по времени суток. |
+| `skyUniforms` | `null` | object или null: общие uniforms неба; предпочтительно связывать через createSkySystem. |
+| `waterUniforms` | `null` | object или null: uniforms воды; предпочтительно water.bindSunCycle(cycle). |
 | `moonPhase` | `null` | Фиксированная фаза луны `0..1` (`0`/`1` — новолуние, `0.5` — полнолуние). `null` — фаза считается из `moonPeriod`. |
 | `moonPeriod` | `29.53` | Период смены фаз луны, сутки (> 0). |
 | `lights` | — | часть 1.6: LightManager (или любой объект с setDayFactor) |
@@ -327,10 +327,10 @@ SunCycle — директор времени суток. Считает поло
 
 | Сигнатура | Описание |
 |---|---|
-| `setTime(hours)` |  |
-| `get timeString()` |  |
-| `update(dt)` |  |
-| `bindLightManager(lights)` | Привязать LightManager (часть 1.6): |
+| `setTime(hours)` | hours: число часов; нормализует в [0,24) и немедленно применяет свет/небо. Возвращает this. |
+| `get timeString()` | Строка текущего времени HH:MM. |
+| `update(dt)` | dt: секунды; продвигает часы при autoAdvance и обновляет связанные свет/небо. |
+| `bindLightManager(lights)` | lights: LightManager; синхронизирует его dayFactor со временем суток. |
 
 *Приватные (`_…`, не часть публичного контракта): 2 — `_compute`, `_apply`*
 
@@ -405,6 +405,10 @@ SunCycle — директор времени суток. Считает поло
 
 ---
 
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `dispose()` | Освобождает геометрию и материалы вспомогательной визуализации каскадов. |
+
 ## Часть 1.55: гигиена шейдерных патчей
 
 > ThreeForge Engine — часть 1.55: гигиена шейдерных патчей (onBeforeCompile) Все патчи движка (тени, туман, дизер LOD, emissive) вшиваются через material.onBeforeCompile и КОМПОНИРУЮТСЯ в цепочку. Проблема: three.js берёт ключ кэша программ из `material.customProgramCacheKey()`, а по умолчанию это `onBeforeCompile.toString()` — текст ВНЕШНЕЙ функции цепочки. Он одинаков для всех материалов с одним и тем же последним патчем, независимо от того, что внутри цепочки: материал A: fog → dither key = text(ditherWrapper) материал B: sunShadow → dither key = text(ditherWrapper) ← ТОТ ЖЕ КЛЮЧ three переиспользует программу A для материала B — у B молча пропадают каскадные тени (или у A — туман). Ошибка…
@@ -471,6 +475,16 @@ canvas.onclick = () => ctl.lock();
 `bobPhase`, `bobOffset` (их читает вьюмодель). Методы: `teleport(x, y?, z)`, `lock()/unlock()`,
 `groundHeightAt(x, z)`, `attach(engine)/detach()`, `update(dt)`.
 
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `attach(engine, priority)` | Регистрирует update-систему; Engine обязателен, priority по умолчанию -10. Возвращает this. |
+| `detach(engine)` | Снимает свою систему с переданного/сохранённого Engine; не освобождает input/camera. |
+| `lock()` | Вызывает input.lockPointer(); нужен жест пользователя. Возвращает this. |
+| `unlock()` | Освобождает pointer lock через InputManager. |
+| `groundHeightAt(x, z)` | x/z: мировые координаты; возвращает groundFn(x,z) или 0, если callback не задан. |
+| `teleport(x, y, z)` | Задаёт feet в мировых координатах; y=null/undefined берёт groundHeightAt(x,z). Обнуляет velocity. Высота камеры = feet.y + eyeHeight. |
+| `update(dt)` | dt: секунды; читает input, двигает feet/velocity и камеру. Не дублируйте после attach(). |
+
 ### ViewModel
 
 Оружие/руки от первого лица: отдельная сцена, рисуется ПОСЛЕ основной **в тот же render
@@ -489,6 +503,15 @@ engine.addSystem({ update: dt => vm.update(dt, ctl) }, 50); // sway/bob от к�
 
 Методы: `add(object, {offset, rotation, sway, bob}) → holder`, `remove(obj)`, `clear()`,
 `attach/detach`, `update(dt, source?)`, `renderPass(renderer, camera)` (вручную не нужен).
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `add(object, options = {})` | object: Object3D; options.offset/rotation: {x,y,z}, sway/bob: множители. Возвращает holder: Group или null. |
+| `remove(object)` | Принимает исходный предмет или holder; возвращает boolean удаления. GPU-ресурсы остаются у владельца. |
+| `clear()` | Убирает все holder из сцены вьюмодели; не освобождает геометрии/материалы. Возвращает this. |
+| `attach(engine)` | Встраивает renderPass в post.scenePassHook либо engine.renderOverride. Вызывать после post.attach; update всё равно регистрирует вызывающий. |
+| `detach()` | Восстанавливает предыдущий render hook; возвращает this. |
+| `renderPass(renderer, camera)` | Рендерит предметы в текущий render target. При attach вызывается автоматически. |
 
 ### scatterProps(options)
 
@@ -513,6 +536,15 @@ scene.add(swords.group);
 
 Парящие острова/камни: `add(object, {amp, freq, phase, rotSpeed, tilt})`, `remove`, `clear`,
 `update(dt)`; `attach(engine)` (priority -5). Bob по sin, медленное вращение и наклон.
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `add(object, options = {})` | object: Object3D; amp: мировые единицы (0.5), freq: Гц (0.06), phase: радианы, rotSpeed: рад/с, tilt: радианы. Возвращает запись с исходной позицией/вращением. |
+| `remove(object)` | Исключает объект из анимации; boolean. Не удаляет Object3D из сцены. |
+| `clear()` | Забывает все записи анимации без удаления объектов сцены. Возвращает this. |
+| `update(dt)` | dt: секунды; вычисляет высоту, поворот Y и наклон относительно сохранённых base/baseRot. |
+| `attach(engine, priority)` | Регистрирует update, priority по умолчанию -5. Не вызывайте addSystem дополнительно. |
+| `detach()` | Снимает свою update-систему; объекты сцены остаются. |
 
 ### Stylized-материалы
 
@@ -586,6 +618,13 @@ scene.add(swords.group);
 материал с оригиналом. Детали остаются отдельными мешами для анимации, кроме
 `merge: true`. Для массового размещения одной геометрии используйте `scatterProps`.
 
+**Компоненты (3.0):** корневое `components: {имя: деталь}` задаёт библиотеку,
+`parts[].use: 'имя'` включает её элемент, в том числе вложенный. Поля экземпляра
+заменяют поля определения целиком. Циклы/неизвестные ссылки и некорректные
+неиспользуемые определения отклоняются. Лимит раскрытия: 64 уровня / 10000
+посещённых узлов. Схема рецепта v2, старые рецепты совместимы.
+Пример — `getModelPreset('rover')`; подробности и CLI `model:inspect` — [MODELS.md](MODELS.md).
+
 ### Инструменты рецепта (агентский цикл)
 
 | Экспорт | Назначение |
@@ -620,6 +659,13 @@ hud.setCrosshair(true); hud.dispose();
 
 В headless-среде (`document === undefined`) `hud.available === false`, все методы безопасны.
 
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `setHints(hints, title)` | hints: string[], title: строка (по умолчанию ИГРА); заменяет нижнюю строку подсказок. |
+| `setPrompt(text)` | text: строка; пустая строка/null/undefined скрывает центральную подсказку. |
+| `setCrosshair(on)` | on: boolean; true показывает прицел. |
+| `dispose()` | Удаляет созданный DOM; не очищает контейнер пользователя. |
+
 ### PostPipeline grade (GK9)
 
 Финальный пасс: `grade: { vignette: 0..1, saturation, tint }` (конструктор или
@@ -639,16 +685,16 @@ RT (его занимает `ViewModel`; при ручной установке 
 
 DirectionalLight — направленный свет (солнце вне CSM, луна, прожекторы «из бесконечности», вспышки молний). Направление = position → target. Надстройка над THREE.DirectionalLight: - разумные дефолты теней (bias/normalBias/radius/mapSize); - fitShadowCamera(target) — подгонка орто-фрустума под объект/Box3 (+ снап на тексельную сетку: тени не «кипят» при движении света); - followCamera(camera) — свет «едет» вместе с камерой (бесконечные миры: теневая карта покрывает только окрестность игрока). ВАЖНО: three читает light.target.matrixWorld (WebGLLights.setupView и LightShadow.updateMatrices).…
 
-**`new DirectionalLight(options)`**
+**`new DirectionalLight(color, intensity, options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `shadowMapSize` | `1024` | — |
-| `shadowBias` | `-0.0005` | — |
-| `shadowNormalBias` | `0.02` | — |
-| `shadowRadius` | `1.5` | — |
-| `castShadow` | `false` | — |
-| `range` | — | — |
+| `shadowMapSize` | `1024` | number: размер стороны shadow map в пикселях; для point — размер грани. |
+| `shadowBias` | `-0.0005` | number: смещение сравнения глубины для борьбы с shadow acne; подбирается под масштаб сцены. |
+| `shadowNormalBias` | `0.02` | number: смещение точки вдоль нормали, мировые единицы. |
+| `shadowRadius` | `1.5` | number: радиус фильтрации тени; эффект зависит от режима теней. |
+| `castShadow` | `false` | boolean: объект участвует в рендере shadow map. |
+| `range` | — | number > 0: область/дальность источника в мировых единицах. |
 
 **Методы:**
 
@@ -658,7 +704,7 @@ DirectionalLight — направленный свет (солнце вне CSM,
 | `fitShadowCamera(target, o = {})` | Подогнать теневой орто-фрустум под объект (или Box3) и обновить матрицы. |
 | `followCamera(camera, o = {})` | Держать свет и его цель привязанными к камере (бесконечный мир) и накрывать тенями сферу радиуса range вокруг точки интереса. |
 | `aimAt(target)` | Направить свет на объект/точку (position остаётся, крутится target). |
-| `copy(source, recursive)` |  |
+| `copy(source, recursive)` | Копирует настройки из экземпляра того же класса; recursive управляет копированием дочерних Object3D. Возвращает this. |
 
 ### SpotLight
 
@@ -666,55 +712,63 @@ DirectionalLight — направленный свет (солнце вне CSM,
 
 SpotLight — конус. Надстройка над THREE.SpotLight: дефолты теней, setCone()/aimAt(), подгонка near/far теневой камеры под конус.
 
-**`new SpotLight(options)`**
+**`new SpotLight(color, intensity, distance = 0, angle = Math.PI / 6, penumbra = 0, decay = 2, options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `shadowMapSize` | `1024` | — |
-| `shadowBias` | `-0.0005` | — |
-| `shadowNormalBias` | `0.02` | — |
-| `shadowRadius` | `1.5` | — |
-| `shadowFocus` | `1` | — |
-| `priority` | `1` | — |
-| `castShadow` | `false` | — |
-| `target` | — | — |
+| `shadowMapSize` | `1024` | number: размер стороны shadow map в пикселях; для point — размер грани. |
+| `shadowBias` | `-0.0005` | number: смещение сравнения глубины для борьбы с shadow acne; подбирается под масштаб сцены. |
+| `shadowNormalBias` | `0.02` | number: смещение точки вдоль нормали, мировые единицы. |
+| `shadowRadius` | `1.5` | number: радиус фильтрации тени; эффект зависит от режима теней. |
+| `shadowFocus` | `1` | number: коэффициент фокусировки теневой камеры прожектора. |
+| `priority` | `1` | number: относительный приоритет источника при отборе менеджером. |
+| `castShadow` | `false` | boolean: объект участвует в рендере shadow map. |
+| `target` | — | THREE.Object3D: цель, на которую смотрит источник; обновляйте её matrixWorld. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `get power()` |  |
-| `power(p)` |  |
+| `get power()` | Getter: текущая мощность intensity × π. |
+| `power(p)` | Setter: p — мощность; пересчитывает intensity = p / π. |
 | `setCone(angleDeg, penumbra)` | Угол конуса в ГРАДУСАХ + penumbra [0..1] (мягкость кромки). |
-| `aimAt(target)` |  |
+| `aimAt(target)` | target: Vector3 или Object3D; направляет прожектор на цель, возвращает this. |
 | `fitShadowCamera(near = 0.5, far)` | Настроить near/far теневой камеры под текущий конус. |
-| `copy(source, recursive)` |  |
+| `copy(source, recursive)` | Копирует настройки из экземпляра того же класса; recursive управляет копированием дочерних Object3D. Возвращает this. |
 
 ### LightManager
+
+Управляет пулом точечных источников и прожекторов: отбирает видимые по приоритету,
+плавно меняет интенсивность, добавляет мерцание и планирует обновление теней.
+
+Бюджет `shadowBudget` ограничивает повторные обновления карт. Первая инициализация
+(в том числе после изменения размера карты) выполняется для всех shadow-слотов
+сразу: иначе three r186 получает несовместимую текстуру shadow sampler. В этом
+кадре `stats.shadowUpdates` может превысить бюджет.
 
 *extends `EventDispatcher`; строка 1558*
 
 LightManager — бюджет источников света. ЗАЧЕМ. three компилирует шейдерную программу под КОНКРЕТНОЕ число источников (NUM_POINT_LIGHTS, NUM_SPOT_LIGHTS, NUM_*_SHADOWS — дефайны). Любой источник, который появился/исчез из traverseVisible (visible = false, слои, добавление в сцену), меняет эти числа → рекомпиляция программ → фриз. Поэтому «включать и выключать» свет через visible — антипаттерн. LightManager держит в сцене ПОСТОЯННЫЙ пул «слотов» (реальных источников с intensity = 0) и каждый кадр распределяет по ним логические источники: 1. куллинг — сфера (позиция, range) против фрустума…
 
-**`new LightManager(options)`**
+**`new LightManager(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `maxPointLights` | `6` | — |
-| `maxSpotLights` | `3` | — |
-| `pointShadowSlots` | `1` | — |
-| `spotShadowSlots` | `1` | — |
+| `maxPointLights` | `6` | number: целочисленный бюджет активных PointLight. |
+| `maxSpotLights` | `3` | number: целочисленный бюджет активных SpotLight. |
+| `pointShadowSlots` | `1` | number: бюджет точечных источников с тенями. |
+| `spotShadowSlots` | `1` | number: бюджет прожекторов с тенями. |
 | `fadeReserve` | `2` | резерв слотов под угасающие источники (кроссфейд не вытесняет активные) |
-| `fadeTime` | `0.25` | — |
-| `hysteresis` | `0.2` | — |
-| `defaultRange` | `24` | — |
-| `globalIntensity` | `1` | — |
+| `fadeTime` | `0.25` | number: время плавного появления/исчезновения источника, секунды. |
+| `hysteresis` | `0.2` | number: относительный запас при выборе источников, снижает переключения на границе бюджета. |
+| `defaultRange` | `24` | number: дальность влияния для записей без явного range, мировые единицы. |
+| `globalIntensity` | `1` | number: общий множитель интенсивности управляемых источников. |
 | `shadowBudget` | `0` | v2.7: макс. рендеров теневых карт на кадр (0 = без лимита); round-robin по времени ожидания, первый рендер карты — вне бюджета. |
 | `shadowRate` | `0` | v2.7: частота обновления теней по умолчанию, Гц (0 = каждый кадр); для статичных факелов достаточно 5–15. |
-| `profile` | `false` | — |
-| `enabled` | `true` | — |
-| `scene` | — | — |
-| `camera` | — | — |
+| `profile` | `false` | boolean: собирать измерения времени для диагностики. |
+| `enabled` | `true` | boolean: включить работу системы. |
+| `scene` | — | THREE.Scene: сцена, с которой работает менеджер; null отключает автоматическое добавление объектов. |
+| `camera` | — | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
 
 **Методы:**
 
@@ -724,20 +778,20 @@ LightManager — бюджет источников света. ЗАЧЕМ. three
 | `setScene(scene)` | Привязать сцену (пул слотов создаётся один раз). |
 | `add(light, options = {})` | Зарегистрировать источник. |
 | `remove(light)` | Снять источник с регистрации (слот освобождается на следующем кадре). |
-| `find(light)` |  |
-| `setEnabled(light, on)` |  |
-| `setIntensity(light, v)` |  |
-| `setRange(light, range)` |  |
-| `setPriority(light, p)` |  |
+| `find(light)` | light: зарегистрированный источник; возвращает запись менеджера либо null. |
+| `setEnabled(light, on)` | light: зарегистрированный источник, on: boolean; включает/выключает запись. |
+| `setIntensity(light, v)` | light: источник, v: числовая базовая intensity до мерцания. |
+| `setRange(light, range)` | light: источник, range: дальность влияния в мировых единицах. |
+| `setPriority(light, p)` | light: источник, p: числовой приоритет при отборе в бюджет. |
 | `setShadowRate(light, hz)` | v2.7: частота обновления теневой карты источника (Гц; 0 = каждый кадр). Опция `shadowRate` есть и у `add(light, options)`. |
-| `setFlicker(light, preset)` | Мерцание: |
+| `setFlicker(light, preset)` | light: зарегистрированный источник; preset: имя LIGHT_FLICKER, конфиг или null для ровного света. |
 | `setGroupEnabled(group, on)` | Массовое включение/выключение группы (например, 'torches'). |
 | `setDayFactor(f)` | 0 = ночь, 1 = день. |
-| `update(dt, camera)` | Кадровое обновление: |
-| `getStats()` |  |
+| `update(dt, camera)` | dt: секунды, camera: камера; выполняет отбор источников, бюджет теней, переходы и запись в реальные слоты света. |
+| `getStats()` | Возвращает статистику менеджера (числа объектов/активных ресурсов) для UI и профилирования. |
 | `getActive(out = [])` | Список активных источников (для отладки/HUD). |
 | `restoreAll()` | Сбросить все слоты и бленды (смена сцены/уровня, телепорт камеры). |
-| `dispose()` |  |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 10 — `_buildSlots`, `_resolveFlicker`, `_entry`, `_assignSlots`, `_syncShadow`, `_grantShadowUpdates`, `_countShadowUpdates`, `_countShadowIn`, `_clearSlots`, `_disposeSlots`*
 
@@ -747,26 +801,26 @@ LightManager — бюджет источников света. ЗАЧЕМ. three
 
 EmissiveManager — время и транзиенты свечения. Держит общее время (TF_EMISSIVE_TIME) и список материалов; умеет вспышки (flash) и плавную смену силы (setIntensity с tween). Регистрируется как система Engine (update(dt)).
 
-**`new EmissiveManager(options)`**
+**`new EmissiveManager(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `time` | `0` | — |
-| `autoTime` | `true` | — |
+| `time` | `0` | number: начальное время анимации, секунды. |
+| `autoTime` | `true` | boolean: продвигать время анимации в update(dt); false — время задаётся вручную. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `register(material)` |  |
-| `unregister(material)` |  |
+| `register(material)` | material: материал с installEmissivePatch; регистрирует анимацию emissive. |
+| `unregister(material)` | Удаляет регистрацию материала; сам материал не освобождает. |
 | `setIntensity(material, v)` | Мгновенная сила свечения (без анимации). |
 | `fadeIntensity(material, to, time = 0.4, easing = 'smooth')` | Плавная смена силы свечения. |
-| `flash(material, power = 4, duration = 0.3)` | Вспышка (взрыв, выстрел, удар): |
-| `setTime(t)` |  |
-| `update(dt)` |  |
-| `getStats()` |  |
-| `dispose()` |  |
+| `flash(material, power = 4, duration = 0.3)` | material: материал; power: добавка к интенсивности, duration: секунды. Вспышка с экспоненциальным спадом; совместима с fadeIntensity. |
+| `setTime(t)` | t: абсолютное время в секундах для общих emissive uniforms. |
+| `update(dt)` | dt: секунды; продвигает время анимации зарегистрированных материалов. |
+| `getStats()` | Возвращает статистику менеджера (числа объектов/активных ресурсов) для UI и профилирования. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 ### tfFlickerValue(f, t, phase = 0)
 
@@ -786,7 +840,7 @@ createLightRig — готовый риг дневного цикла.
 стоять в начале координат: SunLight вычисляет направление из МИРОВОЙ позиции.
 @param {THREE.Scene} [options.scene] Куда добавить group (иначе — вручную).
 @param {THREE.Camera} [options.camera] Камера для лунных теней (или rig.bindShadowCamera позже).
-@param {boolean|object} [options.moonShadow] v2.7: лунные тени — true или
+@param {boolean| object} [options.moonShadow] v2.7: лунные тени — true или
   { mapSize=1024, range=60, distance, bias, normalBias, radius }.
   castShadow включается СРАЗУ (NUM_DIR_LIGHT_SHADOWS стабилен → без
   рекомпиляций в рантайме); ночью SunCycle включает autoUpdate и
@@ -821,7 +875,7 @@ createLightRig — готовый риг дневного цикла.
 @param {number} [options.flicker] Глубина мерцания (0..1).
 @param {number} [options.phase] Фаза (для рассинхронизации экземпляров).
 @param {'none'|'alpha'|'luma'} [options.mask] Канал маски свечения.
-@param {object|false} [options.fresnel] { power, amount, color } — ободок.
+@param {object| false} [options.fresnel] { power, amount, color } — ободок.
 @param {boolean} [options.instancePhase] Разная фаза на экземпляр InstancedMesh.
 @returns {THREE.Material} Тот же материал (патчится на месте).
 ```
@@ -862,13 +916,13 @@ color, emissive, emissiveIntensity, side, transparent }.
 |---|---|---|
 | `LIGHT_FLICKER` | ключи: `none`, `pulse`, `breath`, `candle`, `torch`, `fire`, `tv`, `fluorescent`, `broken`, `strobe`, `beacon` | ------------------------------- мерцание ---------------------------------- Пресеты для LightManager.setFlicker(). Все функции детерминированы по (время, фаза)… |
 | `TF_EMISSIVE_TIME` | ключи: `value` | Общее время для всех emissive-материалов (живой uniform-объект). |
-| `EMISSIVE_TEXTURE_KINDS` | `['glow', 'stripes', 'cells', 'grid', 'runes', 'noise', 'windows', 'scanline']` | — |
+| `EMISSIVE_TEXTURE_KINDS` | `['glow', 'stripes', 'cells', 'grid', 'runes', 'noise', 'windows', 'scanline']` | Массив допустимых строковых имён для соответствующей фабрики/типа деталей. |
 
 #### GLSL-чанки (шейдерный код)
 
 | Имя | Значение / состав | Описание |
 |---|---|---|
-| `TF_EMISSIVE_GLSL` | GLSL, ~1 КБ | — |
+| `TF_EMISSIVE_GLSL` | GLSL, ~1 КБ | Строка GLSL для TF_EMISSIVE_GLSL. Используется соответствующим материалом/проходом; не функция JavaScript. |
 
 ---
 
@@ -882,25 +936,25 @@ color, emissive, emissiveIntensity, side, transparent }.
 
 FogManager — система Engine (update(dt)). Связи (всё опционально, null = не трогать): scene.fog — near/far/color (совместимость + fallback непропатченных) camera — адаптивный far (adaptiveFar) sunCycle — автопогода (время/закат) + живой sunDirection baseColor — «горизонт» от SunCycle (база финального цвета) sky / skyRadius — follow+scale купола под camera.far skyUniforms — uSkyFogAmt (скай-туман; цвет — общий tfFogColor) waterLevel — подводный оверлей (камера ниже → exp2 муть) Поток кадра: погода-цель (пресет ИЛИ auto по SunCycle) → экспоненциальное сглаживание → подводный бленд → commit…
 
-**`new FogManager(options)`**
+**`new FogManager(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `skyRadius` | `2400` | — |
-| `waterLevel` | `0` | — |
-| `heightBase` | `0` | — |
+| `skyRadius` | `2400` | number: опорный радиус неба, мировые единицы. |
+| `waterLevel` | `0` | number: плоский уровень воды, мировая координата Y. |
+| `heightBase` | `0` | number: базовая высота слоя высотного тумана, мировая Y. |
 | `baseFar` | `3000` | y0 height-слоя |
 | `responseTime` | `0.9` | предел camera.far |
-| `adaptiveFar` | `true` | — |
+| `adaptiveFar` | `true` | boolean: адаптировать дальнюю плоскость камеры к видимости в тумане. |
 | `inscatterBoost` | `1` | художественный множитель инсаттеринга солнца в тумане (золотая дымка против солнца «как в жизни» на закате/рассвете, но сильнее) |
 | `enabled` | `true` | Общий туман материалов, неба и облаков. Менять через `setEnabled()`. |
 | `distanceScale` | `1` | Масштаб near/far и обратный масштаб density/heightDensity; конечное число >0. Подводные расстояния сохраняются. |
-| `scene` | `null` | — |
-| `camera` | `null` | — |
-| `sunCycle` | `null` | — |
-| `baseColor` | `null` | — |
+| `scene` | `null` | THREE.Scene: сцена, с которой работает менеджер; null отключает автоматическое добавление объектов. |
+| `camera` | `null` | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
+| `sunCycle` | `null` | SunCycle или null: связь с дневным освещением. |
+| `baseColor` | `null` | ColorRepresentation или null: переопределение базового цвета тумана. |
 | `sky` | `null` | живой Color горизонта (SunCycle) |
-| `skyUniforms` | `null` | — |
+| `skyUniforms` | `null` | object или null: общие uniforms неба; предпочтительно связывать через createSkySystem. |
 | `preset` | `'auto', true` | камера стартует с far=3000 |
 | `shaderColorSpace` | — | пространство цвета шейдерных униформ тумана |
 
@@ -908,15 +962,15 @@ FogManager — система Engine (update(dt)). Связи (всё опцио
 
 | Сигнатура | Описание |
 |---|---|
-| `get presetLabel()` |  |
-| `get isUnderwater()` |  |
+| `get presetLabel()` | Человекочитаемая подпись текущего пресета. |
+| `get isUnderwater()` | boolean: камера ниже waterLevel с учётом настроек подводного режима. |
 | `setShaderColorSpace(mode)` | (униформы перезаписываются каждый _commit). |
 | `setEnabled(value)` | Включить/выключить туман и вуаль горизонта без изменения пресета. Возвращает `this`. |
 | `setDistanceScale(value)` | Масштаб атмосферы под размеры мира; применяет сразу, возвращает `this`. Некорректное значение — `RangeError`. |
-| `setPreset(name, immediate = false)` |  |
-| `cyclePreset()` |  |
-| `update(dt)` |  |
-| `getState()` |  |
+| `setPreset(name, immediate = false)` | name: ключ FOG_PRESETS; immediate=true применяет сразу, false — плавно в update(dt). |
+| `cyclePreset()` | Переключает на следующий пресет из FOG_PRESET_ORDER. |
+| `update(dt)` | dt: секунды; рассчитывает переход, высотный/подводный туман и связанные uniforms. |
+| `getState()` | Возвращает снимок текущего состояния для UI/отладки; изменение снимка не является API настройки. |
 
 *Приватные (`_…`, не часть публичного контракта): 4 — `_computeTarget`, `_applyWeatherInfluence`, `_readBaseColor`, `_commit`*
 
@@ -933,7 +987,7 @@ installFogPatch — единый туман в стандартных матер
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `FOG_PRESETS` | ключи: `clear`, `haze`, `fog`, `dense` | Пресеты погоды. Значения — цели сглаживания FogManager (responseTime), height.falloff — скорость оседания слоя (0.05 ≈ e-сложение на 20 м). near/far пресетов… |
-| `FOG_PRESET_ORDER` | `['auto', 'clear', 'haze', 'fog', 'dense']` | — |
+| `FOG_PRESET_ORDER` | `['auto', 'clear', 'haze', 'fog', 'dense']` | Массив строк: порядок режимов при cyclePreset/cycleMode/cycleQuality или доступные уровни качества. |
 
 #### GLSL-чанки (шейдерный код)
 
@@ -953,31 +1007,31 @@ installFogPatch — единый туман в стандартных матер
 
 ParticleManager — система Engine (fixedUpdate: симуляция CPU-пулов; update: время/центр/качество/упаковка). Владеет атласом, общими униформами (uTime/uCenter/uWind — одни объекты на все поля), гравитацией и ветром (ветер пишет WeatherManager — влияет и на GPU-поля, и на CPU-частицы). Адаптивное качество: FPS-EMA от engine.stats; тиры low/medium/high переключаются с гистерезисом (< 34 вниз, > 56 вверх) и кулдауном 3 с — бюджеты GPU-полей масштабируются множителем, буферы НЕ пересоздаются. Режим 'auto' или фиксированный (клавиша B в игре).
 
-**`new ParticleManager(options)`**
+**`new ParticleManager(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `atlasSize` | `256` | — |
-| `scene` | `null` | — |
-| `camera` | `null` | — |
-| `quality` | `'auto'` | — |
-| `gravity` | — | — |
-| `fog` | — | — |
+| `atlasSize` | `256` | number: сторона процедурного атласа частиц в пикселях. |
+| `scene` | `null` | THREE.Scene: сцена, с которой работает менеджер; null отключает автоматическое добавление объектов. |
+| `camera` | `null` | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
+| `quality` | `'auto'` | string: 'auto', 'low', 'medium', 'high'; масштабирует бюджет частиц. |
+| `gravity` | — | THREE.Vector3: ускорение частиц, мировые единицы/с². |
+| `fog` | — | FogManager или null: общие uniforms тумана. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `createField(options)` |  |
-| `createSystem(options)` |  |
+| `createField(options)` | options: настройки ParticleField; автоматически передаёт atlas, shared uniforms, fog и parent. Возвращает управляемое GPU-поле. |
+| `createSystem(options)` | options: настройки ParticleSystem; возвращает управляемую CPU-систему с общей физикой частиц и материалом. |
 | `destroyField(field)` | Уничтожить поле и снять его с регистрации в менеджере. |
 | `destroySystem(system)` | Уничтожить CPU-систему и снять её с регистрации. |
-| `setQuality(mode)` |  |
-| `cycleQuality()` |  |
-| `fixedUpdate(h)` |  |
-| `update(dt, alpha, engine)` |  |
-| `getStats()` |  |
-| `dispose()` |  |
+| `setQuality(mode)` | mode: ключ TF_QUALITY_TIERS (см. TF_QUALITY_ORDER); меняет множитель бюджета частиц. |
+| `cycleQuality()` | Выбирает следующий режим качества из TF_QUALITY_ORDER. |
+| `fixedUpdate(h)` | h: фиксированный шаг в секундах; симулирует CPU-частицы. Engine вызывает автоматически при addSystem(manager). |
+| `update(dt, alpha, engine)` | dt: секунды; обновляет время, центр GPU-полей, камеру и отображение. alpha/engine — стандартный контракт Engine. |
+| `getStats()` | Возвращает статистику менеджера (числа объектов/активных ресурсов) для UI и профилирования. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 2 — `_applyQualityMode`, `_autoQuality`*
 
@@ -993,25 +1047,25 @@ ParticleField — GPU-поле со статическими seed-атрибут
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `budget` | `this.capacity` | — |
-| `seed` | `9176` | — |
+| `budget` | `this.capacity` | number: используемая часть capacity, ограничивается вместимостью. |
+| `seed` | `9176` | number: seed детерминированного PRNG/шума. |
 | `renderOrder` | `5` | бокс всегда вокруг камеры |
-| `additive` | `false` | — |
-| `manager` | — | — |
-| `capacity` | — | — |
-| `mode` | — | — |
-| `atlas` | — | — |
-| `shared` | — | — |
-| `fogUniforms` | — | — |
-| `tile` | — | — |
-| `color` | — | — |
-| `opacity` | — | — |
-| `size` | — | — |
-| `fall` | — | — |
-| `sway` | — | — |
-| `edgeFade` | — | — |
-| `box` | — | — |
-| `parent` | — | — |
+| `additive` | `false` | boolean: аддитивное смешивание (свечение) вместо обычного alpha blending. |
+| `manager` | — | ParticleManager: владелец поля/системы; обычно передаётся createField/createSystem автоматически. |
+| `capacity` | — | number: положительное целое, максимальное количество частиц; задаёт размер буферов. |
+| `mode` | — |'sprite' или 'streak' для ParticleField; выбор геометрии и GPU-шейдера частиц. |
+| `atlas` | — | THREE.Texture: атлас спрайтов; ParticleManager передаёт общий атлас. |
+| `shared` | — | object: общие uniform-объекты времени/камеры/ветра; обычно создаёт ParticleManager. |
+| `fogUniforms` | — | object: набор FogManager.uniforms; менеджер передаёт автоматически. |
+| `tile` | — | number: индекс тайла в процедурном атласе (целое). |
+| `color` | — | ColorRepresentation: цвет GPU-поля частиц. |
+| `opacity` | — | number: непрозрачность, обычно 0..1. |
+| `size` | — | [number,number]: минимальный и максимальный размер спрайта в мировых единицах. |
+| `fall` | — | number: скорость падения GPU-частиц, мировые единицы/с. |
+| `sway` | — | [number,number]: амплитуда и частота бокового колебания частиц. |
+| `edgeFade` | — | number: ширина мягкого исчезновения у границы wrap-бокса. |
+| `box` | — | [number,number,number]: положительные размеры wrap-бокса X/Y/Z. |
+| `parent` | — | THREE.Object3D или null: куда автоматически добавлять созданные меши. |
 | `flutter` | `0` | Покачивание плоскости снежинки, 0..1. |
 | `rotation` | `1` | Множитель вращения спрайта. |
 | `nearFade` | `0` | Радиус затухания у камеры, м; 0 отключает. |
@@ -1022,11 +1076,11 @@ ParticleField — GPU-поле со статическими seed-атрибут
 | Сигнатура | Описание |
 |---|---|
 | `configure(options)` | Частичные `fall`, `opacity`, `color`, `size`, `sway`, `flutter`, `rotation`, `nearFade`, `exposure`. |
-| `setIntensity(v)` |  |
+| `setIntensity(v)` | v: конечное число >=0, обычно 0..1; 0 скрывает поле после прогрева, 1 — полная видимость. |
 | `setBudget(n)` | Бюджет до множителя качества, ограниченный capacity. |
-| `setBox(x, y, z)` |  |
-| `update(dt, camera = null)` | ручное обновление standalone-поля (без ParticleManager): |
-| `dispose()` |  |
+| `setBox(x, y, z)` | x,y,z: положительные размеры wrap-бокса частиц в мировых единицах; возвращает this. |
+| `update(dt, camera = null)` | dt: секунды, camera: центр wrap-объёма. Для самостоятельного поля обновляет время, прогрев и видимость; при подключённом ParticleManager ничего не делает. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 1 — `_refresh`*
 
@@ -1041,26 +1095,26 @@ ParticleSystem — CPU-пул частиц (один draw call на систем
 | Опция | По умолчанию | Описание |
 |---|---|---|
 | `renderOrder` | `5` | позиции частиц |
-| `additive` | `false` | — |
-| `manager` | — | — |
-| `capacity` | — | — |
+| `additive` | `false` | boolean: аддитивное смешивание (свечение) вместо обычного alpha blending. |
+| `manager` | — | ParticleManager: владелец поля/системы; обычно передаётся createField/createSystem автоматически. |
+| `capacity` | — | number: положительное целое, максимальное количество частиц; задаёт размер буферов. |
 | `random` | — | источник случайности |
-| `atlas` | — | — |
-| `shared` | — | — |
-| `fogUniforms` | — | — |
-| `parent` | — | — |
+| `atlas` | — | THREE.Texture: атлас спрайтов; ParticleManager передаёт общий атлас. |
+| `shared` | — | object: общие uniform-объекты времени/камеры/ветра; обычно создаёт ParticleManager. |
+| `fogUniforms` | — | object: набор FogManager.uniforms; менеджер передаёт автоматически. |
+| `parent` | — | THREE.Object3D или null: куда автоматически добавлять созданные меши. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
 | `addEmitter(config)` | ------------------------------- эмиттеры -------------------------------- |
-| `removeEmitter(emitter)` |  |
+| `removeEmitter(emitter)` | emitter: объект от addEmitter(); прекращает последующую эмиссию. |
 | `burst(config, count)` | age*NaN >= 1 всегда false — пул необратимо забивался). |
-| `clear()` |  |
+| `clear()` | Обнуляет количество живых частиц; буферы остаются для повторного использования. |
 | `fixedUpdate(h)` | ------------------------------ симуляция -------------------------------- |
 | `update()` | ------------------------- упаковка и аплоад ------------------------------ |
-| `dispose()` |  |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 2 — `_spawnOne`, `_kill`*
 
@@ -1070,18 +1124,18 @@ ParticleSystem — CPU-пул частиц (один draw call на систем
 
 WeatherManager — режимы clear/rain/snow/storm, плавные переходы, общий ветер для GPU- и CPU-частиц. Интенсивность управляет плотностью осадков; прозрачность настраивается отдельно. Дождь — ориентированные по скорости тонкие следы, снег — спрайты с разбросом размера, скорости, вращением и дрейфом. Под водой осадки и эмиттер брызг отключаются. Регистрируйте погоду перед ParticleManager: `engine.addSystem(weather, -1)`.
 
-**`new WeatherManager(options)`**
+**`new WeatherManager(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `waterLevel` | `0` | — |
-| `camera` | `null` | — |
-| `particles` | `null` | — |
-| `fog` | `null` | — |
-| `audio` | `null` | — |
-| `terrain` | `null` | — |
-| `skyUniforms` | `null` | — |
-| `lightning` | `null` | — |
+| `waterLevel` | `0` | number: плоский уровень воды, мировая координата Y. |
+| `camera` | `null` | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
+| `particles` | `null` | ParticleManager: создаёт и обновляет осадки; без него частицы погоды не создаются. |
+| `fog` | `null` | FogManager или null: общие uniforms тумана. |
+| `audio` | `null` | AudioManager или null: процедурный звук погоды/грома; требуется unlock(). |
+| `terrain` | `null` | Terrain: источник аналитических высот; для смещённого мира передавайте groundFn. |
+| `skyUniforms` | `null` | object или null: общие uniforms неба; предпочтительно связывать через createSkySystem. |
+| `lightning` | `null` | объект с intensity: источник вспышки молнии, обычно Light; опционален. |
 | `splashSystem` | `null` | Внешний ParticleSystem для брызг; погода не уничтожает его. |
 | `mode` | `'clear'` | Начальный режим. |
 | `groundFn` | `null` | Высота видимой поверхности; при отсутствии используется `terrain.height`. |
@@ -1126,12 +1180,12 @@ WeatherManager — режимы clear/rain/snow/storm, плавные перех
 | `configure(options)` | Частично настроить осадки и ветер; возвращает this. |
 | `getSettings()` | Копия текущей конфигурации. |
 | `setGround(groundFn)` | Заменить функцию поверхности или отключить через null. |
-| `get modeLabel()` |  |
-| `setMode(name, immediate = false)` |  |
-| `cycleMode()` |  |
-| `update(dt)` |  |
-| `getState()` |  |
-| `dispose()` | Полная остановка погоды: |
+| `get modeLabel()` | Человекочитаемое название режима погоды. |
+| `setMode(name, immediate = false)` | name: clear/rain/snow/storm; immediate=true применяет параметры сразу, иначе переход идёт в update(dt). |
+| `cycleMode()` | Следующий режим из WEATHER_ORDER. |
+| `update(dt)` | dt: секунды; обновляет переход погоды, ветер, осадки, брызги и молнии. |
+| `getState()` | Возвращает снимок текущего состояния для UI/отладки; изменение снимка не является API настройки. |
+| `dispose()` | Останавливает гром и фоновые звуки, удаляет поля и эмиттеры из менеджера частиц, разрывает связи с туманом. |
 
 *Приватные (`_…`, не часть публичного контракта): 3 — `_strike`, `_updateLightning`, `_updateAudio`*
 
@@ -1149,7 +1203,7 @@ InstancedBufferGeometry — в бандл класс не вошёл, но WebGL
 
 | Сигнатура | Описание |
 |---|---|
-| `copy(source)` |  |
+| `copy(source)` | source: совместимая BufferGeometry; копирует геометрию/instanceCount и возвращает this. |
 
 ### createParticleAtlas(size = 256)
 
@@ -1168,35 +1222,35 @@ createParticleMaterial — фабрика материалов частиц. mod
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `TF_TILE_PAD` | `0.02` | Атлас спрайтов: 2×2 тайла по 128 px (всего 256×256, RGBA8, sRGB, mipmaps). Тайл 0 — мягкая точка (снег, брызги), 1 — glow (искры, аддитив), 2 — полоса дождя… |
-| `TF_TILE_SCALE` | `0.46` | — |
+| `TF_TILE_SCALE` | `0.46` | number: UV-размер тайла атласа с учётом padding. |
 | `TF_TILE_PAD_UV` | `TF_TILE_PAD * 2` | генератором атласа, чтобы альфа гарантированно уходила в 0 на кромке тайла (N10). |
-| `TF_PARTICLES_SPRITE_VERT` | `TF_PARTICLES_GLSL_COMMON_VERT + ` void main() { 	vec3 vel = …` | — |
-| `TF_PARTICLES_STREAK_VERT` | `TF_PARTICLES_GLSL_COMMON_VERT + ` void main() { 	vec3 vel = …` | — |
+| `TF_PARTICLES_SPRITE_VERT` | `TF_PARTICLES_GLSL_COMMON_VERT + ` void main() { 	vec3 vel = …` | Строка GLSL для TF_PARTICLES_SPRITE_VERT. Используется соответствующим материалом/проходом; не функция JavaScript. |
+| `TF_PARTICLES_STREAK_VERT` | `TF_PARTICLES_GLSL_COMMON_VERT + ` void main() { 	vec3 vel = …` | Строка GLSL для TF_PARTICLES_STREAK_VERT. Используется соответствующим материалом/проходом; не функция JavaScript. |
 | `TF_PSTRIDE` | `27` | ParticleSystem — CPU-пул частиц (один draw call на систему). Память: один Float32Array со stride TF_PSTRIDE (27 float на частицу) — SoA- доступ в симуляции… |
-| `TF_P_POS` | `0` | — |
-| `TF_P_VEL` | `3` | — |
-| `TF_P_AGE` | `6` | — |
-| `TF_P_INVLIFE` | `7` | — |
-| `TF_P_SIZE0` | `8` | — |
-| `TF_P_SIZE1` | `9` | — |
-| `TF_P_ROT0` | `10` | — |
-| `TF_P_ROTV` | `11` | — |
-| `TF_P_C0` | `12` | — |
-| `TF_P_C1` | `15` | — |
-| `TF_P_ALPHA` | `18` | — |
-| `TF_P_FADEIN` | `19` | — |
-| `TF_P_DRAG` | `20` | — |
-| `TF_P_GSCALE` | `21` | — |
-| `TF_P_TILE` | `22` | — |
-| `TF_P_STRETCH` | `23` | — |
-| `TF_P_WINDF` | `24` | — |
-| `TF_P_TURBA` | `25` | — |
-| `TF_P_TURBF` | `26` | — |
+| `TF_P_POS` | `0` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): позиция XYZ. Не опция конструктора. |
+| `TF_P_VEL` | `3` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): скорость XYZ. Не опция конструктора. |
+| `TF_P_AGE` | `6` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): возраст. Не опция конструктора. |
+| `TF_P_INVLIFE` | `7` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): обратная длительность жизни. Не опция конструктора. |
+| `TF_P_SIZE0` | `8` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): начальный размер. Не опция конструктора. |
+| `TF_P_SIZE1` | `9` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): конечный размер. Не опция конструктора. |
+| `TF_P_ROT0` | `10` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): начальное вращение. Не опция конструктора. |
+| `TF_P_ROTV` | `11` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): угловая скорость. Не опция конструктора. |
+| `TF_P_C0` | `12` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): начальный RGB. Не опция конструктора. |
+| `TF_P_C1` | `15` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): конечный RGB. Не опция конструктора. |
+| `TF_P_ALPHA` | `18` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): непрозрачность. Не опция конструктора. |
+| `TF_P_FADEIN` | `19` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): время появления. Не опция конструктора. |
+| `TF_P_DRAG` | `20` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): сопротивление. Не опция конструктора. |
+| `TF_P_GSCALE` | `21` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): множитель гравитации. Не опция конструктора. |
+| `TF_P_TILE` | `22` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): тайл атласа. Не опция конструктора. |
+| `TF_P_STRETCH` | `23` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): растяжение спрайта. Не опция конструктора. |
+| `TF_P_WINDF` | `24` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): влияние ветра. Не опция конструктора. |
+| `TF_P_TURBA` | `25` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): амплитуда турбулентности. Не опция конструктора. |
+| `TF_P_TURBF` | `26` | Числовое смещение в packed-массиве CPU-частицы (stride TF_PSTRIDE): частота турбулентности. Не опция конструктора. |
 | `TF_QUALITY_MUL` | ключи: `low`, `medium`, `high` | ParticleManager — система Engine (fixedUpdate: симуляция CPU-пулов; update: время/центр/качество/упаковка). Владеет атласом, общими униформами… |
-| `TF_QUALITY_ORDER` | `['auto', 'low', 'medium', 'high']` | — |
-| `TF_QUALITY_TIERS` | `['low', 'medium', 'high']` | — |
+| `TF_QUALITY_ORDER` | `['auto', 'low', 'medium', 'high']` | Массив строк: порядок режимов при cyclePreset/cycleMode/cycleQuality или доступные уровни качества. |
+| `TF_QUALITY_TIERS` | `['low', 'medium', 'high']` | Массив строк: порядок режимов при cyclePreset/cycleMode/cycleQuality или доступные уровни качества. |
 | `WEATHER_MODES` | ключи: `clear`, `rain`, `snow`, `storm` | WeatherManager — погода как игровая система (часть 1.9). Режимы: clear/rain/snow/storm (цикл — клавиша R в игре). Интенсивности сглаживаются экспоненциально… |
-| `WEATHER_ORDER` | `['clear', 'rain', 'snow', 'storm']` | — |
+| `WEATHER_ORDER` | `['clear', 'rain', 'snow', 'storm']` | Массив строк: порядок режимов при cyclePreset/cycleMode/cycleQuality или доступные уровни качества. |
 | `defaultFogUniforms` | `_tfDefaultFogUniforms` | FogManager не нужен (прежнее приватное имя _tfDefaultFogUniforms). |
 
 #### GLSL-чанки (шейдерный код)
@@ -1204,8 +1258,8 @@ createParticleMaterial — фабрика материалов частиц. mod
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `TF_PARTICLES_GLSL_COMMON_VERT` | GLSL, ~2 КБ | Шейдеры частиц (GLSL1-синтаксис, как у неба/воды: бандл r186 сам конвертирует attribute/varying/gl_FragColor/texture2D для WebGL2). Вершинный GPU-режим (поля)… |
-| `TF_PARTICLES_CPU_VERT` | GLSL, ~1 КБ | — |
-| `TF_PARTICLES_FRAG` | GLSL, ~1 КБ | — |
+| `TF_PARTICLES_CPU_VERT` | GLSL, ~1 КБ | Строка GLSL для TF_PARTICLES_CPU_VERT. Используется соответствующим материалом/проходом; не функция JavaScript. |
+| `TF_PARTICLES_FRAG` | GLSL, ~1 КБ | Строка GLSL для TF_PARTICLES_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |
 
 ---
 
@@ -1225,7 +1279,7 @@ SimplexNoise — 2D симплекс-шум (таблица перестанов
 
 | Сигнатура | Описание |
 |---|---|
-| `noise2D(x, y)` |  |
+| `noise2D(x, y)` | x,y: числовые координаты шума; возвращает детерминированное значение около [-1,1] для seed экземпляра. |
 
 ### Terrain
 
@@ -1233,16 +1287,16 @@ SimplexNoise — 2D симплекс-шум (таблица перестанов
 
 Terrain — процедурный высотный ландшафт: height(x,z), normal(), buildChunkGeometry(), scatter() (деревья/камни/трава). ИСПРАВЛЕНО/УЛУЧШЕНО: - height() больше НЕ создаёт замыкания и объекты-опции на каждый вызов (это горячий путь: физика дёргает его 5 раз на тело на шаг) — меньше GC; - buildChunkGeometry() теперь пишет АНАЛИТИЧЕСКИЕ нормали в атрибут normal (раньше они считались и выбрасывались, а затем computeVertexNormals() пересчитывал худшие — были швы на стыках чанков и двойная работа); - индекс чанка Uint16, когда вершин < 65536 (экономия памяти/пропускной способности), Uint32 — только…
 
-**`new Terrain(options)`**
+**`new Terrain(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
 | `scale` | `0.004` | ВНИМАНИЕ: scale |
-| `amplitude` | `40` | — |
-| `octaves` | `5` | — |
-| `ridgeMix` | `0.35` | — |
-| `waterLevel` | `-6` | — |
-| `seed` | `0` | — |
+| `amplitude` | `40` | number: вертикальный масштаб шума рельефа, мировые единицы. |
+| `octaves` | `5` | number: количество слоёв FBM; целое, влияет на детализацию и стоимость. |
+| `ridgeMix` | `0.35` | number 0..1: доля гребневого шума в рельефе. |
+| `waterLevel` | `-6` | number: плоский уровень воды, мировая координата Y. |
+| `seed` | `0` | number: seed детерминированного PRNG/шума. |
 | `palette` | — | переопределение палитры числами [r,g,b] (линейные): { sand, snow, rock, grassA, grassB } |
 | `editCellSize` | `1` | v3.0 (T1): размер ячейки sparse-сетки рантайм-правок высот (мировые единицы, > 0). |
 
@@ -1257,7 +1311,7 @@ Terrain — процедурный высотный ландшафт: height(x,z
 | `clearEdits()` | v3.0 (T1): очистить все рантайм-правки — возврат к bit-for-bit базовому рельефу. Возвращает `this`. |
 | `buildChunkArrays(chunkX, chunkZ, size, segments = 24, options = null)` | buildChunkGeometry (тот же порядок float-операций). |
 | `buildChunkGeometry(chunkX, chunkZ, size, segments = 24, options = null)` | options.skirt добавляет юбку для LOD-стыков). |
-| `scatter(chunkX, chunkZ, size, count = 512)` | Возвращает массив {type: |
+| `scatter(chunkX, chunkZ, size, count = 512)` | Индексы чанка, размер в мировых единицах и число попыток. Возвращает массив {type, position: Vector3, scale, rotationY}; пропускает воду и крутые склоны, поэтому результат может быть короче count. |
 
 *Приватные (`_…`, не часть публичного контракта): 2 — `_terrainColorRGB`, `_terrainColor`*
 
@@ -1267,7 +1321,7 @@ Terrain — процедурный высотный ландшафт: height(x,z
 
 Сеточный кэш высот для физики (v3.0, T2). Источник — функция `height(x, z)`; значения сэмплируются лениво в узлах сетки `cellSize` и интерполируются билинейно. `refreshRegion()` перечитывает кэш в мировом прямоугольнике после правок террейна, `clear()` сбрасывает кэш целиком. Используется как коллайдер: `PhysicsWorld.setHeightfieldGrid(collider)`.
 
-**`new TerrainHeightfield(options)`**
+**`new TerrainHeightfield(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
@@ -1293,29 +1347,29 @@ Terrain — процедурный высотный ландшафт: height(x,z
 
 Тело для `PhysicsWorld`: форма `sphere` | `box` (AABB), масса, линейная/угловая скорость, restitution/friction, режим сна. Обычно создаётся через `physics.addBody(options)`.
 
-**`new RigidBody(options)`**
+**`new RigidBody(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `radius` | `0.5` | — |
-| `mass` | `1` | — |
-| `restitution` | `0.35` | — |
-| `friction` | `0.2` | — |
-| `linearDamping` | `0.02` | — |
-| `userData` | `null` | — |
-| `sleepThreshold` | `0.04` | — |
-| `shape` | `'sphere'` | — |
-| `type` | `(this.mass > 0 ? 'dynamic' : 'static'` | — |
+| `radius` | `0.5` | number > 0: радиус сферы тела, мировые единицы. |
+| `mass` | `1` | number >= 0: масса; 0 создаёт неподвижное тело. |
+| `restitution` | `0.35` | number: коэффициент отскока; обычно 0..1. |
+| `friction` | `0.2` | number >= 0: коэффициент трения контактов. |
+| `linearDamping` | `0.02` | number >= 0: затухание линейной скорости. |
+| `userData` | `null` | любое значение: пользовательские данные тела; движок не интерпретирует. |
+| `sleepThreshold` | `0.04` | number: порог скорости для перехода в сон. |
+| `shape` | `'sphere'` |'sphere' или 'box'; box — осевой AABB, без симуляции вращения. |
+| `type` | `mass > 0 ? 'dynamic' : 'static'` |'dynamic' или 'static'; по умолчанию определяется массой. |
 | `position` | — | 'sphere' \| 'box' (AABB) |
 | `velocity` | — | для интерполяции рендера |
-| `halfExtents` | — | — |
+| `halfExtents` | — | THREE.Vector3: половины размеров AABB по X/Y/Z, для shape:box. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `getBounds(out)` |  |
-| `applyImpulse(impulse)` |  |
+| `getBounds(out)` | out: THREE.Box3; записывает мировой AABB тела и возвращает out. |
+| `applyImpulse(impulse)` | impulse: Vector3 (масса × скорость); меняет velocity с учётом invMass, будит динамическое тело. |
 
 ### SpatialHashGrid
 
@@ -1330,7 +1384,7 @@ Terrain — процедурный высотный ландшафт: height(x,z
 | Сигнатура | Описание |
 |---|---|
 | `clear()` | Очистка перед новым шагом broadphase. |
-| `insert(body)` |  |
+| `insert(body)` | body: RigidBody; добавляет тело во все ячейки, пересекаемые его AABB; перед новым проходом вызывайте clear(). |
 | `queryBox(box, out)` | Добавляет уникальные тела, попавшие в бокс, в out[]. |
 
 *Приватные (`_…`, не часть публичного контракта): 1 — `_key`*
@@ -1341,7 +1395,7 @@ Terrain — процедурный высотный ландшафт: height(x,z
 
 Лёгкий физический мир без внешних зависимостей: интеграция, коллизии sphere/box, broadphase (перебор → пространственный хеш при hashThreshold), итеративный импульсный решатель, сны тел, heightfield-рельеф, raycast. Шаг — `step(dt)` (подключайте к `Engine` как систему: `engine.addSystem({ fixedUpdate: h => physics.step(h) })`).
 
-**`new PhysicsWorld(options)`**
+**`new PhysicsWorld(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
@@ -1360,14 +1414,14 @@ Terrain — процедурный высотный ландшафт: height(x,z
 
 | Сигнатура | Описание |
 |---|---|
-| `addBody(options)` |  |
-| `removeBody(body)` |  |
-| `setHeightfield(fn)` |  |
+| `addBody(options)` | options: RigidBody либо настройки {shape, mass, position: Vector3, radius/halfExtents}. Возвращает зарегистрированный RigidBody. |
+| `removeBody(body)` | body: экземпляр из addBody; удаляет его из симуляции. |
+| `setHeightfield(fn)` | fn: (x:number,z:number)=>number, высота видимой поверхности; null отключает аналитический рельеф. |
 | `setHeightfieldGrid(collider)` | v3.0 (T2): сеточный heightfield-коллайдер — `TerrainHeightfield` или объект с `height(x, z)` (можно передать и функцию). При наличии grid имеет приоритет над `setHeightfield`; `null` — вернуться к heightfield-функции. Возвращает `this`. |
-| `step(dt)` |  |
+| `step(dt)` | dt: секунды, обычно фиксированные 1/60; интегрирует скорости/позиции и решает контакты. Используйте fixedUpdate, не update. |
 | `raycast(origin, direction, maxDistance = Infinity, out = null)` | Ближайшее попадание луча по телам (сферы — точно, боксы — по AABB). |
-| `explode(position, radius, strength)` | Радиальный импульс: |
-| `clear()` |  |
+| `explode(position, radius, strength)` | position: Vector3 центра, radius: мировые единицы, strength: сила импульса. Воздействует на динамические тела с линейным затуханием к краю радиуса; возвращает this. |
+| `clear()` | Удаляет все тела/контакты и очищает spatial hash; меши сцены остаются у вызывающего. |
 
 *Приватные (`_…`, не часть публичного контракта): 7 — `_reach`, `_collidePair`, `_sphereSphere`, `_sphereBox`, `_boxBox`, `_resolve`, `_collideHeightfield`*
 
@@ -1383,22 +1437,22 @@ Terrain — процедурный высотный ландшафт: height(x,z
 
 | Сигнатура | Описание |
 |---|---|
-| `connect()` |  |
-| `disconnect()` |  |
+| `connect()` | Подписывает DOM на клавиатуру, мышь, pointer-lock и gamepad; вызовите до чтения ввода. |
+| `disconnect()` | Удаляет DOM-обработчики ввода. |
 | `bind(action, ...codes)` | Добавить к действию коды клавиш, `MouseN` или `GamepadN` (индекс кнопки с нуля). |
-| `bindAxis(axis, negativeCode, positiveCode, gamepadAxis = null)` |  |
+| `bindAxis(axis, negativeCode, positiveCode, gamepadAxis = null)` | axis: имя, negativeCode/positiveCode: KeyboardEvent.code, gamepadAxis: индекс оси или null. Возвращает this. |
 | `isDown(action)` | Удерживается хотя бы одна из привязанных кнопок. |
 | `isPressed(action)` | Есть нажатие привязанной кнопки в текущем кадре. |
 | `isReleased(action)` | Есть отпускание привязанной кнопки в текущем кадре. |
-| `axis(name)` | Ось: |
-| `isKeyDown(code)` |  |
+| `axis(name)` | name: имя из bindAxis; возвращает сумму клавиатуры и геймпада в диапазоне −1..1 с deadzone. Неизвестная ось даёт 0. |
+| `isKeyDown(code)` | code: KeyboardEvent.code (например KeyW); возвращает boolean. |
 | `setEnabled(value)` | Включить/выключить обработку ввода. |
 | `consumeMouseDelta(out = _inputMouseDelta)` | Накопленное движение мыши за кадр (dx, dy) с обнулением. |
 | `gamepad()` | Выбранный подключённый контроллер или `null`; один опрос Gamepad API за кадр. |
-| `lockPointer()` |  |
-| `unlockPointer()` |  |
-| `endFrame()` | Вызывается игрой в конце кадра: |
-| `dispose()` |  |
+| `lockPointer()` | Запрашивает pointer lock для domElement; вызывать из жеста пользователя. |
+| `unlockPointer()` | Освобождает захват указателя браузера. |
+| `endFrame()` | Вызывать после чтения ввода каждый кадр: очищает pressed/released, движение мыши, колесо и кэш опроса геймпада. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 9 — `_onKeyDown`, `_onKeyUp`, `_onMouseMove`, `_onMouseDown`, `_onMouseUp`, `_onWheel`, `_onLockChange`, `_resetState`, `_onBlur`*
 
@@ -1431,27 +1485,27 @@ input.endFrame();
 
 AudioManager — WebAudio: процедурные тоны (playTone) и сэмплы (play). ИСПРАВЛЕНО/УЛУЧШЕНО: - supported-флаг вместо мёртвого выражения в конструкторе; - loadBuffer/play больше не падают, если AudioContext недоступен; - узлы (osc/gain/panner) отключаются по onended — не копятся в графе.
 
-**`new AudioManager(options)`**
+**`new AudioManager(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `masterVolume` | `0.7` | — |
-| `maxVoices` | `24` | — |
+| `masterVolume` | `0.7` | number: общий gain аудио, обычно 0..1. |
+| `maxVoices` | `24` | number: максимум одновременно звучащих голосов. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
 | `unlock()` | Вызывать из пользовательского жеста (клик) — иначе браузер не даст звук. |
-| `setVolume(v)` |  |
-| `setListener(object3d)` |  |
-| `playTone(options = {})` | Процедурный тон: |
-| `registerBuffer(name, buffer)` |  |
-| `loadBuffer(name, url)` |  |
-| `play(name, options = {})` | Проигрывание зарегистрированного сэмпла: |
+| `setVolume(v)` | v: master gain, обычно 0..1; применяет и к уже созданному AudioContext. |
+| `setListener(object3d)` | object3d: камера/Object3D; позиция и направление для пространственного звука. |
+| `playTone(options = {})` | options: {type: тип осциллятора, freq: Гц, freqEnd?: Гц, duration: секунды, gain: громкость, position?: Vector3}. После unlock() проигрывает затухающий тон; возвращает this. |
+| `registerBuffer(name, buffer)` | name: строковый ключ, buffer: AudioBuffer; регистрирует для play(name). |
+| `loadBuffer(name, url)` | name: ключ, url: URL аудиофайла; Promise<AudioBuffer| null>. Загружает, декодирует, регистрирует; при ошибке — null. |
+| `play(name, options = {})` | name: ключ registerBuffer/loadBuffer; options: {loop?, rate?, gain?, position?: Vector3}. Возвращает {stop(), source, gain} или null при недоступном аудио/лимите голосов; loop остановить через stop(). |
 | `makeNoiseBuffer(options = {})` | «естественный» спектр дождя и низкочастотный рокот грома. |
 | `playAmbient(name, options = {})` | gain-узел живёт отдельно от source, поэтому узел не пересоздаётся. |
-| `dispose()` |  |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 1 — `_updateListener`*
 
@@ -1472,13 +1526,13 @@ fbm — фрактальный шум (сумма октав с нормиров
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `SIMPLEX_GRAD3` | `new Float32Array([ 	1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1, 0, …` | SimplexNoise — 2D симплекс-шум (таблица перестановок из seed). |
-| `SIMPLEX_F2` | `0.5 * (Math.sqrt(3) - 1)` | — |
-| `SIMPLEX_G2` | `(3 - Math.sqrt(3)) / 6` | — |
+| `SIMPLEX_F2` | `0.5 * (Math.sqrt(3) - 1)` | number: коэффициент преобразования координат 2D simplex noise; служебная математическая константа. |
+| `SIMPLEX_G2` | `(3 - Math.sqrt(3)) / 6` | number: коэффициент преобразования координат 2D simplex noise; служебная математическая константа. |
 | `TERRAIN_SAND` | `new Color(0.76, 0.70, 0.50)` | TERRAIN_SNOW/ROCK/GRASS_*, и сериализуется в воркер наравне с ними. |
-| `TERRAIN_SNOW` | `new Color(0.95, 0.96, 0.98)` | — |
-| `TERRAIN_ROCK` | `new Color(0.42, 0.40, 0.38)` | — |
-| `TERRAIN_GRASS_A` | `new Color(0.24, 0.45, 0.18)` | — |
-| `TERRAIN_GRASS_B` | `new Color(0.36, 0.42, 0.22)` | — |
+| `TERRAIN_SNOW` | `new Color(0.95, 0.96, 0.98)` | THREE.Color: базовая палитра указанного покрытия рельефа; при модификации делайте clone(). |
+| `TERRAIN_ROCK` | `new Color(0.42, 0.40, 0.38)` | THREE.Color: базовая палитра указанного покрытия рельефа; при модификации делайте clone(). |
+| `TERRAIN_GRASS_A` | `new Color(0.24, 0.45, 0.18)` | THREE.Color: базовая палитра указанного покрытия рельефа; при модификации делайте clone(). |
+| `TERRAIN_GRASS_B` | `new Color(0.36, 0.42, 0.22)` | THREE.Color: базовая палитра указанного покрытия рельефа; при модификации делайте clone(). |
 
 ---
 
@@ -1498,50 +1552,50 @@ fbm — фрактальный шум (сумма октав с нормиров
 [LIGHTING.md](LIGHTING.md). `grade` применяется также без FXAA/TAA/god-rays;
 нейтральный grade сохраняет короткий маршрут без дополнительного прохода.
 
-**`new PostPipeline(options)`**
+**`new PostPipeline(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `fog` | `null` | — |
+| `fog` | `null` | FogManager или null: общие uniforms тумана. |
 | `samples` | `0` | MSAA scene-таргета (WebGL2) |
 | `fxaa` | `'auto'` | FXAA: 'auto' = когда samples === 0; true/false |
 | `sunDirection` | `null` | God rays (v2.3, opt-in): экранное объёмное свечение сквозь просветы. |
 | `taa` | `{}` | motion vectors для trackObject() |
-| `godRays` | `{}` | — |
+| `godRays` | `{}` | object: настройки лучей {enabled, strength, decay, density, weight, exposure, samples}; подробности ниже. |
 | `bloom` | `{}` | 1\|2 прохода блюра (2 |
 | `ao` | `{}` | SSAO: `{enabled, samples, resolutionScale, radius, bias, rangeCheck, intensity, power, fadeEnd, strength, blurSharpness, ambientShare, lights}`. v2.9: дефолты контактные (`radius 0.5, bias 0.03, rangeCheck 1.0, intensity 1.15, power 1.6`); `lights = {hemi, sun, moon}` — живые источники для доли ambient (см. ниже); `ambientShare` (0.6) — доля без привязки. |
 | `debug` | `'none'` | 'none' \| 'ao' \| 'depth' \| 'normals' |
-| `profile` | `false` | — |
+| `profile` | `false` | boolean: собирать измерения времени для диагностики. |
 | `hdr` | автоматически | Float-RT при доступности; `false` — LDR с потерей значений выше 1 до tone mapping. |
 | `enabled` | `true` | FogManager (для linear-режима) |
-| `renderer` | — | — |
+| `renderer` | — | THREE.WebGLRenderer, обязательный для рендеринга PostPipeline. |
 | `scene` | — | options.scene/camera без значения давали undefined, а все guards ниже проверяют `!== null`/`=== null` |
-| `camera` | — | — |
+| `camera` | — | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
 | `quality` | — | качество AO: 'fast' (нормали из глубины, dFdx/dFdy |
 | `prepassExclude` | — | объекты, исключаемые из normal-prepass (купол неба и т.п.) |
-| `width` | — | — |
-| `height` | — | — |
+| `width` | — | number: ширина render target в пикселях; при рендере сверяется с drawing buffer. |
+| `height` | — | number: высота render target в пикселях; при рендере сверяется с drawing buffer. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
 | `attach(engine)` | (статистика draw calls аккумулируется за все проходы кадра). |
-| `detach()` |  |
+| `detach()` | Восстанавливает прежний engine.renderOverride и снимает связь с Engine. |
 | `setSize(width, height)` | ------------------------------- ресурсы ------------------------------- |
 | `setAO(params)` | через setAOSamples()/setSize (рекомпиляция/ресайз). |
-| `setBloomEnabled(on)` | 3.1d: |
-| `setQuality(quality)` | Переключение режима AO на лету: |
+| `setBloomEnabled(on)` | on: boolean; включает/выключает HDR bloom, возвращает this. |
+| `setQuality(quality)` | quality: 'fast' (нормали из глубины) или 'high' (отдельный normal-prepass). Пересоздаёт необходимые ресурсы AO; возвращает this. |
 | `setGodRays(on)` | Включение/выключение god-rays (v2.3). |
-| `setGodRaysParams(params)` | Живые параметры god-rays: |
-| `setAOSamples(n)` |  |
-| `setDebug(mode)` |  |
+| `setGodRaysParams(params)` | params: частичный объект {density, decay, weight, threshold, tint: Color, strength}; обновляет параметры god rays, возвращает this. |
+| `setAOSamples(n)` | n: количество AO-сэмплов; округляет/ограничивает до поддерживаемого диапазона и пересоздаёт вариант шейдера. |
+| `setDebug(mode)` | mode: режим диагностического вывода (см. список под конструктором). Возвращает this. |
 | `setTAA(params)` | velocityPass}. |
 | `trackObject(object)` | автоматически в конце каждого кадра пайплайна. |
-| `untrackObject(object)` |  |
+| `untrackObject(object)` | object: Object3D из trackObject(); снимает velocity tracking для TAA. |
 | `resetHistory()` | один кадр без накопления, без гостинга. |
 | `render()` | -------------------------------- рендер -------------------------------- |
-| `dispose()` |  |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 7 — `_ensureLdr`, `_fxaaActive`, `_finalBlit`, `_ensurePost`, `_updateCameraUniforms`, `_hideForPrepass`, `_restoreAfterPrepass`*
 
@@ -1567,7 +1621,7 @@ fbm — фрактальный шум (сумма октав с нормиров
 | `TF_DEBUG_FRAG` | GLSL, ~1 КБ | Отладочные визуализации: 1 = AO, 2 = линейная глубина, 3 = view-нормали. |
 | `TF_FXAA_FRAG` | GLSL, ~1 КБ | FXAA (console-вариант): работает ПОСЛЕ тонмаппинга/sRGB на LDR-изображении. |
 | `TF_NORMAL_VERT` | GLSL, ~1 КБ | gl_FrontFacing — листва/трава дают корректные нормали с обеих сторон. |
-| `TF_NORMAL_FRAG` | GLSL, ~1 КБ | — |
+| `TF_NORMAL_FRAG` | GLSL, ~1 КБ | Строка GLSL для TF_NORMAL_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |
 
 *3.1b TAA + motion vectors*
 
@@ -1588,8 +1642,8 @@ Halton(i, base) — низко-дискрепансная последовате
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `TF_VELOCITY_VERT` | GLSL, ~1 КБ | --------------------------- TAA + motion vectors -------------------------- Temporal Antialiasing (Unreal-подобная схема): 1) субпиксельный джиттер проекции… |
-| `TF_VELOCITY_FRAG` | GLSL, ~1 КБ | — |
-| `TF_TAA_RESOLVE_FRAG` | GLSL, ~2 КБ | — |
+| `TF_VELOCITY_FRAG` | GLSL, ~1 КБ | Строка GLSL для TF_VELOCITY_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |
+| `TF_TAA_RESOLVE_FRAG` | GLSL, ~2 КБ | Строка GLSL для TF_TAA_RESOLVE_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |
 | `TF_TAA_BLIT_FRAG` | GLSL, ~1 КБ | попадает НЕрезкий результат — обратная связь не усиливает ringing). |
 
 *3.1c god-rays*
@@ -1599,7 +1653,7 @@ Halton(i, base) — низко-дискрепансная последовате
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `TF_RAYS_BRIGHT_FRAG` | GLSL, ~1 КБ | --------------------------- God rays (v2.3) ------------------------------ Экранная имитация объёмного света сквозь просветы крон (референс-арт: «светящийся»… |
-| `TF_RAYS_BLUR_FRAG` | GLSL, ~1 КБ | — |
+| `TF_RAYS_BLUR_FRAG` | GLSL, ~1 КБ | Строка GLSL для TF_RAYS_BLUR_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |
 | `TF_FINAL_FRAG` | GLSL, ~1 КБ | Финальный проход: цвет (+unsharp) + god-rays + dither + кодирование sRGB. |
 
 *3.1d bloom*
@@ -1619,27 +1673,27 @@ Halton(i, base) — низко-дискрепансная последовате
 
 `Group` с LOD-уровнями и dither-переключением: уровни добавляются с диапазонами дистанций, cross-fade между ними через `installDitherLODPatch`.
 
-**`new LODGroup(options)`**
+**`new LODGroup(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `hysteresis` | `0.08` | — |
-| `ditherTime` | `0.35` | — |
-| `radius` | `1` | — |
-| `camera` | `null` | — |
-| `dither` | `true` | — |
+| `hysteresis` | `0.08` | number: относительный запас порога LOD; обычно 0..1. |
+| `ditherTime` | `0.35` | number: длительность плавной смены LOD, секунды. |
+| `radius` | `1` | number: радиус объекта для вычисления экранного размера, мировые единицы. |
+| `camera` | `null` | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
+| `dither` | `true` | boolean: переход LOD через dither вместо резкого переключения. |
 | `autoPatch` | `true` | { from, to, t } |
-| `metric` | — | — |
+| `metric` | — |'distance' (мировое расстояние) или 'screen' (экранный размер) для порогов addLevel. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
 | `addLevel(object, threshold = 0)` | и означает границу между i-1 и i (для i=0 игнорируется). |
-| `update(dt = 1 / 60)` |  |
-| `forceLevel(i)` |  |
+| `update(dt = 1 / 60)` | dt: секунды; выбирает уровень по расстоянию до camera и обновляет dither-переход. |
+| `forceLevel(i)` | i: индекс уровня от 0; принудительно выбирает этот уровень сейчас, последующие update снова выбирают по камере. |
 | `dispose()` | (уровни часто шарят ресурсы). |
-| `computeRadius()` | Радиус для screen-метрики: |
+| `computeRadius()` | Вычисляет охватывающий уровни радиус с учётом смещений детей; возвращает number и сохраняет this.radius. Мировой масштаб группы не учитывается. |
 
 *Приватные (`_…`, не часть публичного контракта): 2 — `_patchLevel`, `_boundary`*
 
@@ -1654,7 +1708,7 @@ Halton(i, base) — низко-дискрепансная последовате
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `TF_DITHER_PARS_GLSL` | GLSL, ~1 КБ | 3.2 LODGroup + dithered cross-fade Unity-подобный LOD: уровни переключаются по дистанции ИЛИ экранному размеру (bounding-сфера группы / проекция), гистерезис… |
-| `TF_DITHER_MAIN_GLSL` | GLSL, ~1 КБ | — |
+| `TF_DITHER_MAIN_GLSL` | GLSL, ~1 КБ | Строка GLSL для TF_DITHER_MAIN_GLSL. Используется соответствующим материалом/проходом; не функция JavaScript. |
 
 *3.3 frustum-куллинг*
 
@@ -1670,8 +1724,8 @@ BVH по сферам: медианные сплиты по длинной ос�
 
 | Сигнатура | Описание |
 |---|---|
-| `build(items)` |  |
-| `query(frustum, out)` | frustum-запрос: |
+| `build(items)` | items: записи со sphere: THREE.Sphere; строит BVH сфер. После перемещения статических объектов дерево нужно перестроить. |
+| `query(frustum, out)` | frustum: THREE.Frustum, out: массив; дописывает ref пересекающихся элементов и возвращает out. Для нового запроса предварительно очистите out. |
 | `clear()` | оставался жив после dispose (утечка ~2 КБ/объект). |
 
 *Приватные (`_…`, не часть публичного контракта): 2 — `_buildNode`, `_growStack`*
@@ -1682,23 +1736,23 @@ BVH по сферам: медианные сплиты по длинной ос�
 
 Frustum-куллинг объектов сцены через `CullBVH`: у добавленных объектов считаются мировые bounding-сферы, невидимые отключаются до рендера. Работает батчами за кадр.
 
-**`new SceneCuller(options)`**
+**`new SceneCuller(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `camera` | `null` | — |
-| `enabled` | `true` | — |
+| `camera` | `null` | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
+| `enabled` | `true` | boolean: включить работу системы. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `add(object, options = {})` |  |
-| `remove(object)` |  |
+| `add(object, options = {})` | object: Object3D, options.dynamic=true для движущихся; возвращает запись с мировой sphere или null. |
+| `remove(object)` | object: ранее зарегистрированный Object3D; восстанавливает его видимость и удаляет из куллера. |
 | `refresh(object = null)` | Пересчитать сферы (после перемещения статичных объектов/перестройки чанков). |
-| `restoreAll()` | Вернуть видимость всем отсечённым объектам (то, что было скрыто самим куллером; пользовательские `visible = false` не трогаем — для каждого… |
-| `update()` |  |
-| `dispose()` |  |
+| `restoreAll()` | Восстанавливает видимость объектов, скрытых этим куллером; сохраняет пользовательские visible=false. Возвращает this. |
+| `update()` | Пересчитывает frustum камеры, динамические bounds и visible объектов; вызывать после перемещений камеры/объектов. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 ### computeWorldSphere(object, out, depth = 0)
 
@@ -1712,7 +1766,7 @@ Frustum-куллинг объектов сцены через `CullBVH`: у до
 @param {THREE.Object3D} object - Объект (мировые матрицы должны быть свежими).
 @param {THREE.Sphere} out - Куда писать результат.
 @param {number} [depth=0] - Внутреннее: уровень рекурсии (индекс скретча).
-@returns {THREE.Sphere|null} `out`, либо `null`, если границ нет вовсе.
+@returns {THREE.Sphere| null} `out`, либо `null`, если границ нет вовсе.
 ```
 
 *3.4 окклюзионный куллинг*
@@ -1723,30 +1777,30 @@ Frustum-куллинг объектов сцены через `CullBVH`: у до
 
 Софтверный Hi-Z окклюзионный куллинг (CPU, без GPU-запросов, классика GPU Gems ch.29): сетка глубин ~128×72; окклюдеры (крупные непрозрачные AABB) консервативно растеризуются в сетку, окклюды (bounding-сферы) отбрасываются, если полностью перекрыты.
 
-**`new OcclusionCuller(options)`**
+**`new OcclusionCuller(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `gridWidth` | `128` | — |
-| `gridHeight` | `72` | — |
-| `hysteresis` | `3` | — |
-| `bias` | `0.1` | — |
-| `camera` | `null` | — |
-| `enabled` | `true` | — |
+| `gridWidth` | `128` | number: ширина CPU depth-grid в ячейках. |
+| `gridHeight` | `72` | number: высота CPU depth-grid в ячейках. |
+| `hysteresis` | `3` | number: число последовательных кадров окклюзии до скрытия. |
+| `bias` | `0.1` | number: запас по глубине при тесте окклюзии; увеличьте для более консервативного отсечения. |
+| `camera` | `null` | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
+| `enabled` | `true` | boolean: включить работу системы. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `addOccluder(source, options = {})` |  |
-| `removeOccluder(entry)` |  |
-| `addOccludee(object, options = {})` |  |
-| `removeOccludee(object)` |  |
-| `restoreAll()` | Вернуть видимость всем скрытым окклюдии (см. |
-| `update()` |  |
+| `addOccluder(source, options = {})` | source: Object3D или Box3; регистрирует непрозрачный заслон, возвращает запись для removeOccluder. |
+| `removeOccluder(entry)` | entry: запись из addOccluder; удаляет заслон. |
+| `addOccludee(object, options = {})` | object: Object3D; регистрирует проверяемый объект с options (см. конструктор/refresh). |
+| `removeOccludee(object)` | object: зарегистрированный Object3D; удаляет проверку и восстанавливает его видимость. |
+| `restoreAll()` | Восстанавливает видимость объектов, скрытых проверкой окклюзии; возвращает this. |
+| `update()` | Обновляет CPU depth-grid и скрывает объекты за зарегистрированными заслонами; вызывайте после SceneCuller. |
 | `setGridSize(w, h)` | Сменить разрешение сетки глубин (по умолчанию 128×72). |
 | `getDepthGrid(out = null)` | Копия сетки глубин для отладочной визуализации (демо рисует её в 2D canvas). |
-| `dispose()` |  |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 2 — `_refreshOccluder`, `_showOccludee`*
 
@@ -1756,13 +1810,13 @@ Frustum-куллинг объектов сцены через `CullBVH`: у до
 
 *строка 8268*
 
-и без GC-давления), Vector3-скретчи остались только для resolveHit (E1/E2).
+BVH по треугольникам BufferGeometry для быстрых локальных raycast. Геометрия обязательна; position не должен быть interleaved. raycastMesh переводит мировой луч в локальную систему меша и результат обратно.
 
-**`new MeshBVH(options)`**
+**`new MeshBVH(geometry, options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `leafSize` | — | — |
+| `leafSize` | `6` | number: максимум треугольников в листе MeshBVH; по умолчанию 6. |
 
 **Методы:**
 
@@ -1785,9 +1839,21 @@ Frustum-куллинг объектов сцены через `CullBVH`: у до
 
 | Имя | Значение / состав | Описание |
 |---|---|---|
-| `StaticBatcher` | ключи: `mergeGeometries`, `batchByMaterial` | — |
+| `StaticBatcher` | ключи: `mergeGeometries`, `batchByMaterial` | Объект функций статического слияния BufferGeometry и группировки Mesh по материалу; не конструктор. |
 
 *3.7 потоковый террейн*
+
+### StaticBatcher
+
+Объект функций для **неподвижных** мешей. Исходные matrixWorld должны быть
+обновлены до вызова; вершины результата находятся в мировых координатах,
+поэтому parent должен иметь единичную трансформацию. Внешние материалы
+переиспользуются, исходные geometry не освобождаются автоматически.
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `mergeGeometries(items, options = {})` | items: массив {geometry:BufferGeometry,matrix:Matrix4,color?:ColorRepresentation}; options: {maxVertices:65000,useUint32:false,vertexColors:false}. Возвращает BufferGeometry[]; каждую геометрию освобождает вызывающий. |
+| `batchByMaterial(objects, options = {})` | objects: Mesh[] с одним материалом; options: {parent?,removeOriginals:true,materialOverride?,maxVertices?,useUint32?}. Возвращает Mesh[], группируя по материалу. InstancedMesh/SkinnedMesh пропускает; original mesh удаляется из parent, но его ресурсы не освобождаются. |
 
 ### TerrainStreamer
 
@@ -1795,38 +1861,38 @@ Frustum-куллинг объектов сцены через `CullBVH`: у до
 
 Потоковая подгрузка чанков террейна вокруг камеры (focus): пул Web Worker’ов собирает геометрию (`buildTerrainWorkerSource`), LOD-кольца, бюджет времени на кадр, таймаут зависшего воркера с деградацией в синхронный режим.
 
-**`new TerrainStreamer(options)`**
+**`new TerrainStreamer(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `parent` | `null` | — |
+| `parent` | `null` | THREE.Object3D или null: куда автоматически добавлять созданные меши. |
 | `chunkSize` | `64` | Material \| (chunk)=>Material |
-| `viewDistance` | `5` | — |
+| `viewDistance` | `5` | number: радиус загрузки в чанках вокруг focus. |
 | `lodRings` | `[` | в чанках (Chebyshev) LOD-кольца: [{maxDist, segments}] по возрастанию maxDist; последнее |
-| `skirtCells` | `2.5` | — |
+| `skirtCells` | `2.5` | number: глубина юбки чанка в единицах шага сетки; закрывает швы LOD. |
 | `budgetMs` | `4` | глубина юбки = step × skirtCells |
-| `workers` | `0` | — |
-| `maxInFlight` | `Math.max(2, this.workers * 2` | — |
-| `workerTimeoutMs` | `30000` | — |
-| `yOffset` | `0` | — |
-| `focus` | `null` | — |
-| `onChunkBuilt` | `null` | — |
+| `workers` | `0` | number: количество Web Workers; 0 — генерация на основном потоке. |
+| `maxInFlight` | `Math.max(2, workers * 2)` | number: лимит одновременно выполняемых заданий чанков. |
+| `workerTimeoutMs` | `30000` | number: тайм-аут задания Worker, миллисекунды. |
+| `yOffset` | `0` | number: вертикальное смещение видимого мира, добавляется к Terrain.height. |
+| `focus` | `null` | Object3D/Vector3: центр стриминга и LOD; обычно camera. |
+| `onChunkBuilt` | `null` | function(chunk): callback после готовности чанка; см. также событие chunkBuilt. |
 | `onChunkRemoved` | `null` | callback(chunk) |
-| `terrain` | — | — |
-| `material` | — | — |
+| `terrain` | — | Terrain: источник аналитических высот; для смещённого мира передавайте groundFn. |
+| `material` | — | THREE.Material, материал рендера; должен соответствовать геометрии и её атрибутам. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `update()` |  |
+| `update()` | Обновляет очередь чанков вокруг focus, принимает Worker-результаты и укладывает сборку в budgetMs. |
 | `height(x, z)` | для физики/спавна. |
 | `getChunkAt(x, z)` | Гото́вый чанк, накрывающий мировую точку (x, z), либо undefined. |
 | `chunkIndexAt(x, z)` | Индексы чанка, накрывающего мировую точку. |
 | `markDirty(cx, cz)` | v3.0 (T1): пометить чанк затронутым рантайм-правкой. Пока чанк в dirty-списке, воркерные результаты для него отбрасываются, сборка идёт sync-путём (воркеры не видят `Terrain._edits`). Возвращает `this`. |
 | `rebuildEdited()` | v3.0 (T1): синхронно пересобрать все помеченные `markDirty` чанки на main-thread. Возвращает `this`. |
-| `forceRebuildAll()` |  |
-| `dispose()` |  |
+| `forceRebuildAll()` | Сбрасывает построенные чанки/очередь для полной перестройки при следующих update(). |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 17 — `_segmentsForRing`, `_initWorkers`, `_checkWorkerHealth`, `_freeWorker`, `_dispatchWorker`, `_expireStaleRequests`, `_onWorkerMessage`, `_updateFocus`, `_countBuildsInFlight`, `_enqueue`, `_dequeue`, `_jobInFlight`, `_jobStillNeeded`, `_prepareJob`, `_buildSync`, `_assemble`, `_removeChunk`*
 
@@ -1883,14 +1949,14 @@ height: Float32Array size*size в [0,1]; strength — глубина микро�
 
 | Имя | Значение / состав | Описание |
 |---|---|---|
-| `TERRAIN_TEXTURE_KINDS` | `['grass', 'rock', 'snow', 'sand', 'dirt', 'gravel']` | — |
+| `TERRAIN_TEXTURE_KINDS` | `['grass', 'rock', 'snow', 'sand', 'dirt', 'gravel']` | Массив допустимых строковых имён для соответствующей фабрики/типа деталей. |
 | `TF_TERRAIN_TEX_STYLE` | ключи: `grass`, `rock`, `snow`, `sand`, `dirt`, `gravel` | albedoA/albedoB — градиент полноцветного режима (sRGB, как у palette Terrain). |
 
 ### createTerrainSplatmap(terrain, chunkX = 0, chunkZ = 0, size = 128, opts = {})
 
 *строка 11493*
 
-Сплат-карта чанка террейна (v3.0, T3): `DataTexture` RGBA с весами покрытий `[grass, rock, sand, dirt]` (сумма нормирована к 1). Распределение — по высоте и наклону (песок у воды, камень на склонах/высоте) с шумовыми пятнами земли. Раскопки: `|terrain.getEditDelta(x,z)| > eps` форсирует `dirt` (голая почва). Используется в `createTerrainMaterial({ splatmap })` / `installTerrainDetailPatch(material, { splatmap })`.
+Сплат-карта чанка террейна (v3.0, T3): `DataTexture` RGBA с весами покрытий `[grass, rock, sand, dirt]` (сумма нормирована к 1). Распределение — по высоте и наклону (песок у воды, камень на склонах/высоте) с шумовыми пятнами земли. Раскопки: `| terrain.getEditDelta(x,z)| > eps` форсирует `dirt` (голая почва). Используется в `createTerrainMaterial({ splatmap })` / `installTerrainDetailPatch(material, { splatmap })`.
 
 | Аргумент / опция | По умолчанию | Описание |
 |---|---|---|
@@ -1931,7 +1997,7 @@ options.splatmap вставляет splat-слой [grass, rock, sand, dirt] п�
   strength?:number, tiling?:number, dirtStrength?:number, soilColor?:number[],
   jitter?:number}} [options.splatmap] сплат-карта покрытий (v3.0, T3).
 @param {boolean|{enabled?:boolean, strength?:number, scale?:number,
-  dir?:THREE.Vector3|number[], uniforms?:object, cloudLayer?:object}}
+  dir?:THREE.Vector3| number[], uniforms?:object, cloudLayer?:object}}
   [options.cloudShadows] тени облаков на террейне (v3.0, S3; по умолчанию off).
 @returns {THREE.Material} тот же материал (патчуется на месте).
 ```
@@ -1946,9 +2012,9 @@ options.splatmap вставляет splat-слой [grass, rock, sand, dirt] п�
 @param {object} [options]
 @param {Terrain} [options.terrain] источник параметров бленда (waterLevel, amplitude).
 @param {number} [options.yOffset=0] вертикальный сдвиг чанков (мировой Y).
-@param {object|false} [options.textures] {grass,rock,snow,sand} → {map, normalMap};
+@param {object| false} [options.textures] {grass,rock,snow,sand} → {map, normalMap};
 undefined/true — сгенерировать процедурно; false — материал БЕЗ detail-патча.
-@param {number|false} [options.detail=0.75] сила детали (0..1); false — без патча.
+@param {number| false} [options.detail=0.75] сила детали (0..1); false — без патча.
 @param {number} [options.normalStrength=1] сила микрорельефа нормали.
 @param {number} [options.texWorldSize=6] мировых единиц на тайл текстуры.
 @param {number} [options.roughMix=0.85] доля per-layer roughness.
@@ -1959,7 +2025,7 @@ undefined/true — сгенерировать процедурно; false — м
 @param {number} [options.textureNormalStrength=2.2] normalStrength генерируемых текстур (R3).
 @param {number} [options.textureContrast] контраст генерируемых текстур (R3).
 @param {number} [options.textureAnisotropy] анизотропия генерируемых текстур (R3).
-@param {FogManager|null} [options.fog] установить installFogPatch.
+@param {FogManager| null} [options.fog] установить installFogPatch.
 @param {boolean} [options.sunShadow=true] установить installSunShadowPatch (CSM).
 @param {object} [options.blend] {sandEdge, slopeRock, snowStart, snowEnd} —
 ручные пороги бленда (иначе из terrain).
@@ -1967,7 +2033,7 @@ undefined/true — сгенерировать процедурно; false — м
   strength?:number, tiling?:number, dirtStrength?:number}} [options.splatmap]
 RGBA-карта [grass, rock, sand, dirt] из createTerrainSplatmap (v3.0, T3).
 @param {boolean|{enabled?:boolean, strength?:number, scale?:number,
-  dir?:THREE.Vector3|number[], uniforms?:object, cloudLayer?:object}}
+  dir?:THREE.Vector3| number[], uniforms?:object, cloudLayer?:object}}
   [options.cloudShadows] тени облаков на террейне (v3.0, S3; по умолчанию off).
 @param {object} [options.cloudLayer] CloudLayer (или {uniforms}) — источник
 живых униформ облаков для теней (uWindOff/uCloudParams/uCloudParams2).
@@ -1996,25 +2062,25 @@ side, flatShading, dithering, vertexColors.
 
 Растительность и камни террейна: instanced-размещение detail-типов (деревья/кусты/трава/камни — `TF_DETAIL_TYPES`) по чанкам с шумовой плотностью, culling по дистанции/фрустуму, ветер через sway-шейдер.
 
-**`new TerrainDetailManager(options)`**
+**`new TerrainDetailManager(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `chunkSize` | `(this.streamer !== null ? this.streamer.chunkSize : 64` | — |
-| `yOffset` | `(this.streamer !== null ? this.streamer.yOffset : 0` | — |
-| `scatterCount` | `420` | — |
-| `seed` | `(this.terrain.seed !== undefined ? this.terrain.seed : 0` | — |
-| `budgetMs` | `3` | — |
-| `focus` | `null` | — |
-| `fog` | `null }` | — |
-| `streamer` | — | — |
-| `terrain` | — | — |
-| `parent` | — | — |
-| `scatter` | — | — |
+| `chunkSize` | `streamer ? streamer.chunkSize : 64` | number: размер чанка (дефолт — streamer.chunkSize, иначе 64) (R3). |
+| `yOffset` | `streamer ? streamer.yOffset : 0` | number: вертикальный сдвиг мира (из streamer). |
+| `scatterCount` | `420` | number: сэмплов scatter() на чанк. |
+| `seed` | `terrain.seed ?? 0` | number: seed PRNG заселения (дефолт — terrain.seed) (R3). |
+| `budgetMs` | `3` | number: бюджет заселения на кадр. |
+| `focus` | `null` | object: камера/Object3D/Vector3 — фокус LOD-колец (дефолт — streamer.focus) (R3). |
+| `fog` | `null` | FogManager\| null: туман движка для создаваемых материалов растительности (R3). |
+| `streamer` | — | TerrainStreamer: источник событий чанков. |
+| `terrain` | — | Terrain: (иначе берётся из streamer.terrain) |
+| `parent` | — | THREE.Object3D: куда вешать страницы инстансов. |
+| `scatter` | — | Function: своя функция рассеивания (chunkX, chunkZ, size, count) → items (формат Terrain.scatter). |
 | `types` | — | геометрии/материалы, созданные менеджером (dispose) |
 | `sway` | — | геометрии/материалы, созданные менеджером (dispose) |
-| `geometries` | — | — |
-| `materials` | — | — |
+| `geometries` | — | object: {tree, rock, bush, grass} — свои меши. |
+| `materials` | — | object: {tree, ...} — свои материалы. |
 
 **Методы:**
 
@@ -2023,10 +2089,10 @@ side, flatShading, dithering, vertexColors.
 | `ringOf(cx, cz)` | Кольцо LOD (Чебышёв) чанка от текущего фокуса. |
 | `populateChunk(cx, cz)` | Немедленно заселить чанк (вне очереди). |
 | `removeChunk(cx, cz)` | Снять всю растительность чанка. |
-| `refresh()` | Перезаселить чанки (после смены density/maxRing/после clear()): |
+| `refresh()` | Ставит занятые и готовые чанки в очередь полного перезаселения после смены density/maxRing или clear(); обработка ограничена budgetMs. |
 | `clear()` | Мгновенно снять всё. |
-| `update(dt)` | Кадровый тик: |
-| `dispose()` |  |
+| `update(dt)` | dt: секунды; обновляет ветер и очередь заселения/синхронизации в пределах budgetMs. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 *Приватные (`_…`, не часть публичного контракта): 10 — `_onChunkBuilt`, `_enqueueSync`, `_eligChanged`, `_onChunkRemoved`, `_focusPosition`, `_itemRand`, `_populateNow`, `_addTypes`, `_syncChunk`, `_flush`*
 
@@ -2074,13 +2140,13 @@ side, flatShading, dithering, vertexColors.
 |---|---|---|
 | `TF_SWAY_TIME` | ключи: `value` | Общий clock ветра для standalone-материалов (менеджеры ведут свой). |
 | `TF_DETAIL_DEFAULTS` | ключи: `tree`, `rock`, `bush`, `grass` | budget — потолок инстансов, sway — параметры ветра (null — без ветра). |
-| `TF_DETAIL_TYPES` | `['tree', 'rock', 'bush', 'grass']` | — |
+| `TF_DETAIL_TYPES` | `['tree', 'rock', 'bush', 'grass', 'flower']` | Массив допустимых строковых имён для соответствующей фабрики/типа деталей. |
 
 #### GLSL-чанки (шейдерный код)
 
 | Имя | Значение / состав | Описание |
 |---|---|---|
-| `TF_SWAY_GLSL` | GLSL, ~1 КБ | — |
+| `TF_SWAY_GLSL` | GLSL, ~1 КБ | Строка GLSL для TF_SWAY_GLSL. Используется соответствующим материалом/проходом; не функция JavaScript. |
 | `TF_SWAY_VERT` | GLSL, ~1 КБ | одного типа качаются не в ногу), маска от ЛОКАЛЬНОЙ Y (низ закреплён). |
 
 *4.4 вода*
@@ -2089,39 +2155,39 @@ side, flatShading, dithering, vertexColors.
 
 *extends `Mesh`; строка 10681*
 
-Поверхность воды (`Mesh`): процедурные FBM-волны в вершинном шейдере, береговая пена по shore-height текстуре (`createShoreHeightTexture`), привязка к SunCycle/FogManager; follow за камерой.
+Поверхность воды (`Mesh`): сумма четырёх синусоидальных волн в вершинном шейдере, береговая пена по shore-height текстуре (`createShoreHeightTexture`), привязка к SunCycle/FogManager; follow за камерой.
 
-**`new WaterSurface(options)`**
+**`new WaterSurface(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `size` | `1400` | — |
-| `segments` | `96` | — |
-| `colorDeep` | `0x0d3244` | — |
-| `colorShallow` | `0x2f7f92` | — |
-| `colorFoam` | `0xe8f2f4` | — |
-| `zenith` | `0x3f6fb5` | — |
-| `horizon` | `0x9fc0dd` | — |
-| `sunIntensity` | `3.0 }` | — |
-| `normalStrength` | `1.0` | — |
-| `foamScale` | `0.8` | — |
-| `opacity` | `0.42` | — |
-| `specStrength` | `0.55` | — |
-| `gloss` | `380` | — |
-| `skyGlow` | `0.35` | — |
-| `foamThreshold` | `0.62` | — |
-| `shoreRange` | `10` | — |
-| `depthWrite` | `true` | — |
+| `size` | `1400` | number: размер плоскости (мировые единицы). |
+| `segments` | `96` | number: сегменты сетки (для вершинных волн). |
+| `colorDeep` | `0x0d3244` | ColorRepresentation: цвет глубокой воды. |
+| `colorShallow` | `0x2f7f92` | ColorRepresentation: цвет мелководья. |
+| `colorFoam` | `0xe8f2f4` | ColorRepresentation: цвет пены. |
+| `zenith` | `0x3f6fb5` | ColorRepresentation: цвет неба у зенита в приближённом отражении. |
+| `horizon` | `0x9fc0dd` | ColorRepresentation: цвет горизонта в приближённом отражении. |
+| `sunIntensity` | `3.0` | number: интенсивность солнечного блика до привязки SunCycle. |
+| `normalStrength` | `1.0` | number: сила возмущения нормали воды. |
+| `foamScale` | `0.8` | number: пространственная частота рисунка пены. |
+| `opacity` | `0.42` | number: непрозрачность, обычно 0..1. |
+| `specStrength` | `0.55` | number: интенсивность зеркального блика. |
+| `gloss` | `380` | number: степень блеска; больше — уже блик. |
+| `skyGlow` | `0.35` | number: вклад отражённого неба. |
+| `foamThreshold` | `0.62` | number: порог образования пены на волнах. |
+| `shoreRange` | `10` | number: диапазон высот shore-карты для береговой пены, мировые единицы. |
+| `depthWrite` | `true` | boolean: записывать глубину поверхности. |
 | `renderOrder` | `-1` | renderOrder < 0: вода рисуется РАНЬШЕ прочих прозрачных (частицы/дождь поверх воды), depthWrite=true отсекает то, что под водой. |
-| `level` | `0` | — |
-| `timeScale` | `1` | — |
-| `follow` | `null` | — |
-| `vertexWaveAmp` | `1` | — |
-| `vertexWaves` | `true` | — |
-| `fog` | — | — |
-| `sunDir` | — | — |
-| `waves` | — | — |
-| `sunCycle` | — | — |
+| `level` | `0` | number: уровень воды (waterLevel террейна). |
+| `timeScale` | `1` | number: множитель скорости внутреннего времени анимации. |
+| `follow` | `null` | object\| null: камера/Object3D/Vector3/{position:Vector3} — плоскость следует за ним со снапом на ячейку (волны мировые — фаза не плывёт). |
+| `vertexWaveAmp` | `1` | number: амплитуда вершинных волн (vertexWaves=false → 0) (R3). |
+| `vertexWaves` | `true` | boolean: вершинное смещение у камеры. |
+| `fog` | — | FogManager\| null: общие униформы тумана движка. |
+| `sunDir` | — | THREE.Vector3: направление солнца (или живой объект). |
+| `waves` | — | Array: 4 волны: {direction (рад) ИЛИ dir {x,y}, length (длина волны), amplitude, speed}. Меньше 4 — дополнятся дефолтом. |
+| `sunCycle` | — | SunCycle\| null: bindSunCycle сразу. |
 | `reflection` | `false` | v3.0 (W1): planar-отражение. `true` \| `{ enabled=false, resolutionScale=0.5, clipBias=0.0, scene?, renderer? }` — при `enabled` создаёт `PlanarReflection`; scene/renderer включают авто-привязку. |
 | `refraction` | `false` | v3.0 (W2): depth-based преломление/поглощение. `true` \| `{ enabled=false, strength=0.02, underwaterTint=0x1a4a55, depthTexture?, post? }` — при привязке PostPipeline создаётся отдельный depth-prepass суши (без feedback loop framebuffer). |
 
@@ -2129,18 +2195,18 @@ side, flatShading, dithering, vertexColors.
 
 | Сигнатура | Описание |
 |---|---|
-| `setWaves(list)` | Волны: |
-| `setLevel(y)` |  |
-| `bindSunCycle(cycle)` | Подключить SunCycle: |
-| `unbindSunCycle()` |  |
+| `setWaves(list)` | list: до 4 объектов {direction: радианы либо dir: {x,y}, length, amplitude, speed}. Недостающие волны берутся из TF_WATER_DEFAULT_WAVES; возвращает this. |
+| `setLevel(y)` | y: абсолютная высота воды в мировых единицах; меняет position.y, возвращает this. |
+| `bindSunCycle(cycle)` | cycle: SunCycle; связывает waterUniforms и живые направления/цвета солнца и неба. Один waterUniforms-слот на цикл; возвращает this. |
+| `unbindSunCycle()` | Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this. |
 | `attachReflection(scene, renderer)` | v3.0 (W1): включить planar-отражение — вешает `onBeforeRender` на воду и обновляет `uReflectionMap`. Без `reflection.enabled` — warning. Возвращает `this`. |
 | `bindPostPipeline(post)` | v3.0 (W2): зарегистрировать поверхность для отдельной глубины суши `post.refractionDepthRT.depthTexture`. Дополнительный проход существует только при привязанных refraction-поверхностях. Возвращает `this`. |
 | `setDepthTexture(texture)` | v3.0 (W2): прямая привязка depth-текстуры для преломления; `null` — выключить depth-based поглощение. Возвращает `this`. |
-| `setShoreHeightTexture(texture, rect)` | Береговая пена: |
+| `setShoreHeightTexture(texture, rect)` | texture: карта из createShoreHeightTexture; rect: {worldSize, centerX, centerZ, range?} в мировых единицах. Подключает береговую пену; возвращает this. |
 | `heightAt(x, z, t)` | Высота волн в мировой точке — JS-зеркало tfWaterH (тот же порядок ops). |
-| `isUnderwater(cameraOrY)` |  |
-| `update(dt)` | Кадровый тик (система Engine): |
-| `dispose()` |  |
+| `isUnderwater(cameraOrY)` | cameraOrY: камера/Object3D с position.y либо числовая высота; возвращает boolean сравнения с уровнем воды. |
+| `update(dt)` | dt: секунды; обновляет время волн и следование за камерой. Для самостоятельного объекта зарегистрируйте в Engine один раз. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 ### PlanarReflection
 
@@ -2148,7 +2214,7 @@ side, flatShading, dithering, vertexColors.
 
 Зеркальная камера + выделенный `WebGLRenderTarget` (v3.0, W1) — семантика three.js Reflector, но внутри движка, без addons. `attach(water, scene, renderer)` вешает `water.onBeforeRender` и обновляет `uReflectionMap`/`uReflectionMatrix`; `render()` обычно вызывает сам хук. Используется через `WaterSurface({ reflection: { enabled: true } })` или напрямую.
 
-**`new PlanarReflection(options)`**
+**`new PlanarReflection(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
@@ -2183,7 +2249,7 @@ Shore-карта высот для береговой пены: R = (height - le
 
 | Имя | Значение / состав | Описание |
 |---|---|---|
-| `TF_WATER_DEFAULT_WAVES` | `[{ direction: 0.35, lengt…, { direction: 1.31, lengt…, { direction: 2.53, lengt…, { direction: 4.02, lengt…]` | — |
+| `TF_WATER_DEFAULT_WAVES` | `[{ direction: 0.35, lengt…, { direction: 1.31, lengt…, { direction: 2.53, lengt…, { direction: 4.02, lengt…]` | Массив четырёх волн {direction,length,amplitude,speed}; direction в радианах, длина/амплитуда в мировых единицах. |
 
 #### GLSL-чанки (шейдерный код)
 
@@ -2191,8 +2257,8 @@ Shore-карта высот для береговой пены: R = (height - le
 |---|---|---|
 | `TF_WATER_WAVES_GLSL` | GLSL, ~1 КБ | Общая часть вершинного и фрагментного шейдеров: волны + аналитическая нормаль. |
 | `TF_WATER_REFLECTION_GLSL` | GLSL | v3.0 (W1/W2): planar-отражение (`uReflectionMap`/`uReflectionMatrix`, френель) и depth-based преломление с `underwaterTint`; подключается только при `reflection`/`refraction`. |
-| `TF_WATER_VERT` | GLSL, ~1 КБ | — |
-| `TF_WATER_FRAG` | GLSL, ~3 КБ | — |
+| `TF_WATER_VERT` | GLSL, ~1 КБ | Строка GLSL для TF_WATER_VERT. Используется соответствующим материалом/проходом; не функция JavaScript. |
+| `TF_WATER_FRAG` | GLSL, ~3 КБ | Строка GLSL для TF_WATER_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |
 
 *4.5 фасад*
 
@@ -2235,6 +2301,14 @@ heightfield/collision (collision), splatmap/splatmapTexture/refreshSplatmap (spl
 
 ---
 
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `refreshSplatmap(cx, cz)` | При splatmap:true пересоздаёт карту чанка (индексы, не мировые координаты). Возвращает DataTexture; предыдущая внешне удерживаемая карта остаётся ответственностью владельца. |
+| `normal(x, z, out, eps)` | x/z: мировые координаты; out: Vector3 (необязателен), eps: шаг производной. Возвращает нормаль; без out это переиспользуемый scratch. |
+| `bindPhysics(p)` | p: PhysicsWorld (по умолчанию исходный physics). Привязывает groundHeight и опциональный grid collider; возвращает фасад. |
+| `unbindPhysics()` | Снимает только принадлежащие фасаду heightfield-привязки. Возвращает фасад. |
+| `dispose()` | Снимает системы/Workers/привязки physics и освобождает собственные материалы, текстуры, воду и детали. |
+
 ## Часть 5: небо
 
 > ThreeForge Engine — часть 5: небо (SkyDome + CloudLayer + createSkySystem) До этой части вся математика неба в движке была, а самого неба не было: SunCycle (1.5) считал uZenith/uHorizon/uSunColor/uSunIntensity/ uNightFactor и писал их в skyUniforms — но skyUniforms по умолчанию null: писать было некуда; FogManager (1.75) двигал sky за камерой (follow + scale 0.98·far) и писал uSkyFogAmt — но sky = null; WeatherManager (1.9) писал uFlash (молнии) в skyUniforms — null; WaterSurface (4.4) отражала процедурное небо (uZenith/uHorizon) — отражать было нечего; PostPipeline (3.1c) god-rays используют пиксели неба (depth ≥ 0.9995) как источник лучей — неба не было → лучам не откуда бить. Состав…
@@ -2247,43 +2321,43 @@ heightfield/collision (collision), splatmap/splatmapTexture/refreshSplatmap (spl
 
 SkyDome — купол неба (система Engine: update(dt); меш для сцены). Связи (всё опционально, как у WaterSurface): bindSunCycle(cycle) — контракт skyUniforms: SunCycle._apply() пишет uZenith/uHorizon/uSunColor/uSunIntensity/uNightFactor; uSunDir/uMoonDir/uZenith/uHorizon/uSunColor получают ЖИВЫЕ объекты цикла (без копий — что насчитал _compute, сразу видно); cycle.skyUniforms = uniforms; bindFog(fog) — fog.sky = купол (follow + scale 0.98·far), fog.skyRadius = radius, fog.skyUniforms = uniforms (uSkyFogAmt), tfFogColor.value → живой Color тумана; bindWeather(weather) — weather.skyUniforms =…
 
-**`new SkyDome(options)`**
+**`new SkyDome(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `radius` | `2400` | — |
-| `segments` | `32` | — |
-| `flashColor` | `0xdfe9ff` | — |
-| `sunSizeDeg` | `0.9` | — |
-| `sunHaloPower` | `18` | — |
-| `sunHalo` | `0.42` | — |
-| `sunHDR` | `2.6` | — |
-| `moonSizeDeg` | `1.15` | — |
-| `moonHalo` | `0.09` | — |
-| `moonBrightness` | `1.35` | — |
-| `moonMare` | `0.22` | — |
-| `starDensity` | `0.7` | — |
-| `starBrightness` | `1.35` | — |
-| `starTwinkleSpeed` | `2.2` | — |
-| `starTwinkle` | `0.35` | — |
-| `starScaleA` | `90` | — |
-| `starScaleB` | `175` | — |
-| `starBrightB` | `0.38` | — |
-| `starColorMix` | `0.55` | — |
-| `gradientStart` | `-0.05` | — |
-| `gradientEnd` | `0.55` | — |
-| `sunsetGlow` | `0.9` | — |
+| `radius` | `2400` | number: радиус купола (мировые единицы; реальный размер = 0.98·camera.far — scale ставит follow/FogManager). |
+| `segments` | `32` | number: тесселяция сферы (всё считает фрагментный шейдер по направлению — сетка нужна только гладкая). |
+| `flashColor` | `0xdfe9ff` | ColorRepresentation: цвет вспышки молнии. |
+| `sunSizeDeg` | `0.9` | number: угловой размер диска солнца, градусы. |
+| `sunHaloPower` | `18` | number: степень затухания ореола солнца. |
+| `sunHalo` | `0.42` | number: интенсивность ореола солнца. |
+| `sunHDR` | `2.6` | number: HDR-яркость солнечного диска. |
+| `moonSizeDeg` | `1.15` | number: угловой размер лунного диска, градусы. |
+| `moonHalo` | `0.09` | number: интенсивность ореола луны. |
+| `moonBrightness` | `1.35` | number: яркость диска луны. |
+| `moonMare` | `0.22` | number: контраст пятен лунных морей. |
+| `starDensity` | `0.7` | number: плотность процедурных звёзд. |
+| `starBrightness` | `1.35` | number: общая яркость звёзд. |
+| `starTwinkleSpeed` | `2.2` | number: скорость мерцания звёзд. |
+| `starTwinkle` | `0.35` | number: сила мерцания звёзд. |
+| `starScaleA` | `90` | number: частота основного звёздного поля. |
+| `starScaleB` | `175` | number: частота второго звёздного поля. |
+| `starBrightB` | `0.38` | number: яркость второго звёздного поля. |
+| `starColorMix` | `0.55` | number: сила цветового разнообразия звёзд. |
+| `gradientStart` | `-0.05` | number: начало перехода горизонт–зенит по компоненте направления Y. |
+| `gradientEnd` | `0.55` | number: конец перехода горизонт–зенит по компоненте направления Y. |
+| `sunsetGlow` | `0.9` | number: интенсивность базового сумеречного свечения. |
 | `sunset` | `{ enabled: false }` | Опциональные HDR-полосы заката: `{enabled, width=0.035, bandHeight=0.22, horizonColor=0xffdf32, horizonIntensity=3, bandColor=0xff160b, bandIntensity=1.4, zenithColor=0x343b62, strength=1, elevation=-0.02, range=0.12, azimuthPower=1}`. Высоты/окно солнца заданы через sin угла, не градусы. Пример и туман — [LIGHTING.md](LIGHTING.md). |
-| `belowDarken` | `0.32` | — |
+| `belowDarken` | `0.32` | number: затемнение неба ниже горизонта. |
 | `horizonVeil` | `1` | v2.9 (H1): сила горизонтальной вуали — сведения неба к цвету тумана у горизонта (непрерывность тумана на силуэте); применяется при `bindFog()`, `0` — вуаль выключена. |
 | `veilHeight` | `0.3` | v2.9 (H1): высота полосы вуали по `dir.y` (0.3 ≈ 17° над горизонтом). |
-| `renderOrder` | `10` | — |
-| `timeScale` | `1` | — |
-| `follow` | `null` | — |
-| `autoScale` | `true` | — |
-| `sunCycle` | — | — |
-| `fog` | — | — |
-| `weather` | — | — |
+| `renderOrder` | `10` | number: порядок в opaque-очереди: после геометрии — купол дорисовывает только «пустые» пиксели (без overdraw). Солнце: sunSizeDeg (0.9), sunHaloPower (18), sunHalo (0.42), sunHDR (2.6). Луна: moonSizeDeg (1.15), moonHalo (0.09), moonBrightness (1.35), moonMare (0.22). Звёзды: starDensity (0.7), starBrightness (1.35), starTwinkleSpeed (2.2), starTwinkle (0.35), starScaleA (90), starScaleB (175), starBrightB (0.38), starColorMix (0.55). Небо: gradientStart (-0.05), gradientEnd (0.55), sunsetGlow (0.9), belowDarken (0.32), flashColor (0xdfe9ff). Вуаль горизонта (H1, v2.9): horizonVeil (1) — сила сведения неба к цвету тумана у горизонта (применяется bindFog), veilHeight (0.3) — высота полосы по dir.y; непрерывность затуманенного террейна на силуэте. Атмосфера (шаг 4.2): atmosphere { enabled=false, turbidity=3.0, groundAlbedo=0x4d4b45, scatterIntensity=1.0 } — Preetham-рассеяние поверх градиента (при off шейдер/униформы не меняются). Фаза луны (шаг 4.2): moonPhase { enabled=false } — терминатор по SunCycle.moonPhaseAngle (при off луна как раньше). Закат: sunset { enabled=false, width=0.035, bandHeight=0.22, horizonColor=0xffdf32, horizonIntensity=3, bandColor=0xff160b, bandIntensity=1.4, zenithColor=0x343b62, strength=1, elevation=-0.02, range=0.12, azimuthPower=1 }. Width/bandHeight — sin угловой высоты над горизонтом; elevation/range — окно солнца. Цвета линейные после Color; HDR применяется до tone mapping. directionality=1: 0 окрашивает весь небосвод, 1 только к солнцу; cloudAmbient=0.24 / cloudLight=1: яркость ядра / кромок облаков. |
+| `timeScale` | `1` | number: множитель времени (мерцание звёзд). |
+| `follow` | `null` | THREE.PerspectiveCamera\| object\| null: камера — купол следует за ней (позиция) и масштабируется под 0.98·far (autoScale). |
+| `autoScale` | `true` | boolean: масштабировать под camera.far. |
+| `sunCycle` | — | SunCycle\| null: bindSunCycle сразу. |
+| `fog` | — | FogManager\| null: bindFog сразу (общий tfFogColor). |
+| `weather` | — | WeatherManager\| null: bindWeather сразу (uFlash). |
 | `atmosphere` | `{ enabled: false }` | v3.0 (S1): Preetham-рассеяние поверх градиента. `{ enabled, turbidity=3.0, groundAlbedo=0x4d4b45, scatterIntensity=1.0 }`; при off шейдер/униформы не меняются. |
 | `moonPhase` | `{ enabled: false }` | v3.0 (S2): терминатор луны по `SunCycle.moonPhaseAngle`. `{ enabled }`; при off луна рисуется как раньше. |
 
@@ -2291,22 +2365,22 @@ SkyDome — купол неба (система Engine: update(dt); меш дл�
 
 | Сигнатура | Описание |
 |---|---|
-| `bindSunCycle(cycle)` | Привязать SunCycle: |
-| `unbindSunCycle()` |  |
-| `bindFog(fog)` | Привязать FogManager: |
-| `unbindFog()` |  |
-| `bindWeather(weather)` | Привязать WeatherManager: |
-| `unbindWeather()` |  |
-| `update(dt)` | Кадровый тик (система Engine): |
-| `getState()` |  |
-| `dispose()` | Освобождение: |
+| `bindSunCycle(cycle)` | cycle: SunCycle; связывает skyUniforms и живые направления солнца/луны, цвета и интенсивности. Возвращает this. |
+| `unbindSunCycle()` | Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this. |
+| `bindFog(fog)` | fog: FogManager; связывает цвет и силу тумана, следование за камерой и масштаб купола по дальней плоскости. Возвращает this. |
+| `unbindFog()` | Снимает связь с FogManager и восстанавливает прежнюю привязку. Возвращает this. |
+| `bindWeather(weather)` | weather: WeatherManager; назначает weather.skyUniforms для вспышек молнии. Возвращает this. |
+| `unbindWeather()` | Снимает связь с WeatherManager. Возвращает this. |
+| `update(dt)` | dt: секунды; обновляет время мерцания и следование за камерой. Фасад createSkySystem регистрирует обновление сам. |
+| `getState()` | Возвращает снимок текущего состояния для UI/отладки; изменение снимка не является API настройки. |
+| `dispose()` | Отвязывает контракты, освобождает геометрию и материал. Дочерние CloudLayer освобождаются отдельно либо через createSkySystem.dispose(). |
 
 #### GLSL-чанки (шейдерный код)
 
 | Имя | Значение / состав | Описание |
 |---|---|---|
 | `TF_SKY_VERT` | GLSL, ~1 КБ | 5.1 — SkyDome: шейдеры купола. Вершина отдаёт направление «камера → точка купола» (купол центрирован на камере — направление и есть нормализованная локальная… |
-| `TF_SKY_FRAG` | GLSL, ~6 КБ | — |
+| `TF_SKY_FRAG` | GLSL, ~6 КБ | Строка GLSL для TF_SKY_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |
 | `TF_ATMOSPHERE_GLSL` | GLSL | v3.0 (S1): Preetham-рассеяние (`tfAtmosScatter`) — Rayleigh/Mie по `uTurbidity`/`uGroundAlbedo`/`uScatterIntensity`, поверх художественного градиента; подключается только при `atmosphere.enabled`. |
 
 *5.2 процедурные облака*
@@ -2317,42 +2391,42 @@ SkyDome — купол неба (система Engine: update(dt); меш дл�
 
 CloudLayer — слой процедурных облаков (система Engine: update(dt)). Два режима: автономный — options.follow (камера): сам следует за камерой и масштабируется под 0.98·far; bindSunCycle/bindFog/bindWeather работают как у SkyDome (тот же контракт униформ); в составе — attachTo(skyDome) (делает createSkySystem): облака — ребёнок купола, follow/scale наследуются, униформы SunCycle/Fog/ Weather — ОБЩИЕ {value}-объекты с куполом (одна запись — оба материала видят; uTime тикает купол). Погода: bindWeather(weather) — coverage/darken/ветер следуют rain/snow/ storm и windSpeed/windAngle WeatherManager…
 
-**`new CloudLayer(options)`**
+**`new CloudLayer(options = {})`**
 
 | Опция | По умолчанию | Описание |
 |---|---|---|
-| `radius` | `2364` | — |
+| `radius` | `2364` | number: радиус сферы (≈ 0.985·радиус купола). |
 | `style` | `'procedural'` | `'lowpoly'` включает объёмные облака с плоскими треугольными гранями в одном mesh. |
 | `lowpoly` | `{count: 48, seed: 1, size: 0.055, altitude: 0.22}` | Число облаков (0..512), seed, размер (0.005..0.15) и высота (0.08..0.5) в долях `radius`. Геометрия создаётся один раз. |
-| `segments` | `32` | — |
-| `coverage` | `0.42` | — |
-| `softness` | `0.24` | — |
-| `opacity` | `0.92` | — |
-| `scale` | `0.9` | — |
-| `height` | `1` | — |
-| `warp` | `0.65` | — |
-| `lightStep` | `0.4` | — |
-| `silver` | `0.55` | — |
-| `fadeStart` | `7` | — |
-| `fadeEnd` | `18` | — |
-| `horizonSoft` | `0.05` | — |
-| `flashBoost` | `1.7` | — |
-| `colorBright` | `0xf4f7fb` | — |
-| `brightness` | `1.3` | — |
-| `colorDark` | `0x8b98ac` | — |
-| `flashColor` | `0xdfe9ff` | — |
-| `renderOrder` | `-5` | — |
-| `windSpeed` | `2.4` | — |
-| `windAngle` | `0.6` | — |
-| `windFactor` | `0.02` | — |
-| `coverageResponse` | `4.5` | — |
-| `timeScale` | `1` | — |
-| `follow` | `null` | — |
-| `autoScale` | `true` | — |
-| `octaves` | — | — |
-| `sunCycle` | — | — |
-| `fog` | — | — |
-| `weather` | — | — |
+| `segments` | `32` | number: тесселяция. |
+| `coverage` | `0.42` | number: базовое покрытие 0..1 (погода добавляет сверху: дождь +0.42, гроза +0.64, снег +0.30). |
+| `softness` | `0.24` | number: мягкость края (порог smoothstep). |
+| `opacity` | `0.92` | number: общая непрозрачность (lowpoly: 1). |
+| `scale` | `0.9` | number: пространственная частота шума (больше = мельче облака). |
+| `height` | `1` | number: высота «облачного листа» (угловая проекция: меньше = облака «выше» и мельче у зенита). |
+| `warp` | `0.65` | number: сила доменного искажения. |
+| `lightStep` | `0.4` | number: шаг сэмпла к солнцу (толщина). |
+| `silver` | `0.55` | number: сила «серебряной каймы». |
+| `fadeStart` | `7` | number: дистанционный fade листа (начало). |
+| `fadeEnd` | `18` | number: дистанционный fade листа (конец). |
+| `horizonSoft` | `0.05` | number: начало полосы гашения у горизонта; оно же — clamp знаменателя проекции листа (полоса тянется до horizonSoft·3 + 0.02). |
+| `flashBoost` | `1.7` | number: усиление подсветки молнией. |
+| `colorBright` | `0xf4f7fb` | ColorRepresentation: освещённая сторона облаков. |
+| `brightness` | `1.3` | number: HDR-яркость освещённых облаков (>1 — bloom/god-rays подхватывают яркие кромки). |
+| `colorDark` | `0x8b98ac` | ColorRepresentation: теневая сторона облаков. |
+| `flashColor` | `0xdfe9ff` | ColorRepresentation: цвет вспышки молнии. |
+| `renderOrder` | `-5` | number: порядок в transparent-очереди: облака ДО воды (-1) и погодных полей (0) — дождь/снег видны на их фоне. |
+| `windSpeed` | `2.4` | number: дрейф без погоды (м/с). |
+| `windAngle` | `0.6` | number: направление дрейфа без погоды (рад). |
+| `windFactor` | `0.02` | number: шумовых единиц/с на м/с ветра. |
+| `coverageResponse` | `4.5` | number: время сглаживания покрытия (с). |
+| `timeScale` | `1` | number: множитель скорости внутреннего времени анимации. |
+| `follow` | `null` | object\| null: камера (автономный режим). |
+| `autoScale` | `true` | boolean: масштабировать под camera.far. |
+| `octaves` | — | number: октавы основного FBM (define — смена значения вызывает рекомпиляцию программы). |
+| `sunCycle` | — | SunCycle\| null: bindSunCycle сразу (автономно). |
+| `fog` | — | FogManager или null: общие uniforms тумана. |
+| `weather` | — | WeatherManager\| null: bindWeather сразу. |
 | `castShadows` | `false` | v3.0 (S3): тени облаков на террейне. `true` \| `{ enabled=false, strength=0.35, scale=1 }` — при enabled материал получает define `TF_CLOUD_SHADOWS` и униформы `uCloudShadowDir`/`uCloudShadowStrength`/`uCloudShadowScale`; сами облака рисуются как раньше. |
 | `streaks` | `{ enabled: false }` | `{enabled, stretch=8, detail=3, angle=0}` — вытянутые изогнутые облака. Stretch 1..100, detail 0.1..32, angle в радианах. Тени террейна при `cloudLayer` разделяют тот же домен. |
 | `sunset` | `{ enabled: false }` | Собственная палитра как у `SkyDome.sunset`; при `attachTo(sky)` наследуется активная палитра неба. `createSkySystem` связывает автоматически. |
@@ -2376,20 +2450,20 @@ const sky = createSkySystem({
 
 | Сигнатура | Описание |
 |---|---|
-| `shareSkyUniforms(sky)` | Разделить униформы с куполом: |
-| `attachTo(skyDome)` | Присоединить к куполу (делает createSkySystem): |
-| `bindSunCycle(cycle)` | Автономная привязка SunCycle (когда купола нет): |
-| `unbindSunCycle()` |  |
-| `bindFog(fog)` | Автономная привязка FogManager (когда купола нет): |
-| `unbindFog()` |  |
-| `bindWeatherUniforms(weather)` | Автономный контракт uFlash (когда купола нет): |
-| `unbindWeatherUniforms()` |  |
-| `bindWeather(weather)` | Привязать WeatherManager: |
-| `unbindWeather()` |  |
+| `shareSkyUniforms(sky)` | sky: SkyDome; делит объекты uniforms с куполом (свет, туман, молнии и время). Облака перестают самостоятельно увеличивать uTime. |
+| `attachTo(skyDome)` | skyDome: SkyDome; вызывает shareSkyUniforms и добавляет облака в купол, наследуя его положение и масштаб. Фасад делает это автоматически. |
+| `bindSunCycle(cycle)` | cycle: SunCycle; автономная привязка живых цветов и направлений. Занимает cycle.skyUniforms только если слот свободен. |
+| `unbindSunCycle()` | Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this. |
+| `bindFog(fog)` | fog: FogManager; автономная привязка цвета/силы тумана, положения и масштаба облачного слоя без купола. |
+| `unbindFog()` | Снимает связь с FogManager и восстанавливает прежнюю привязку. Возвращает this. |
+| `bindWeatherUniforms(weather)` | weather: WeatherManager; автономная привязка weather.skyUniforms к облакам для вспышек молний без купола. |
+| `unbindWeatherUniforms()` | Отвязывает uniforms молний от WeatherManager, восстанавливая предыдущую ссылку. |
+| `bindWeather(weather)` | weather: WeatherManager; покрытие, затемнение и ветер следуют погоде. Вспышки привязываются отдельно через купол или bindWeatherUniforms. |
+| `unbindWeather()` | Снимает связь с WeatherManager. Возвращает this. |
 | `setCoverage(v)` | Ручное покрытие 0..1 (без погоды/поверх базового — погода всё равно добавит). |
-| `update(dt)` | Кадровый тик (система Engine): |
-| `getState()` |  |
-| `dispose()` |  |
+| `update(dt)` | dt: секунды; обновляет ветер, покрытие и следование за камерой. В автономном режиме также увеличивает время. |
+| `getState()` | Возвращает снимок текущего состояния для UI/отладки; изменение снимка не является API настройки. |
+| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
 #### Константы и пресеты
 
@@ -2401,8 +2475,8 @@ const sky = createSkySystem({
 
 | Имя | Значение / состав | Описание |
 |---|---|---|
-| `TF_CLOUD_VERT` | GLSL, ~1 КБ | — |
-| `TF_CLOUD_FRAG` | GLSL, ~6 КБ | — |
+| `TF_CLOUD_VERT` | GLSL, ~1 КБ | Строка GLSL для TF_CLOUD_VERT. Используется соответствующим материалом/проходом; не функция JavaScript. |
+| `TF_CLOUD_FRAG` | GLSL, ~6 КБ | Строка GLSL для TF_CLOUD_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |
 | `TF_CLOUD_DENSITY_GLSL` | GLSL | v3.0 (S3): общая чанка плотности (периодный шум + FBM + доменное искажение + покрытие). Террейн переиспользует `tfCloudDensity` для теней облаков; включать один раз на шейдер (объявляет `uWindOff`/`uCloudParams`/`uCloudParams2`). |
 
 *5.3 фасад*
@@ -2437,6 +2511,10 @@ setCloudCoverage, getState, dispose}.
 *Документ сгенерирован из AST исходного файла (acorn) + JSDoc/баннеры оригинала;
 описания опций конструкторов извлечены из комментариев к ко v2.6.0.*
 
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `getState()` | Возвращает {look, transition, sky, clouds, cloudLayers}; transition — прогресс 0..1. |
+| `dispose()` | Снимает tick, prepass-исключения и связи fog/weather/cycle/water; освобождает созданные купол/облака. |
 
 ### Художественная атмосфера по референсам (опорные настройки)
 

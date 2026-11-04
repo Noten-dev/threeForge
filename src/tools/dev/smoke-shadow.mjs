@@ -241,7 +241,8 @@ section('LightManager: shadowRate / shadowBudget');
 		lm.add(mkLight(1), { shadow: true });
 		lm.add(mkLight(2), { shadow: true });
 		lm.update(1 / 60, cam);
-		ok(lm.stats.shadowUpdates === 1, 'budget=1: один грант на кадр', lm.stats.shadowUpdates);
+		ok(lm.stats.shadowUpdates === 3, 'budget=1: все новые карты инициализируются сразу', lm.stats.shadowUpdates);
+		ok(lm._pointSlots.filter(s => s.shadowCapable).every(s => s.light.shadow.needsUpdate), 'нет shadow-слотов без первой карты');
 		for (const s of lm._pointSlots) if (s.light.shadow.map === null) s.light.shadow.map = { dispose() {} };
 		const who = [];
 		for (let i = 0; i < 6; i++) {
@@ -250,6 +251,10 @@ section('LightManager: shadowRate / shadowBudget');
 		}
 		ok(who.length === 6, '6 кадров → 6 грантов');
 		ok(new Set(who).size === 3, 'round-robin покрывает все три источника', JSON.stringify(who));
+		// Потеря/смена размера карты также требует повторной инициализации.
+		for (const s of lm._pointSlots) s.light.shadow.map = null;
+		lm.update(1 / 60, cam);
+		ok(lm._pointSlots.filter(s => s.shadowCapable).every(s => s.light.shadow.needsUpdate), 'после сброса карт бюджет не блокирует инициализацию');
 		lm.dispose();
 	}
 	scene.clear();

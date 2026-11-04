@@ -2,6 +2,10 @@
 
 Практическое руководство по интеграции. Полный справочник — [API.md](API.md), история изменений — [CHANGELOG.md](CHANGELOG.md).
 
+Выбор систем, входы/выходы и жизненный цикл — [AGENT_GUIDE.md](AGENT_GUIDE.md).
+Общая исполняемая сцена: [Forge Showcase](../examples/forge-showcase.html),
+поиск/переход `?api=WaterSurface`; точные сигнатуры — [API.json](API.json).
+
 **TL;DR для агента:**
 1. Один ESM-файл `threeforge-v2_6_0.js`, зависимость ровно одна — `three` **r186** (bare-import).
 2. Ядро — `Engine` (fixed-timestep цикл); всё остальное — опциональные системы, подключаемые через `engine.addSystem(system, priority)`.
@@ -87,7 +91,7 @@ addEventListener('resize', () => {
 });
 ```
 
-**Как работает цикл.** `Engine` держит аккумулятор времени: `fixedUpdate(h)` всех систем вызывается строго `fixedTimeStep` (по умолчанию 1/60 с) раз в секунду — детерминированная физика; `update(dt, alpha, engine)` — каждый кадр, где `alpha ∈ [0,1)` — доля накопленного шага для интерполяции рендера. Защита от «спирали смерти»: `maxSubSteps` (5) и `maxFrameDelta` (0.25 с). Статистика — `engine.stats` (`fps`, `frameTime`, `renderMs`, `simSteps`); per-system тайминги — опция `profile: true` + `engine.getProfile()`.
+**Как работает цикл.** `Engine` держит аккумулятор времени: `fixedUpdate(h)` всех систем вызывается с шагом `fixedTimeStep` (по умолчанию 1/60 с) — детерминированная физика; `update(dt, alpha, engine)` — каждый кадр, где `alpha ∈ [0,1)` — доля накопленного шага для интерполяции рендера. Защита от «спирали смерти»: `maxSubSteps` (5) и `maxFrameDelta` (0.25 с). Статистика — `engine.stats` (`fps`, `frameTime`, `renderMs`, `simSteps`); per-system тайминги — опция `profile: true` + `engine.getProfile()`.
 
 События `Engine` (`EventDispatcher`): `start`, `stop`, `pause`, `resume`, `update` (каждый кадр, до систем), `postrender`, `dispose`.
 

@@ -1,9 +1,10 @@
 {
   "name": "threeforge",
-  "version": "2.9.0",
+  "version": "3.0.0",
   "type": "module",
   "description": "ThreeForge Engine \u2014 single-file three.js r186 game engine",
   "scripts": {
+    "model:inspect": "node src/tools/dev/model-recipe.mjs",
     "test:models": "node --test src/tools/dev/models.test.mjs",
     "test:models:webgl": "node src/tools/dev/models-webgl.mjs",
     "test:weather": "node --test src/tools/dev/weather.test.mjs",
@@ -20,7 +21,10 @@
     "shot": "node src/tools/dev/shot.mjs",
     "standalone": "node src/tools/dev/build-standalone.mjs",
     "test:echo": "node --test src/tools/dev/echo-forge.test.mjs",
-    "test:echo:webgl": "node src/tools/dev/echo-forge-webgl.mjs"
+    "test:echo:webgl": "node src/tools/dev/echo-forge-webgl.mjs",
+    "docs:build": "node src/tools/dev/build-api-catalog.mjs",
+    "docs:check": "node src/tools/dev/build-api-catalog.mjs --check",
+    "test:showcase:webgl": "node src/tools/dev/showcase-webgl.mjs"
   },
   "dependencies": {
     "agent-browser": "^0.41.1",

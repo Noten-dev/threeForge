@@ -3,13 +3,18 @@
 ## Структура и контракты
 
 - `src/threeforge-v2_6_0.js` — единый ESM-модуль поверх `three@0.186.0`.
-  Имя историческое: package.json содержит v2.9, рабочий код — также расширения v3.0.
+  Имя историческое и сохранено для совместимости; текущая версия в package.json — 3.0.0.
+- `src/AGENT_GUIDE.md` — входы, результаты, зависимости и цикл агента;
+  `src/API.json` — актуальные сигнатуры 200 экспортов и исполняемые фрагменты демо
+  (`npm run docs:build` обновляет, `npm run docs:check` проверяет синхронизацию).
 - `src/QUICKSTART.md` — подключение; `src/API.md` — справочник;
   `src/CHANGELOG.md` — история; `src/MODELS.md` — руководство по рецептам
   `createModel` (формат, пресеты, цикл агента). Сигнатуры уточняйте в коде:
   номера строк могут устареть.
 - `examples/forge-showcase.html` + `.js` — основное демо;
-  `examples/forge-showcase/zones/` — пять зон. `examples/sword-field.html` — Gameplay Kit.
+  `examples/forge-showcase/zones/` — шесть зон, включая `lab` (рельеф/вода/атмосфера/модели/звук).
+  `examples/forge-showcase/features.js` связывает группы API с зонами;
+  `?api=ИмяЭкспорта` и `window.__showcase` — навигация агента. `examples/sword-field.html` — Gameplay Kit.
   `examples/models-gallery.html` — витрина моделей и пресетов (`?shot=1` — кадр).
 - `src/tools/dev/` — сервер, проверки, скриншоты.
 - `ENGINE_ROADMAP.md`, `PLAN-fixes.md`, `.bob/plans/` — исторические планы;
@@ -36,9 +41,13 @@
 | Команда | Назначение |
 |---|---|
 | `npm run serve` | Сервер на порту 8123; `/` открывает Showcase |
+| `npm run model:inspect -- --preset rover` | Проверка рецепта, bounds, меши/треугольники, дубли имён; принимает также путь JSON |
+| `npm run test:models` | Регрессии геометрий, компонентов, валидации и владения ресурсами |
 | `npm run smoke` | Импорт движка и Gameplay Kit без DOM/WebGL |
+| `npm run docs:check` | Синхронизация API.json с кодом, справочником и примерами |
+| `npm run test:showcase:webgl` | Сборка всех зон, действия и навигация API в Chromium; свой HTTP-сервер |
 | `npm run shadow` | Логика теней |
-| `npm run showcase` | Синтаксис и импорт пяти зон; не исполняет `build()` |
+| `npm run showcase` | Синтаксис и импорт шести зон; не исполняет `build()` |
 | `npm run shaders` | Компиляция GLSL через glslang |
 | `npm run test:server` | HTTP-регрессии: URL, пути, симлинки |
 | `npm run standalone` | Пересобрать `examples/sword-field-standalone.html` |
