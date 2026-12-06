@@ -28,6 +28,9 @@ jobs:
           - name: Showcase WebGL
             script: test:showcase:webgl
             chromium: true
+          - name: Lighting WebGL
+            script: test:lighting
+            chromium: true
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,11 +47,19 @@ jobs:
         env:
           CHECK_SCRIPT: ${{ matrix.script }}
           SHOWCASE_OUTPUT: ${{ runner.temp }}/threeforge-showcase
+          LIGHTING_OUTPUT: ${{ runner.temp }}/threeforge-lighting
         run: npm run "$CHECK_SCRIPT"
       - name: Upload available Showcase screenshots
-        if: failure() && matrix.chromium
+        if: failure() && matrix.script == 'test:showcase:webgl'
         uses: actions/upload-artifact@v6
         with:
           name: showcase-webgl-screenshots
           path: ${{ runner.temp }}/threeforge-showcase/*.png
+          if-no-files-found: ignore
+      - name: Upload available lighting diagnostics
+        if: failure() && matrix.script == 'test:lighting'
+        uses: actions/upload-artifact@v6
+        with:
+          name: lighting-webgl-diagnostics
+          path: ${{ runner.temp }}/threeforge-lighting/
           if-no-files-found: ignore

@@ -1,4 +1,4 @@
-/** Реальный WebGL: прямой рендер three против PostPipeline, без внешнего сервера. */
+/** WebGL: PostPipeline parity, light slot transitions and dynamic cascade shadows. */
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -22,7 +22,8 @@ try {
 	const errors = [];
 	page.on('pageerror', e => errors.push(e.message));
 	page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-	await page.goto(`http://127.0.0.1:${server.address().port}/examples/lighting-reference.html`);
+	const origin = `http://127.0.0.1:${server.address().port}`;
+	await page.goto(`${origin}/examples/lighting-reference.html`);
 	try {
 		await page.waitForFunction(() => window.__ready === true);
 	} catch (error) {
@@ -161,11 +162,20 @@ try {
 		texture.dispose();
 		return { checks, failures };
 	});
+	const { images, ...shadows } = await page.evaluate(async () => {
+		const { runShadowRegressions } = await import('/src/tools/dev/shadow-webgl-fixture.js');
+		return runShadowRegressions(window.__lighting.renderer);
+	});
+	for (const [name, data] of Object.entries(images)) {
+		await writeFile(path.join(out, `${name}.png`), Buffer.from(data.slice('data:image/png;base64,'.length), 'base64'));
+	}
 	await writeFile(path.join(out, 'report.json'), JSON.stringify({ browser: browser.version(), three: 'r186',
-		warmupFrames: 5, snapshots, ...results, errors }, null, 2));
-	console.log(`WebGL lighting: ${results.checks} checks, ${results.failures.length} failures; ${out}`);
+		warmupFrames: 5, snapshots, ...results, shadows, errors }, null, 2));
+	console.log(`WebGL lighting: ${results.checks} post, ${shadows.checks} shadow checks; ` +
+		`${results.failures.length + shadows.failures.length} failures; ${out}`);
 	assert.deepEqual(errors, [], 'Ошибки WebGL/страницы');
 	assert.deepEqual(results.failures, [], 'Несовпадение прямого рендера и постобработки');
+	assert.deepEqual(shadows.failures, [], 'Регрессии слотов света и каскадных теней');
 } finally {
 	if (browser) await browser.close();
 	await new Promise(resolve => server.close(resolve));
