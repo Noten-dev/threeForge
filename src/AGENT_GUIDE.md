@@ -243,12 +243,10 @@ sky, world, weather, particles, post, rig, Engine и renderer согласно �
 Внешние geometry/material/texture могут использоваться несколькими объектами:
 освобождайте их один раз, после последнего потребителя.
 
+Перед PR запустите быстрый набор, а для изменений рендера — GLSL и WebGL:
+
 ```sh
-npm run docs:build
-npm run docs:check
-npm run showcase
-npm run smoke
-npm run shadow
+npm test
 npm run shaders
 npm run test:showcase:webgl
 ```

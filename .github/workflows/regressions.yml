@@ -1,0 +1,54 @@
+name: Regressions
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regressions:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Node regressions
+            script: test
+          - name: GLSL validation
+            script: shaders
+          - name: Showcase WebGL
+            script: test:showcase:webgl
+            chromium: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Install Chromium and system dependencies
+        if: matrix.chromium
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Run checks
+        env:
+          CHECK_SCRIPT: ${{ matrix.script }}
+          SHOWCASE_OUTPUT: ${{ runner.temp }}/threeforge-showcase
+        run: npm run "$CHECK_SCRIPT"
+      - name: Upload available Showcase screenshots
+        if: failure() && matrix.chromium
+        uses: actions/upload-artifact@v6
+        with:
+          name: showcase-webgl-screenshots
+          path: ${{ runner.temp }}/threeforge-showcase/*.png
+          if-no-files-found: ignore

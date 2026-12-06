@@ -38,6 +38,24 @@
 3. Импортировать нужное из `threeforge-v2_6_0.js`; детали конкретных классов — в **API.md** (номера строк справочные; сигнатуры проверять в исходнике). Составные модели и пресеты описываются рецептами — формат, образцы и цикл агента в **MODELS.md**.
 4. Системы подключаются в `Engine` через `addSystem({ fixedUpdate?, update? }, priority)`; `PostPipeline` — через `attach(engine)`; `PhysicsWorld.step(dt)` оборачивается в `fixedUpdate`.
 
+## Проверки перед PR
+
+После `npm ci` запустите `npm test`: Node-регрессии (включая физику, ввод и стриминг),
+smoke двигателя, теней и зон Showcase, проверка актуальности `API.json`.
+Браузер и GLSL-валидатор для этого набора не нужны.
+
+GitHub Actions запускает три независимые проверки на каждом PR и при push в `main`:
+
+| Проверка | Та же команда локально |
+|---|---|
+| `Node regressions` | `npm test` |
+| `GLSL validation` | `npm run shaders` |
+| `Showcase WebGL` | `npx playwright install --with-deps chromium`, затем `npm run test:showcase:webgl` |
+
+Чтобы ошибки действительно блокировали слияние, добавьте все три проверки в
+required status checks правила защиты `main` на GitHub. При сбое WebGL workflow
+прикладывает уже сохранённые скриншоты, если они есть.
+
 ## Демо «Forge Showcase»
 
 Витрина-песочница: `examples/forge-showcase.html` + entry `examples/forge-showcase.js`, общий мир с Hub и 6 тематическими зонами (`core`, `lighting`, `weather`, `physics`, `props`, `lab`). Каждая зона — отдельный
