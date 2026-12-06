@@ -20,7 +20,7 @@ try {
 	assert.deepEqual(await page.evaluate(() => window.__showcase.errors), []);
 	assert.equal(await page.evaluate(() => window.__ready), true);
 	await page.waitForFunction(() => window.__dbg.world.streamer.chunks.size > 8, null, { timeout: 120000 });
-	const result = await page.evaluate(async () => {
+	const { catalogExports, engineExports, ...result } = await page.evaluate(async () => {
 		const app = window.__showcase, { world, engine, renderer, sky, TF } = app.context;
 		engine.stop();
 		const before = world.groundHeight(88, -98);
@@ -38,14 +38,16 @@ try {
 		app.lab.actions.refraction(); engine.frame(1 / 60); app.lab.actions.refraction();
 		app.lab.actions['cloud-style'](); engine.frame(1 / 60); app.lab.actions['cloud-style']();
 		engine.frame(1 / 60);
-		return { before, after, collider, reset, exports: app.catalog.exports.length, zones: app.zones.length,
+		return { before, after, collider, reset, zones: app.zones.length,
+			catalogExports: app.catalog.exports.map(entry => entry.name).sort(), engineExports: Object.keys(TF).sort(),
 			gl: renderer.getContext().getError(), layers: sky.cloudLayers.length,
 			reflection: !!app.lab.water.planarReflection.texture, profile: engine.getProfile().length };
 	});
 	assert.ok(result.after > result.before + 1.5, JSON.stringify(result));
 	assert.ok(Math.abs(result.collider - result.after) < 1e-6, JSON.stringify(result));
 	assert.equal(result.before, result.reset);
-	assert.equal(result.exports, 200); assert.equal(result.zones, 6);
+	assert.deepEqual(catalogExports, engineExports, 'Showcase API catalog must cover the loaded engine exports');
+	assert.equal(result.zones, 6);
 	assert.equal(result.layers, 2); assert.equal(result.gl, 0); assert.ok(result.reflection); assert.ok(result.profile > 0);
 	await page.evaluate(() => { const { engine, vm } = window.__showcase.context; engine.frame(0.25); if (vm.visible) throw new Error('Вьюмодель должна скрываться после взмаха вне pointer lock'); });
 	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('WaterSurface');
