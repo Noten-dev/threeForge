@@ -1,0 +1,130 @@
+{
+  "title": "Дом",
+  "description": "Одноэтажный дом: стены, двускатная крыша (extrude), дверь, окна (mirror), труба.",
+  "tags": [
+    "architecture",
+    "building",
+    "здание"
+  ],
+  "recipe": {
+    "name": "house",
+    "anchor": "base",
+    "materials": {
+      "wall": {
+        "color": 14272936,
+        "roughness": 0.9
+      },
+      "roof": {
+        "color": 9062962,
+        "roughness": 0.8
+      },
+      "wood": {
+        "color": 7031343,
+        "roughness": 0.85
+      },
+      "glass": {
+        "color": 11065576,
+        "roughness": 0.15,
+        "metalness": 0.1
+      },
+      "stone": {
+        "color": 9407104,
+        "roughness": 0.95
+      }
+    },
+    "parts": [
+      {
+        "name": "walls",
+        "type": "box",
+        "geometry": {
+          "width": 3,
+          "height": 2.2,
+          "depth": 2.6,
+          "bevel": 0.03
+        },
+        "position": [
+          0,
+          1.1,
+          0
+        ],
+        "material": "wall"
+      },
+      {
+        "name": "roof",
+        "type": "extrude",
+        "geometry": {
+          "points": [
+            [
+              -1.75,
+              0
+            ],
+            [
+              1.75,
+              0
+            ],
+            [
+              0,
+              1.15
+            ]
+          ],
+          "depth": 2.9,
+          "bevel": 0.04
+        },
+        "position": [
+          0,
+          2.2,
+          -1.45
+        ],
+        "material": "roof"
+      },
+      {
+        "name": "door",
+        "type": "box",
+        "geometry": {
+          "width": 0.7,
+          "height": 1.4,
+          "depth": 0.08,
+          "bevel": 0.03
+        },
+        "position": [
+          0,
+          0.7,
+          1.31
+        ],
+        "material": "wood"
+      },
+      {
+        "name": "window",
+        "type": "box",
+        "geometry": {
+          "width": 0.55,
+          "height": 0.55,
+          "depth": 0.06,
+          "bevel": 0.02
+        },
+        "position": [
+          0.95,
+          1.4,
+          1.31
+        ],
+        "material": "glass",
+        "mirror": "x"
+      },
+      {
+        "name": "chimney",
+        "type": "box",
+        "geometry": {
+          "width": 0.4,
+          "height": 1,
+          "depth": 0.4
+        },
+        "position": [
+          0.95,
+          2.85,
+          -0.7
+        ],
+        "material": "stone"
+      }
+    ]
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "title": "Факел",
+  "description": "Факел: древко, оголовок, металлическое кольцо (torus), два конуса пламени с emissive.",
+  "tags": [
+    "light",
+    "fire",
+    "огонь"
+  ],
+  "recipe": {
+    "name": "torch",
+    "anchor": "base",
+    "materials": {
+      "wood": {
+        "color": 7031343,
+        "roughness": 0.9
+      },
+      "pitch": {
+        "color": 3023900,
+        "roughness": 1
+      },
+      "metal": {
+        "color": 9080728,
+        "roughness": 0.35,
+        "metalness": 0.65
+      },
+      "flame": {
+        "color": 16753214,
+        "emissive": 16738816,
+        "emissiveIntensity": 1.6,
+        "roughness": 1
+      },
+      "core": {
+        "color": 16765562,
+        "emissive": 16757575,
+        "emissiveIntensity": 2.2,
+        "roughness": 1
+      }
+    },
+    "parts": [
+      {
+        "name": "stick",
+        "type": "cylinder",
+        "geometry": {
+          "radiusTop": 0.028,
+          "radiusBottom": 0.042,
+          "height": 0.9,
+          "segments": 8
+        },
+        "position": [
+          0,
+          0.45,
+          0
+        ],
+        "material": "wood"
+      },
+      {
+        "name": "band",
+        "type": "torus",
+        "geometry": {
+          "radius": 0.045,
+          "tube": 0.012,
+          "radialSegments": 6,
+          "tubularSegments": 14
+        },
+        "rotation": [
+          1.5707963267948966,
+          0,
+          0
+        ],
+        "position": [
+          0,
+          0.86,
+          0
+        ],
+        "material": "metal"
+      },
+      {
+        "name": "head",
+        "type": "cylinder",
+        "geometry": {
+          "radiusTop": 0.065,
+          "radiusBottom": 0.045,
+          "height": 0.16,
+          "segments": 8
+        },
+        "position": [
+          0,
+          0.96,
+          0
+        ],
+        "material": "pitch"
+      },
+      {
+        "name": "flame",
+        "type": "cone",
+        "geometry": {
+          "radius": 0.09,
+          "height": 0.3,
+          "segments": 8
+        },
+        "position": [
+          0,
+          1.16,
+          0
+        ],
+        "material": "flame",
+        "castShadow": false
+      },
+      {
+        "name": "flameCore",
+        "type": "cone",
+        "geometry": {
+          "radius": 0.05,
+          "height": 0.2,
+          "segments": 6
+        },
+        "position": [
+          0,
+          1.12,
+          0
+        ],
+        "material": "core",
+        "castShadow": false
+      }
+    ]
+  }
+}

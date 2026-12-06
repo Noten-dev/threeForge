@@ -306,3 +306,36 @@ npm run model:preview -- path/to/recipe.json --out /tmp/variant-preview
 по габаритам модели. Команда возвращает JSON с путями к PNG и перезаписывает
 только эти четыре файла в выходном каталоге. При ошибке обе команды
 возвращают код 1; файл рецепта не меняется.
+
+## 14. Каталог моделей и компонентов
+
+```sh
+npm run model:catalog -- search rover
+npm run model:catalog -- search "каменная башня"
+npm run model:inspect -- --catalog rover@1
+npm run model:preview -- --catalog rover-wide@1 --out /tmp/rover-wide
+npm run model:preview -- --catalog component:rover-wheel@2 --out /tmp/wheel
+npm run --silent model:catalog -- export rover-wide@1 > variant.json
+```
+
+`search` ищет по ID, названию, описанию и тегам без учёта регистра. Все
+слова запроса должны встретиться; без запроса команда перечисляет каталог.
+У каждой записи есть `ref` для CLI и путь `preview` к PNG. `export` возвращает
+самодостаточный JSON-рецепт: зависимости уже включены, и полученный файл
+можно менять, инспектировать или открывать без каталога.
+
+Файл записи — `catalog/models/<id>@<версия>.json` или
+`catalog/components/<id>@<версия>.json`; рядом лежит изометрический `<id>@<версия>.png`.
+В записи обязательны `title`, `description`, `tags` и `recipe`. У модели
+`recipe` — обычный рецепт без `preset`; у компонента это одна деталь со
+своей `materials` в записи. Поле `dependencies` сопоставляет локальный
+псевдоним `use` и точную ссылку на компонент, например `{"wheel":"rover-wheel@1"}`.
+Одинаковые псевдонимы и имена материалов в разных компонентах не конфликтуют.
+
+Не переписывайте опубликованную запись: добавьте следующую целочисленную
+версию. `rover@1` использует `rover-axle@1` → `rover-wheel@1`.
+Чтобы заменить колёсный узел, `rover-axle@2` переключает `wheel` на
+`rover-wheel@2`, а `rover-wide@1` выбирает эту ось и меняет колею через
+`overrides`. Старый ровер остаётся на исходных версиях. Для новой записи
+запустите `model:preview -- --catalog …` и положите `iso.png` рядом с JSON
+под именем записи.

@@ -1,0 +1,115 @@
+{
+  "title": "Костёр",
+  "description": "Костёр: кольцо камней (rock + repeat ×9), три бревна (repeat circle), пламя с emissive.",
+  "tags": [
+    "camp",
+    "fire",
+    "огонь"
+  ],
+  "recipe": {
+    "name": "campfire",
+    "anchor": "base",
+    "materials": {
+      "wood": {
+        "color": 6112304,
+        "roughness": 0.95
+      },
+      "flame": {
+        "color": 16751166,
+        "emissive": 16734720,
+        "emissiveIntensity": 1.8,
+        "roughness": 1
+      },
+      "core": {
+        "color": 16765562,
+        "emissive": 16757575,
+        "emissiveIntensity": 2.4,
+        "roughness": 1
+      }
+    },
+    "parts": [
+      {
+        "name": "stone",
+        "type": "rock",
+        "geometry": {
+          "radius": 0.14,
+          "detail": 0,
+          "seed": 5
+        },
+        "position": [
+          0,
+          0.09,
+          0.78
+        ],
+        "scale": [
+          1,
+          0.7,
+          1
+        ],
+        "repeat": {
+          "count": 9,
+          "mode": "circle",
+          "axis": "y"
+        }
+      },
+      {
+        "name": "log",
+        "type": "cylinder",
+        "geometry": {
+          "radiusTop": 0.05,
+          "radiusBottom": 0.065,
+          "height": 0.95,
+          "segments": 6
+        },
+        "rotation": [
+          0,
+          0,
+          1.22
+        ],
+        "position": [
+          0.1,
+          0.24,
+          0
+        ],
+        "repeat": {
+          "count": 3,
+          "mode": "circle",
+          "axis": "y"
+        },
+        "material": "wood"
+      },
+      {
+        "name": "flame",
+        "type": "cone",
+        "geometry": {
+          "radius": 0.24,
+          "height": 0.62,
+          "segments": 7
+        },
+        "position": [
+          0,
+          0.42,
+          0
+        ],
+        "material": "flame",
+        "castShadow": false
+      },
+      {
+        "name": "flameCore",
+        "type": "cone",
+        "geometry": {
+          "radius": 0.13,
+          "height": 0.4,
+          "segments": 6
+        },
+        "position": [
+          0,
+          0.34,
+          0
+        ],
+        "material": "core",
+        "castShadow": false
+      }
+    ]
+  }
+}

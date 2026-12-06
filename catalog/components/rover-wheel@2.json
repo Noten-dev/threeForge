@@ -1,0 +1,54 @@
+{
+  "title": "Компактное колесо ровера",
+  "description": "Компактная шина и широкая ступица для разнесённых колёс.",
+  "tags": [
+    "rover",
+    "wheel",
+    "колесо"
+  ],
+  "materials": {
+    "tire": {
+      "color": 3357004,
+      "roughness": 0.92
+    },
+    "metal": {
+      "color": 9876932,
+      "metalness": 0.7
+    }
+  },
+  "recipe": {
+    "parts": [
+      {
+        "id": "tire",
+        "type": "torus",
+        "geometry": {
+          "radius": 0.23,
+          "tube": 0.115,
+          "radialSegments": 12,
+          "tubularSegments": 16
+        },
+        "rotation": [
+          0,
+          1.5707963267948966,
+          0
+        ],
+        "material": "tire"
+      },
+      {
+        "id": "hub",
+        "type": "cylinder",
+        "geometry": {
+          "radius": 0.16,
+          "height": 0.28,
+          "segments": 16
+        },
+        "rotation": [
+          0,
+          0,
+          1.5707963267948966
+        ],
+        "material": "metal"
+      }
+    ]
+  }
+}

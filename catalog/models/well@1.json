@@ -1,0 +1,177 @@
+{
+  "title": "Колодец",
+  "description": "Колодец: каменная шахта, кольцо (torus), стойки (mirror), четырёхскатная крыша, ворот с ведром.",
+  "tags": [
+    "architecture",
+    "village",
+    "деревня"
+  ],
+  "recipe": {
+    "name": "well",
+    "anchor": "base",
+    "materials": {
+      "stone": {
+        "color": 9407104,
+        "roughness": 0.95
+      },
+      "wood": {
+        "color": 8017462,
+        "roughness": 0.85
+      },
+      "dark": {
+        "color": 4863268,
+        "roughness": 0.9
+      },
+      "roof": {
+        "color": 9062962,
+        "roughness": 0.8
+      },
+      "water": {
+        "color": 2771578,
+        "roughness": 0.1,
+        "metalness": 0.2
+      }
+    },
+    "parts": [
+      {
+        "name": "shaft",
+        "type": "cylinder",
+        "geometry": {
+          "radiusTop": 0.72,
+          "radiusBottom": 0.85,
+          "height": 0.95,
+          "segments": 10
+        },
+        "position": [
+          0,
+          0.475,
+          0
+        ],
+        "material": "stone"
+      },
+      {
+        "name": "rim",
+        "type": "torus",
+        "geometry": {
+          "radius": 0.75,
+          "tube": 0.07,
+          "radialSegments": 8,
+          "tubularSegments": 20
+        },
+        "rotation": [
+          1.5707963267948966,
+          0,
+          0
+        ],
+        "position": [
+          0,
+          0.97,
+          0
+        ],
+        "material": "dark"
+      },
+      {
+        "name": "water",
+        "type": "cylinder",
+        "geometry": {
+          "radius": 0.66,
+          "height": 0.04,
+          "segments": 10
+        },
+        "position": [
+          0,
+          0.72,
+          0
+        ],
+        "material": "water"
+      },
+      {
+        "name": "post",
+        "type": "box",
+        "geometry": {
+          "width": 0.1,
+          "height": 1.25,
+          "depth": 0.1
+        },
+        "position": [
+          0.62,
+          1.55,
+          0
+        ],
+        "material": "wood",
+        "mirror": "x"
+      },
+      {
+        "name": "beam",
+        "type": "cylinder",
+        "geometry": {
+          "radius": 0.055,
+          "height": 1.35,
+          "segments": 8
+        },
+        "rotation": [
+          0,
+          0,
+          1.5707963267948966
+        ],
+        "position": [
+          0,
+          2.05,
+          0
+        ],
+        "material": "dark"
+      },
+      {
+        "name": "roof",
+        "type": "cone",
+        "geometry": {
+          "radius": 1,
+          "height": 0.55,
+          "segments": 4
+        },
+        "rotation": [
+          0,
+          0.7853981633974483,
+          0
+        ],
+        "position": [
+          0,
+          2.45,
+          0
+        ],
+        "material": "roof"
+      },
+      {
+        "name": "rope",
+        "type": "cylinder",
+        "geometry": {
+          "radius": 0.012,
+          "height": 0.42,
+          "segments": 5
+        },
+        "position": [
+          0,
+          1.84,
+          0
+        ],
+        "material": "dark"
+      },
+      {
+        "name": "bucket",
+        "type": "cylinder",
+        "geometry": {
+          "radiusTop": 0.12,
+          "radiusBottom": 0.09,
+          "height": 0.18,
+          "segments": 8
+        },
+        "position": [
+          0,
+          1.55,
+          0
+        ],
+        "material": "wood"
+      }
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "title": "Ось с компактными колёсами",
+  "description": "Вал и пара зеркальных колёс с зафиксированной версией колесного узла.",
+  "tags": [
+    "rover",
+    "axle",
+    "ось"
+  ],
+  "dependencies": {
+    "wheel": "rover-wheel@2"
+  },
+  "materials": {
+    "metal": {
+      "color": 9876932,
+      "metalness": 0.7
+    }
+  },
+  "recipe": {
+    "parts": [
+      {
+        "id": "shaft",
+        "type": "cylinder",
+        "geometry": {
+          "radius": 0.07,
+          "height": 1.65
+        },
+        "rotation": [
+          0,
+          0,
+          1.5707963267948966
+        ],
+        "material": "metal"
+      },
+      {
+        "id": "wheel",
+        "use": "wheel",
+        "name": "wheel",
+        "position": [
+          0.85,
+          0,
+          0
+        ],
+        "mirror": "x"
+      }
+    ]
+  }
+}

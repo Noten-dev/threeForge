@@ -8,7 +8,7 @@ try {
 	const args = process.argv.slice(2);
 	const unmerged = args[0] === '--unmerged';
 	const recipe = await readModelInput(unmerged ? args.slice(1) : args,
-		'npm run model:inspect -- [--unmerged] (recipe.json | --preset rover)');
+		'npm run model:inspect -- [--unmerged] (recipe.json | --preset rover | --catalog rover@1)');
 	model = createModel(unmerged && recipe?.merge === true ? { ...recipe, merge: false } : recipe);
 	const geometries = new Set(), materials = new Set(), names = new Set(), duplicates = new Set();
 	if (model.name) names.add(model.name);

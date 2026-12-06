@@ -6,9 +6,10 @@
   "scripts": {
     "perf:showcase": "node src/tools/dev/showcase-perf.mjs",
     "test": "node --test && npm run smoke && npm run shadow && npm run showcase && npm run docs:check",
+    "model:catalog": "node src/tools/dev/model-catalog.mjs",
     "model:inspect": "node src/tools/dev/model-recipe.mjs",
     "model:preview": "node src/tools/dev/model-preview.mjs",
-    "test:models": "node --test src/tools/dev/models.test.mjs src/tools/dev/model-tools.test.mjs",
+    "test:models": "node --test src/tools/dev/models.test.mjs src/tools/dev/model-tools.test.mjs src/tools/dev/model-catalog.test.mjs",
     "test:models:webgl": "node src/tools/dev/models-webgl.mjs",
     "test:weather": "node --test src/tools/dev/weather.test.mjs",
     "test:terrain": "node --test src/tools/dev/terrain-streamer.test.mjs",

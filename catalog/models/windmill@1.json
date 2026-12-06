@@ -1,0 +1,168 @@
+{
+  "title": "Ветряная мельница",
+  "description": "Мельница: башня (lathe), коническая крыша, группа лопастей \"blades\" (repeat circle) — вращайте blades.rotation.z.",
+  "tags": [
+    "architecture",
+    "mechanism",
+    "анимация"
+  ],
+  "recipe": {
+    "name": "windmill",
+    "anchor": "base",
+    "materials": {
+      "stone": {
+        "color": 10130314,
+        "roughness": 0.95
+      },
+      "roof": {
+        "color": 7031354,
+        "roughness": 0.85
+      },
+      "wood": {
+        "color": 8017462,
+        "roughness": 0.85
+      },
+      "sail": {
+        "color": 15327693,
+        "roughness": 0.9
+      },
+      "dark": {
+        "color": 4863268,
+        "roughness": 0.9
+      }
+    },
+    "parts": [
+      {
+        "name": "tower",
+        "type": "lathe",
+        "geometry": {
+          "points": [
+            [
+              0.95,
+              0
+            ],
+            [
+              0.9,
+              0.5
+            ],
+            [
+              0.72,
+              2
+            ],
+            [
+              0.6,
+              3.2
+            ],
+            [
+              0.58,
+              3.5
+            ]
+          ],
+          "segments": 12
+        },
+        "material": "stone"
+      },
+      {
+        "name": "cap",
+        "type": "cone",
+        "geometry": {
+          "radius": 0.72,
+          "height": 0.75,
+          "segments": 12
+        },
+        "position": [
+          0,
+          3.87,
+          0
+        ],
+        "material": "roof"
+      },
+      {
+        "name": "door",
+        "type": "box",
+        "geometry": {
+          "width": 0.5,
+          "height": 1.05,
+          "depth": 0.08,
+          "bevel": 0.03
+        },
+        "position": [
+          0,
+          0.52,
+          0.9
+        ],
+        "material": "dark"
+      },
+      {
+        "name": "hub",
+        "type": "cylinder",
+        "geometry": {
+          "radius": 0.12,
+          "height": 0.34,
+          "segments": 10
+        },
+        "rotation": [
+          1.5707963267948966,
+          0,
+          0
+        ],
+        "position": [
+          0,
+          3.1,
+          0.62
+        ],
+        "material": "dark"
+      },
+      {
+        "name": "blades",
+        "position": [
+          0,
+          3.1,
+          0.85
+        ],
+        "parts": [
+          {
+            "name": "blade",
+            "repeat": {
+              "count": 4,
+              "mode": "circle",
+              "axis": "z"
+            },
+            "parts": [
+              {
+                "name": "arm",
+                "type": "box",
+                "geometry": {
+                  "width": 0.08,
+                  "height": 2.5,
+                  "depth": 0.06
+                },
+                "position": [
+                  0,
+                  1.35,
+                  0
+                ],
+                "material": "wood"
+              },
+              {
+                "name": "sail",
+                "type": "box",
+                "geometry": {
+                  "width": 0.52,
+                  "height": 2,
+                  "depth": 0.025
+                },
+                "position": [
+                  0.3,
+                  1.45,
+                  0.02
+                ],
+                "material": "sail"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

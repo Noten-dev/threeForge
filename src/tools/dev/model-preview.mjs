@@ -5,7 +5,7 @@ import { validateModelRecipe } from '../../threeForge.js';
 import { readModelInput } from './model-input.mjs';
 import { createDevServer } from './serve.mjs';
 
-const usage = 'npm run model:preview -- (recipe.json | --preset rover) --out directory';
+const usage = 'npm run model:preview -- (recipe.json | --preset rover | --catalog rover@1) --out directory';
 let browser, server;
 try {
 	const args = process.argv.slice(2);

@@ -1,0 +1,196 @@
+{
+  "title": "Каменная башня",
+  "description": "Каменная башня: lathe-шахта, зубцы (repeat circle ×8), окна по кругу (×3), конусная крыша, флагшток с флагом.",
+  "tags": [
+    "architecture",
+    "stone",
+    "здание"
+  ],
+  "recipe": {
+    "name": "tower",
+    "anchor": "base",
+    "materials": {
+      "stone": {
+        "color": 9735554,
+        "roughness": 0.95
+      },
+      "stoneDark": {
+        "color": 8222316,
+        "roughness": 0.95
+      },
+      "roof": {
+        "color": 6112820,
+        "roughness": 0.85
+      },
+      "wood": {
+        "color": 4863268,
+        "roughness": 0.9
+      },
+      "flag": {
+        "color": 11745850,
+        "roughness": 0.85
+      }
+    },
+    "parts": [
+      {
+        "name": "shaft",
+        "type": "lathe",
+        "geometry": {
+          "points": [
+            [
+              1.05,
+              0
+            ],
+            [
+              1,
+              0.5
+            ],
+            [
+              0.92,
+              2.4
+            ],
+            [
+              0.88,
+              3.3
+            ]
+          ],
+          "segments": 12
+        },
+        "material": "stone"
+      },
+      {
+        "name": "corbel",
+        "type": "cylinder",
+        "geometry": {
+          "radiusTop": 1.08,
+          "radiusBottom": 0.9,
+          "height": 0.28,
+          "segments": 12
+        },
+        "position": [
+          0,
+          3.42,
+          0
+        ],
+        "material": "stoneDark"
+      },
+      {
+        "name": "walkway",
+        "type": "cylinder",
+        "geometry": {
+          "radius": 0.95,
+          "height": 0.08,
+          "segments": 12
+        },
+        "position": [
+          0,
+          3.6,
+          0
+        ],
+        "material": "stone"
+      },
+      {
+        "name": "merlon",
+        "type": "box",
+        "geometry": {
+          "width": 0.34,
+          "height": 0.42,
+          "depth": 0.24,
+          "bevel": 0.02
+        },
+        "position": [
+          0,
+          3.77,
+          0.95
+        ],
+        "repeat": {
+          "count": 8,
+          "mode": "circle",
+          "axis": "y"
+        },
+        "material": "stoneDark"
+      },
+      {
+        "name": "roof",
+        "type": "cone",
+        "geometry": {
+          "radius": 1.02,
+          "height": 1.15,
+          "segments": 12
+        },
+        "position": [
+          0,
+          4.56,
+          0
+        ],
+        "material": "roof"
+      },
+      {
+        "name": "door",
+        "type": "box",
+        "geometry": {
+          "width": 0.6,
+          "height": 1.2,
+          "depth": 0.1,
+          "bevel": 0.04
+        },
+        "position": [
+          0,
+          0.6,
+          1
+        ],
+        "material": "wood"
+      },
+      {
+        "name": "window",
+        "type": "box",
+        "geometry": {
+          "width": 0.16,
+          "height": 0.4,
+          "depth": 0.12,
+          "bevel": 0.03
+        },
+        "position": [
+          0,
+          2.3,
+          0.92
+        ],
+        "repeat": {
+          "count": 3,
+          "mode": "circle",
+          "axis": "y"
+        },
+        "material": "wood"
+      },
+      {
+        "name": "pole",
+        "type": "cylinder",
+        "geometry": {
+          "radius": 0.03,
+          "height": 1.3,
+          "segments": 6
+        },
+        "position": [
+          0,
+          5.7,
+          0
+        ],
+        "material": "wood"
+      },
+      {
+        "name": "flag",
+        "type": "plane",
+        "geometry": {
+          "width": 0.62,
+          "height": 0.36
+        },
+        "position": [
+          0.33,
+          6.1,
+          0
+        ],
+        "material": "flag"
+      }
+    ]
+  }
+}
