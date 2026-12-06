@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Box3, Vector3 } from 'three';
-import { Engine, PhysicsWorld, TerrainHeightfield } from '../../threeForge.js';
+import { Box3, PerspectiveCamera, Vector3 } from 'three';
+import { Engine, FirstPersonController, PhysicsWorld, TerrainHeightfield } from '../../threeForge.js';
 
 const dt = 1 / 60;
 const v = (x, y, z) => new Vector3(x, y, z);
@@ -362,4 +362,151 @@ test('raycast and exact overlapBox apply both group masks, sensor inclusion and 
 	const overlaps = [wrongGroup];
 	assert.equal(world.overlapBox(box, overlaps, { ...filter, includeSensors: true, exclude: wall }), overlaps);
 	assert.deepEqual(overlaps, [wrongGroup, sensor]);
+});
+
+function capsulePlayer(world, options = {}) {
+	const keys = new Set();
+	const { capsule, ...settings } = options;
+	const player = new FirstPersonController({
+		camera: new PerspectiveCamera(), input: { isKeyDown: key => keys.has(key) },
+		accel: 100, speed: 2, headBobAmp: 0, ...settings, capsule: { world, ...capsule }
+	});
+	return { player, keys };
+}
+
+function staticBox(world, position, halfExtents, options) {
+	return world.addBody({ shape: 'box', mass: 0, position, halfExtents, ...options });
+}
+
+function advance(player, steps) {
+	for (let i = 0; i < steps; i++) player.update(dt);
+}
+
+test('capsule sweeps a thin wall, ignores sensors and masked bodies, and slides diagonally', () => {
+	const world = new PhysicsWorld().setHeightfield(() => 0);
+	const { player, keys } = capsulePlayer(world, { speed: 90, capsule: { collisionMask: 1 | 2 } });
+	staticBox(world, v(-1.5, 1, 0), v(0.01, 1, 5), { sensor: true });
+	staticBox(world, v(-1, 1, 0), v(0.01, 1, 5), { collisionGroup: 4 });
+	staticBox(world, v(-0.75, 1, 0), v(0.01, 1, 5), { collisionGroup: 2, collisionMask: 2 });
+	staticBox(world, v(0, 1, 0), v(0.01, 1, 5), { collisionGroup: 2 });
+	player.teleport(-2, undefined, 0);
+	advance(player, 1);
+	keys.add('KeyD');
+	keys.add('KeyS');
+	advance(player, 2);
+	assert.ok(Math.abs(player.feet.x + 0.361) < 1e-4, player.feet.toArray());
+	assert.ok(player.feet.z > 2);
+	assert.equal(player.onGround, true);
+});
+
+test('capsule uses the rounded volume of sphere obstacles and stops under a low ceiling', () => {
+	const world = new PhysicsWorld().setHeightfield(() => 0);
+	const { player, keys } = capsulePlayer(world);
+	world.addBody({ mass: 0, radius: 0.5, position: v(0, 0.9, 0) });
+	player.teleport(-2, 0, 0.8);
+	keys.add('KeyD');
+	advance(player, 120);
+	assert.ok(player.feet.x > 1, `capsule should skirt the sphere: ${player.feet.toArray()}`);
+	assert.ok(player.feet.z > 0.84, `grazing hit should deflect: ${player.feet.toArray()}`);
+	keys.clear();
+
+	staticBox(world, v(0, 2.15, 3), v(2, 0.15, 2));
+	player.teleport(0, 0, 3);
+	advance(player, 1);
+	keys.add('Space');
+	let peak = player.feet.y;
+	for (let i = 0; i < 80; i++) {
+		player.update(dt);
+		peak = Math.max(peak, player.feet.y);
+	}
+	assert.ok(peak >= 0.195 && peak <= 0.201, peak);
+	assert.ok(player.feet.y < 0.002 && player.onGround);
+});
+
+test('capsule climbs and descends a walkable slope without losing support, but stops below a steep slope', () => {
+	for (const slope of [0.45, 2.5]) {
+		const world = new PhysicsWorld().setHeightfieldGrid((x, _z) => Math.max(0, x) * slope);
+		const { player, keys } = capsulePlayer(world, { capsule: { maxSlopeAngle: 40 } });
+		player.teleport(-0.8, undefined, 0);
+		advance(player, 1);
+		keys.add('KeyD');
+		advance(player, 80);
+		if (slope > 1) {
+			assert.ok(player.feet.x < 0.1 && player.feet.y < 0.15, player.feet.toArray());
+			continue;
+		}
+		assert.ok(player.feet.x > 1 && player.feet.y > 0.5, player.feet.toArray());
+		assert.equal(player.onGround, true);
+		keys.delete('KeyD');
+		keys.add('KeyA');
+		for (let i = 0; i < 80; i++) {
+			advance(player, 1);
+			assert.equal(player.onGround, true, `downhill tick ${i}: ${player.feet.toArray()}`);
+		}
+		assert.ok(player.feet.x < -0.5 && player.feet.y < 0.002, player.feet.toArray());
+	}
+});
+
+test('capsule steps only when both the riser and available headroom permit it', () => {
+	for (const [rise, headroom, stepHeight, climbs] of [
+		[0.28, null, 0.3, true], [0.4, null, 0.3, false],
+		[0.28, 0.1, 0.3, false], [0.08, 0.12, 0.3, true], [0.1, null, 0, false]
+	]) {
+		const world = new PhysicsWorld().setHeightfield(() => 0);
+		staticBox(world, v(1.5, rise * 0.5, 0), v(1.5, rise * 0.5, 2));
+		if (headroom !== null) staticBox(world, v(0, 1.8 + headroom + 0.15, 0), v(3, 0.15, 2));
+		const { player, keys } = capsulePlayer(world, { capsule: { stepHeight, maxSlopeAngle: 40 } });
+		player.teleport(-1.5, 0, 0);
+		advance(player, 1);
+		keys.add('KeyD');
+		advance(player, 80);
+		assert.equal(player.onGround, true);
+		assert.ok(climbs ? player.feet.x > 0.8 : player.feet.x < 0,
+			JSON.stringify({ rise, headroom, stepHeight, feet: player.feet.toArray() }));
+		assert.ok(Math.abs(player.feet.y - (climbs ? rise : 0)) < 0.002);
+	}
+});
+
+test('capsule rides platform translation, falls after removal, and has no implicit floor', () => {
+	const world = new PhysicsWorld();
+	const support = staticBox(world, v(0, 0.5, 0), v(2, 0.5, 2));
+	const { player } = capsulePlayer(world);
+	player.teleport(0.5, 1, 0.25);
+	advance(player, 1);
+	assert.equal(player.onGround, true);
+	support.position.add(v(0.5, 0.3, -0.5));
+	advance(player, 1);
+	assert.ok(player.feet.distanceTo(v(1, 1.301, -0.25)) < 1e-5, player.feet.toArray());
+	support.position.y -= 0.5;
+	advance(player, 1);
+	assert.ok(Math.abs(player.feet.y - 0.801) < 1e-5);
+	world.removeBody(support);
+	advance(player, 40);
+	assert.equal(player.onGround, false);
+	assert.ok(player.feet.y < -1);
+});
+
+test('attached capsule advances platforms and walking on fixed ticks at different render cadences', () => {
+	function simulate(fps) {
+		const world = new PhysicsWorld();
+		const support = staticBox(world, v(0, -0.5, 0), v(4, 0.5, 4));
+		const { player, keys } = capsulePlayer(world);
+		player.teleport(0, 0, 0);
+		const engine = new Engine({ fixedTimeStep: dt });
+		engine.addSystem({ fixedUpdate: h => { support.position.z -= h; world.step(h); } });
+		player.attach(engine);
+		keys.add('KeyD');
+		for (let i = 0; i < fps; i++) engine.frame(1 / fps);
+		player.detach();
+		engine.dispose();
+		return { feet: player.feet.toArray(), camera: player.camera.position.toArray(), onGround: player.onGround };
+	}
+	const normal = simulate(60);
+	assert.equal(normal.onGround, true);
+	assert.ok(normal.feet[0] > 1.9 && normal.feet[2] < -0.97);
+	for (const fps of [30, 144]) {
+		const run = simulate(fps);
+		assert.deepEqual(run.feet, normal.feet);
+		assert.ok(v(...run.camera).distanceTo(v(...normal.camera)) < 1e-7);
+	}
 });

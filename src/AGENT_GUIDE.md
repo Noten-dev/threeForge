@@ -183,6 +183,10 @@ if (hit) console.log(hit.point, hit.distance);
 Для фильтрации используйте `collisionGroup`/`collisionMask`; запросы
 `raycast` и `overlapBox` по умолчанию пропускают сенсоры. См. [контракт физики](API.md#physicsworld).
 
+Чтобы игрок скользил вдоль стен и мог взбираться на ступени, передайте
+`capsule: { world: physics }` в `FirstPersonController`. Обновляйте платформы
+до шага контроллера. См. [настройки капсулы](API.md#firstpersoncontroller).
+
 ### Вода и атмосфера
 
 ```js

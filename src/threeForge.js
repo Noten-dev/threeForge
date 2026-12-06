@@ -3272,7 +3272,7 @@ const _fpDelta = new Vector2();
 
 /**
  * Walker от первого лица: pointer-lock обзор, WASD + спринт + прыжок,
- * гравитация и опора на terrain.height/groundFn, head-bob.
+ * гравитация, head-bob и опора по высоте или опциональная капсула { world, … }.
  * Головоногий: без document работает как чистая кинематика (input=null).
  */
 const FirstPersonController = class extends EventDispatcher {
@@ -3312,13 +3312,27 @@ const FirstPersonController = class extends EventDispatcher {
 			this.camera.rotation.order = 'YXZ';
 			this.feet.set(this.camera.position.x, this.camera.position.y - this.eyeHeight, this.camera.position.z);
 		}
+		this._capsule = options.capsule == null ? null : new _FirstPersonCapsule(this, options.capsule);
 	}
 
 	attach(engine, priority) {
 		if (this._sys !== null) this.detach(this._engine);
 		this._engine = engine;
-		this._sys = { update: (dt) => this.update(dt) };
-		engine.addSystem(this._sys, priority !== undefined ? priority : -10);
+		const capsule = this._capsule;
+		this._sys = capsule === null ? { update: dt => this.update(dt) } : {
+			fixedUpdate: dt => {
+				capsule.previousFeet.copy(this.feet);
+				this.update(dt);
+			},
+			update: (_dt, alpha) => {
+				if (this.enabled && this.camera !== null) {
+					this.camera.position.lerpVectors(capsule.previousFeet, this.feet, alpha);
+					this.camera.position.y += this.eyeHeight + this.bobOffset;
+				}
+			}
+		};
+		capsule?.previousFeet.copy(this.feet);
+		engine.addSystem(this._sys, priority ?? (capsule === null ? -10 : 10));
 		return this;
 	}
 
@@ -3333,17 +3347,26 @@ const FirstPersonController = class extends EventDispatcher {
 	lock() { if (this.input !== null) this.input.lockPointer(); return this; }
 	unlock() { if (this.input !== null) this.input.unlockPointer(); return this; }
 
-	groundHeightAt(x, z) { return this.groundFn !== null ? this.groundFn(x, z) : 0; }
+	groundHeightAt(x, z) {
+		if (this._capsule === null) return this.groundFn !== null ? this.groundFn(x, z) : 0;
+		const height = this._capsule.heightAt(x, z);
+		return Number.isFinite(height) ? height : 0;
+	}
 
 	teleport(x, y, z) {
 		this.feet.set(x, y !== undefined && y !== null ? y : this.groundHeightAt(x, z), z);
 		this.velocity.set(0, 0, 0);
-		this.onGround = true;
+		this.onGround = this._capsule === null;
+		if (this._capsule !== null) {
+			this._capsule.support = null;
+			this._capsule.previousFeet.copy(this.feet);
+		}
 		return this;
 	}
 
 	update(dt) {
 		if (this.enabled !== true || this.camera === null) return this;
+		if (this._capsule !== null && (!Number.isFinite(dt) || dt <= 0)) return this;
 		const input = this.input;
 		let ax = 0, az = 0, sprint = false, jump = false;
 		if (input !== null && input.enabled !== false) {
@@ -3376,24 +3399,31 @@ const FirstPersonController = class extends EventDispatcher {
 		const damp = Math.min(1, this.accel * dt);
 		this.velocity.x += (wx * target - this.velocity.x) * damp;
 		this.velocity.z += (wz * target - this.velocity.z) * damp;
+		this._capsule?.prepare(this);
 		if (jump === true && this.onGround === true && this._jumpHeld === false) {
 			this.velocity.y = this.jumpSpeed;
 			this.onGround = false;
 		}
 		this._jumpHeld = jump === true;
 		this.velocity.y -= this.gravity * dt;
-		this.feet.x += this.velocity.x * dt;
-		this.feet.z += this.velocity.z * dt;
-		this.feet.y += this.velocity.y * dt;
-		const g = this.groundHeightAt(this.feet.x, this.feet.z);
-		if (this.feet.y <= g + 1e-4 && this.velocity.y <= 0) {
-			this.feet.y = g;
-			this.velocity.y = 0;
-			this.onGround = true;
+		if (this._capsule !== null) {
+			this._capsule.move(this, dt);
 		} else {
-			this.onGround = this.velocity.y <= 0.001 && this.feet.y <= g + 0.02;
+			this.feet.x += this.velocity.x * dt;
+			this.feet.z += this.velocity.z * dt;
+			this.feet.y += this.velocity.y * dt;
+			const g = this.groundHeightAt(this.feet.x, this.feet.z);
+			if (this.feet.y <= g + 1e-4 && this.velocity.y <= 0) {
+				this.feet.y = g;
+				this.velocity.y = 0;
+				this.onGround = true;
+			} else {
+				this.onGround = this.velocity.y <= 0.001 && this.feet.y <= g + 0.02;
+			}
 		}
-		const hs = Math.hypot(this.velocity.x, this.velocity.z);
+		const start = this._capsule?._start;
+		const hs = start === undefined ? Math.hypot(this.velocity.x, this.velocity.z)
+			: Math.hypot(this.feet.x - start.x, this.feet.z - start.z) / dt;
 		this.speedRatio = Math.min(1, hs / Math.max(0.001, this.speed));
 		this.moveAxis.set(ax, az);
 		if (this.onGround === true && hs > 0.4) {
@@ -7515,6 +7545,289 @@ const PhysicsWorld = class extends EventDispatcher {
 		this.bodies.length = 0;
 		this.contacts.length = 0;
 		return this;
+	}
+};
+
+// Upright kinematic capsule. Sweeping against a body is equivalent to sweeping
+// the feet point against its box expanded by the capsule segment, then rounded.
+const _FirstPersonCapsule = class {
+	constructor(controller, { world, radius = 0.35, height = 1.8, stepHeight = 0.3,
+		maxSlopeAngle = 50, groundSnap = 0.15, collisionGroup = 1, collisionMask = 0xffffffff, exclude = null }) {
+		if (!(world instanceof PhysicsWorld)) throw new TypeError('FirstPersonController: capsule.world должен быть PhysicsWorld');
+		if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(height) || height < 2 * radius
+			|| !Number.isFinite(stepHeight) || stepHeight < 0 || !Number.isFinite(groundSnap) || groundSnap < 0
+			|| !Number.isFinite(maxSlopeAngle) || maxSlopeAngle < 0 || maxSlopeAngle >= 90) {
+			throw new RangeError('FirstPersonController: недопустимые размеры капсулы, ступень, склон или привязка к земле');
+		}
+		this.controller = controller;
+		this.world = world;
+		this.radius = radius;
+		this.height = height;
+		this.stepHeight = stepHeight;
+		this.groundSnap = groundSnap;
+		this.walkY = Math.cos(maxSlopeAngle * Math.PI / 180);
+		this.skin = Math.min(0.001, radius * 0.01);
+		this.filter = { collisionGroup, collisionMask, exclude };
+		this.previousFeet = controller.feet.clone();
+		this.support = null;
+		this.supportPosition = new Vector3();
+		this._bounds = new Box3();
+		this._core = new Box3();
+		this._candidates = [];
+		this._normal = new Vector3();
+		this._hitNormal = new Vector3();
+		this._start = new Vector3();
+		this._step = new Vector3();
+	}
+
+	heightAt(x, z) {
+		const world = this.world, filter = this.filter;
+		if (!_physLayersMatch(filter.collisionGroup, filter.collisionMask, world.heightfieldGroup, world.heightfieldMask)) return -Infinity;
+		if (this.controller.groundFn !== null) return this.controller.groundFn(x, z);
+		return world.heightfield !== null || world.heightfieldGrid !== null ? world._heightAt(x, z) : -Infinity;
+	}
+
+	_terrainGap(x, y, z) {
+		const h = this.heightAt(x, z);
+		if (!Number.isFinite(h)) return Infinity;
+		const e = this.radius * 0.25;
+		const l = this.heightAt(x - e, z), r = this.heightAt(x + e, z);
+		const b = this.heightAt(x, z - e), f = this.heightAt(x, z + e);
+		this._normal.set((Number.isFinite(l) ? l : h) - (Number.isFinite(r) ? r : h), 2 * e,
+			(Number.isFinite(b) ? b : h) - (Number.isFinite(f) ? f : h)).normalize();
+		return (y + this.radius - h) * this._normal.y - this.radius - this.skin;
+	}
+
+	_setCore(body) {
+		const core = this._core;
+		let radius = this.radius + this.skin;
+		if (body.shape === 'sphere') {
+			core.min.copy(body.position);
+			core.max.copy(body.position);
+			radius += body.radius;
+		} else {
+			body.getBounds(core);
+		}
+		core.min.y -= this.height - this.radius;
+		core.max.y -= this.radius;
+		return radius;
+	}
+
+	_coreGap(x, y, z, radius) {
+		const { min, max } = this._core;
+		const dx = x - Math.max(min.x, Math.min(max.x, x));
+		const dy = y - Math.max(min.y, Math.min(max.y, y));
+		const dz = z - Math.max(min.z, Math.min(max.z, z));
+		const distanceSq = dx * dx + dy * dy + dz * dz;
+		if (distanceSq > 0) {
+			const distance = Math.sqrt(distanceSq);
+			this._normal.set(dx, dy, dz).multiplyScalar(1 / distance);
+			return distance - radius;
+		}
+		const gx = Math.min(x - min.x, max.x - x);
+		const gy = Math.min(y - min.y, max.y - y);
+		const gz = Math.min(z - min.z, max.z - z);
+		if (gx <= gy && gx <= gz) this._normal.set(x - min.x <= max.x - x ? -1 : 1, 0, 0);
+		else if (gy <= gz) this._normal.set(0, y - min.y <= max.y - y ? -1 : 1, 0);
+		else this._normal.set(0, 0, z - min.z <= max.z - z ? -1 : 1);
+		return -Math.min(gx, gy, gz) - radius;
+	}
+
+	_query(feet, dx, dy, dz) {
+		const { x, y, z } = feet, r = this.radius + this.skin;
+		const bounds = this._bounds;
+		bounds.min.set(x + Math.min(dx, 0) - r, y + Math.min(dy, 0) - this.skin, z + Math.min(dz, 0) - r);
+		bounds.max.set(x + Math.max(dx, 0) + r, y + Math.max(dy, 0) + this.height + this.skin, z + Math.max(dz, 0) + r);
+		this._candidates.length = 0;
+		return this.world.overlapBox(bounds, this._candidates, this.filter);
+	}
+
+	_sweep(feet, dx, dy, dz, ignore = null) {
+		const { x, y, z } = feet, normal = this._normal;
+		this._hitTime = 1;
+		this._hitBody = null;
+		if (dx === 0 && dy === 0 && dz === 0) return false;
+		for (const body of this._query(feet, dx, dy, dz)) {
+			if (body === ignore) continue;
+			const radius = this._setCore(body);
+			// Advance to the separating plane, then recompute it on rounded edges.
+			for (let t = 0, i = 0; t < this._hitTime && i < 24; i++) {
+				const gap = this._coreGap(x + dx * t, y + dy * t, z + dz * t, radius);
+				const closing = -dx * normal.x - dy * normal.y - dz * normal.z;
+				if (closing <= 1e-9) break;
+				if (gap <= 1e-7) {
+					this._hitTime = t;
+					this._hitBody = body;
+					this._hitNormal.copy(normal);
+					break;
+				}
+				t += gap / closing;
+			}
+		}
+		this._candidates.length = 0;
+
+		if (this.controller.groundFn !== null || this.world.heightfield !== null || this.world.heightfieldGrid !== null) {
+			const limit = this._hitTime;
+			const horizontal = Math.hypot(dx, dz) * limit;
+			if (horizontal === 0) {
+				const gap = this._terrainGap(x, y, z);
+				const closing = -dy * normal.y;
+				const hit = Number.isFinite(gap) && closing > 0 ? Math.max(0, gap / closing) : Infinity;
+				if (hit < limit) {
+					this._hitTime = hit;
+					this._hitBody = null;
+					this._hitNormal.copy(normal);
+				}
+			} else {
+				// Height functions have no continuous query; find a bracket by sampling.
+				const samples = Math.ceil(horizontal / (this.radius * 0.5));
+				for (let i = 1, lo = 0; i <= samples; i++) {
+					let hi = limit * i / samples;
+					if (this._terrainGap(x + dx * hi, y + dy * hi, z + dz * hi) < -1e-7) {
+						for (let n = 0; n < 16; n++) {
+							const mid = (lo + hi) * 0.5;
+							if (this._terrainGap(x + dx * mid, y + dy * mid, z + dz * mid) < -1e-7) hi = mid;
+							else lo = mid;
+						}
+						this._terrainContactNormal(x + dx * hi, y + dy * hi, z + dz * hi);
+						this._hitTime = lo;
+						this._hitBody = null;
+						break;
+					}
+					lo = hi;
+				}
+			}
+		}
+		return this._hitTime < 1;
+	}
+
+	_terrainContactNormal(x, y, z) {
+		// Differentiate the capsule clearance, not just the height: its
+		// radius shifts the support surface as the slope changes.
+		const e = this.radius * 1e-4;
+		const center = this._terrainGap(x, y, z);
+		const vertical = this._normal.y;
+		const nx = this._normal.x, nz = this._normal.z;
+		const dx = this._terrainGap(x + e, y, z) - this._terrainGap(x - e, y, z);
+		const dz = this._terrainGap(x, y, z + e) - this._terrainGap(x, y, z - e);
+		this._hitNormal.set(Number.isFinite(center + dx) ? dx / (2 * e) : nx, vertical,
+			Number.isFinite(center + dz) ? dz / (2 * e) : nz).normalize();
+	}
+
+	_slide(feet, dx, dy, dz, walking = false, ignore = null, landing = null) {
+		let wall = false;
+		for (let i = 0; i < 5 && dx * dx + dy * dy + dz * dz > 1e-14; i++) {
+			const hit = this._sweep(feet, dx, dy, dz, ignore);
+			const t = this._hitTime;
+			feet.x += dx * t; feet.y += dy * t; feet.z += dz * t;
+			if (!hit) break;
+			const normal = this._hitNormal;
+			const body = this._hitBody;
+			if (landing !== null && dy < 0 && normal.y >= this.walkY) {
+				this._land(landing);
+				break;
+			}
+			// A rounded capsule edge must not turn a vertical riser into a ramp.
+			const riser = body?.shape === 'box' && normal.y > 0
+				&& body.position.y + body.halfExtents.y > feet.y + 2 * this.skin;
+			if (walking && (normal.y < this.walkY || riser) && normal.x * normal.x + normal.z * normal.z > 1e-9) {
+				normal.setY(0).normalize();
+				wall = true;
+			} else if (body === null && walking) {
+				// Leave room for a tangential move on a curved height surface.
+				feet.addScaledVector(normal, this.skin * 0.02);
+			}
+			const into = Math.min(0, dx * normal.x + dy * normal.y + dz * normal.z);
+			dx = (dx - into * normal.x) * (1 - t);
+			dy = (dy - into * normal.y) * (1 - t);
+			dz = (dz - into * normal.z) * (1 - t);
+		}
+		return wall;
+	}
+
+	prepare(controller) {
+		const feet = controller.feet, support = this.support;
+		if (support !== null) {
+			const { collisionGroup, collisionMask, exclude } = this.filter;
+			if (this.world.bodies.includes(support) && _physQueryAllows(support, collisionGroup, collisionMask, false, exclude)) {
+				this._slide(feet, support.position.x - this.supportPosition.x, support.position.y - this.supportPosition.y,
+					support.position.z - this.supportPosition.z, false, support);
+			} else {
+				this.support = null;
+				controller.onGround = false;
+			}
+		}
+		// Moving bodies and teleports can start a step in penetration.
+		for (let i = 0; i < 6; i++) {
+			let gap = this._terrainGap(feet.x, feet.y, feet.z);
+			this._hitNormal.copy(this._normal);
+			for (const body of this._query(feet, 0, 0, 0)) {
+				const distance = this._coreGap(feet.x, feet.y, feet.z, this._setCore(body));
+				if (distance < gap) {
+					gap = distance;
+					this._hitNormal.copy(this._normal);
+				}
+			}
+			this._candidates.length = 0;
+			if (gap >= -1e-7) break;
+			feet.addScaledVector(this._hitNormal, -gap + 1e-7);
+		}
+	}
+
+	_tryStep(controller, dx, dz) {
+		const feet = controller.feet;
+		const start = this._start, trial = this._step.copy(start);
+		const maxLift = this.stepHeight + 2 * this.skin;
+		this._sweep(trial, 0, maxLift, 0);
+		const lift = maxLift * this._hitTime;
+		if (lift <= this.skin) return false;
+		trial.y += lift;
+		this._slide(trial, dx, 0, dz, true);
+		const extra = (trial.x - feet.x) * dx + (trial.z - feet.z) * dz;
+		if (extra <= 1e-7) return false;
+		const down = -(lift + this.groundSnap + 2 * this.skin);
+		if (!this._sweep(trial, 0, down, 0)) return false;
+		trial.y += down * this._hitTime;
+		const body = this._hitBody;
+		const top = body?.shape === 'box' ? body.position.y + body.halfExtents.y : trial.y;
+		// During a step onto a box, first contact may be on its rounded capsule
+		// edge; the riser's actual top, not that normal, limits the step height.
+		if (Math.max(trial.y, top) - start.y > lift
+			|| this._hitNormal.y < (body?.shape === 'box' ? 1e-6 : this.walkY)) return false;
+		feet.copy(trial);
+		this._land(controller);
+		return true;
+	}
+
+	_land(controller) {
+		controller.velocity.y = 0;
+		controller.onGround = true;
+		this.support = this._hitBody;
+		if (this.support !== null) this.supportPosition.copy(this.support.position);
+	}
+
+	move(controller, dt) {
+		const { feet, velocity, onGround } = controller;
+		const dx = velocity.x * dt, dz = velocity.z * dt, dy = velocity.y * dt;
+		this._start.copy(feet);
+		const wall = this._slide(feet, dx, 0, dz, true);
+		if (wall && onGround && this.stepHeight > 0 && this._tryStep(controller, dx, dz)) return;
+
+		controller.onGround = false;
+		this.support = null;
+		const snap = dy <= 0 ? (onGround ? this.groundSnap : 0) + 2 * this.skin : 0;
+		const travel = dy - snap;
+		if (!this._sweep(feet, 0, travel, 0)) {
+			feet.y += dy;
+		} else if (dy <= 0 && this._hitNormal.y >= this.walkY) {
+			feet.y += travel * this._hitTime;
+			this._land(controller);
+		} else if (dy > 0) {
+			feet.y += dy * this._hitTime;
+			velocity.y = 0;
+		} else {
+			this._slide(feet, 0, dy, 0, false, null, controller);
+		}
 	}
 };
 
