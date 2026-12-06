@@ -37,6 +37,7 @@ post.attach(engine);
 post.setGodRays(true);
 const audio = new TF.AudioManager();
 audio.setListener(camera);
+engine.addSystem(audio, 100);
 audio.setVolume(0.35);
 const particles = new TF.ParticleManager({ scene, camera, fog, quality: 'medium' });
 const lightning = new TF.DirectionalLight(0xc8dbff, 0);

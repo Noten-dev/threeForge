@@ -182,6 +182,7 @@ const Engine = class extends EventDispatcher {
 	 */
 	frame(dt) {
 		if (!(dt > 0) || !Number.isFinite(dt)) dt = 0;
+		const rawDt = dt;
 		if (dt > this.maxFrameDelta) dt = this.maxFrameDelta;
 		this.elapsed += dt;
 
@@ -193,7 +194,7 @@ const Engine = class extends EventDispatcher {
 
 		const s = this.stats;
 		s.frameTime += (t1 - t0 - s.frameTime) * 0.1;
-		s.fpsAccum += dt;
+		s.fpsAccum += rawDt;
 		s.fpsFrames++;
 		if (s.fpsAccum >= 0.5) {
 			s.fps = s.fpsFrames / s.fpsAccum;
@@ -312,6 +313,7 @@ const Engine = class extends EventDispatcher {
 		this.renderer = null;
 		this._accumulator = 0;
 		this.dispatchEvent({ type: 'dispose' });
+		this._listeners = {};
 	}
 };
 
@@ -3194,6 +3196,8 @@ const FirstPersonController = class extends EventDispatcher {
 		this.gravity = options.gravity !== undefined ? options.gravity : 14;
 		this.jumpSpeed = options.jumpSpeed !== undefined ? options.jumpSpeed : 4.6;
 		this.mouseSensitivity = options.mouseSensitivity !== undefined ? options.mouseSensitivity : 0.0022;
+		this.lookSpeed = options.lookSpeed !== undefined ? options.lookSpeed : 2;
+		this.dragToLook = options.dragToLook === true;
 		this.maxPitch = options.maxPitch !== undefined ? options.maxPitch : 1.52;
 		this.headBobAmp = options.headBobAmp !== undefined ? options.headBobAmp : 0.045;
 		this.headBobFreq = options.headBobFreq !== undefined ? options.headBobFreq : 1.9;
@@ -3249,7 +3253,7 @@ const FirstPersonController = class extends EventDispatcher {
 		const input = this.input;
 		let ax = 0, az = 0, sprint = false, jump = false;
 		if (input !== null && input.enabled !== false) {
-			if (input.pointerLocked === true) {
+			if (input.pointerLocked === true || (this.dragToLook && input._lookDrag === true)) {
 				const d = input.consumeMouseDelta(_fpDelta);
 				this.yaw -= d.x * this.mouseSensitivity;
 				this.pitch -= d.y * this.mouseSensitivity;
@@ -3261,12 +3265,19 @@ const FirstPersonController = class extends EventDispatcher {
 			ax = (input.isKeyDown(k.right) === true ? 1 : 0) - (input.isKeyDown(k.left) === true ? 1 : 0);
 			sprint = input.isKeyDown(k.sprint) === true || input.isKeyDown('ShiftRight') === true;
 			jump = input.isKeyDown(k.jump) === true;
+			if (typeof input.axis === 'function') {
+				ax = Math.max(-1, Math.min(1, ax + input.axis('moveX')));
+				az = Math.max(-1, Math.min(1, az - input.axis('moveZ')));
+				this.yaw -= input.axis('lookX') * this.lookSpeed * dt;
+				this.pitch -= input.axis('lookY') * this.lookSpeed * dt;
+				this.pitch = Math.max(-this.maxPitch, Math.min(this.maxPitch, this.pitch));
+			}
 		}
 		const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
 		let wx = -sy * az + cy * ax;
 		let wz = -cy * az - sy * ax;
 		const wl = Math.hypot(wx, wz);
-		if (wl > 1e-5) { wx /= wl; wz /= wl; } else { wx = 0; wz = 0; }
+		if (wl > 1) { wx /= wl; wz /= wl; } else if (wl <= 1e-5) { wx = 0; wz = 0; }
 		const target = sprint === true ? this.sprintSpeed : this.speed;
 		const damp = Math.min(1, this.accel * dt);
 		this.velocity.x += (wx * target - this.velocity.x) * damp;
@@ -7097,19 +7108,18 @@ const PhysicsWorld = class {
 		}
 		_physDelta.subVectors(b.velocity, a.velocity);
 		const vn = _physDelta.dot(normal);
-		if (vn > 0 && depth < 0.02) return;
 
 		const restitution = Math.min(a.restitution, b.restitution);
 		const invMassSum = a.invMass + b.invMass;
 		if (invMassSum === 0) return;
 
-		const jn = -(1 + restitution) * vn / invMassSum;
+		const jn = -(1 + restitution) * Math.min(vn, 0) / invMassSum;
 		const wake = Math.abs(jn) > this.wakeImpulse;
 		const invA = (a.sleeping === true && wake === false) ? 0 : a.invMass;
 		const invB = (b.sleeping === true && wake === false) ? 0 : b.invMass;
 		const invEff = invA + invB;
 		if (invEff === 0) return;
-		const je = -(1 + restitution) * vn / invEff;
+		const je = -(1 + restitution) * Math.min(vn, 0) / invEff;
 		_physImpulse.copy(normal).multiplyScalar(je);
 		a.velocity.addScaledVector(_physImpulse, -invA);
 		b.velocity.addScaledVector(_physImpulse, invB);
@@ -7252,7 +7262,23 @@ const PhysicsWorld = class {
 		return this;
 	}
 
+	/** Будит динамические тела, пересекающие круг в плоскости XZ. */
+	wakeRegion(x, z, radius) {
+		for (const body of this.bodies) {
+			if (body.type !== 'dynamic' || !body.sleeping) continue;
+			const reach = radius + this._reach(body);
+			if ((body.position.x - x) ** 2 + (body.position.z - z) ** 2 <= reach ** 2) {
+				body.sleeping = false;
+				body._still = 0;
+			}
+		}
+		return this;
+	}
+
 	clear() {
+		this.hash.clear();
+		this._awake.length = 0;
+		this._pairs.length = 0;
 		this.bodies.length = 0;
 		this.contacts.length = 0;
 		return this;
@@ -7270,6 +7296,7 @@ const InputManager = class extends EventDispatcher {
 		this._released = new Set();
 		this.mouse = { x: 0, y: 0, dx: 0, dy: 0, wheel: 0 };
 		this.mouseButtons = new Set();
+		this._lookDrag = false;
 		this._actions = new Map();
 		this._axes = new Map();
 		this._boundCodes = new Set();
@@ -7286,8 +7313,13 @@ const InputManager = class extends EventDispatcher {
 		this._onMouseDown = this._onMouseDown.bind(this);
 		this._onMouseUp = this._onMouseUp.bind(this);
 		this._onWheel = this._onWheel.bind(this);
-		this._onContext = e => e.preventDefault();
+		this._onContext = e => {
+			if (this.enabled && this.domElement !== null && this.domElement.contains(e.target)) e.preventDefault();
+		};
 		this._onLockChange = this._onLockChange.bind(this);
+		this._onLockError = event => this.dispatchEvent({ type: 'pointerlockerror', event });
+		this._engine = null;
+		this._endFrameSystem = null;
 		this._onBlur = this._onBlur.bind(this);
 		this._connected = false;
 		this.connect();
@@ -7307,6 +7339,7 @@ const InputManager = class extends EventDispatcher {
 		window.addEventListener('blur', this._onBlur);
 		document.addEventListener('visibilitychange', this._onBlur);
 		document.addEventListener('pointerlockchange', this._onLockChange);
+		document.addEventListener('pointerlockerror', this._onLockError);
 		return this;
 	}
 
@@ -7326,6 +7359,7 @@ const InputManager = class extends EventDispatcher {
 		if (typeof document !== 'undefined') {
 			document.removeEventListener('visibilitychange', this._onBlur);
 			document.removeEventListener('pointerlockchange', this._onLockChange);
+			document.removeEventListener('pointerlockerror', this._onLockError);
 		}
 		return this;
 	}
@@ -7462,8 +7496,31 @@ const InputManager = class extends EventDispatcher {
 		return this._gamepadCache;
 	}
 
+	/** Сбрасывает переходные состояния после обновления систем движка. */
+	attach(engine, priority = Infinity) {
+		this.detach();
+		this._engine = engine;
+		this._endFrameSystem = { update: () => this.endFrame() };
+		engine.addSystem(this._endFrameSystem, priority);
+		return this;
+	}
+
+	detach() {
+		if (this._engine !== null) this._engine.removeSystem(this._endFrameSystem);
+		this._engine = null;
+		this._endFrameSystem = null;
+		return this;
+	}
+
 	lockPointer() {
-		if (this.domElement !== null && this.domElement.requestPointerLock) this.domElement.requestPointerLock();
+		if (this.domElement !== null && this.domElement.requestPointerLock) {
+			try {
+				const result = this.domElement.requestPointerLock();
+				if (result && typeof result.catch === 'function') result.catch(() => {});
+			} catch (error) {
+				this.dispatchEvent({ type: 'pointerlockerror', error });
+			}
+		}
 		return this;
 	}
 
@@ -7513,6 +7570,7 @@ const InputManager = class extends EventDispatcher {
 	_onMouseDown(event) {
 		if (!this.enabled) return;
 		this.mouseButtons.add(event.button);
+		if (event.button === 0 && this.domElement !== null && this.domElement.contains(event.target)) this._lookDrag = true;
 		this._pressed.add('Mouse' + event.button);
 		this.dispatchEvent({ type: 'click', button: event.button, event });
 	}
@@ -7520,6 +7578,7 @@ const InputManager = class extends EventDispatcher {
 	_onMouseUp(event) {
 		if (!this.enabled) return;
 		this.mouseButtons.delete(event.button);
+		if (event.button === 0) this._lookDrag = false;
 		this._released.add('Mouse' + event.button);
 	}
 
@@ -7536,6 +7595,7 @@ const InputManager = class extends EventDispatcher {
 	_resetState() {
 		this.keys.clear();
 		this.mouseButtons.clear();
+		this._lookDrag = false;
 		this._gamepadButtons.clear();
 		this._gamepadCache = null;
 		this._gamepadCached = false;
@@ -7552,6 +7612,7 @@ const InputManager = class extends EventDispatcher {
 	}
 
 	dispose() {
+		this.detach();
 		this.disconnect();
 		this._actions.clear();
 		this._axes.clear();
@@ -7594,6 +7655,12 @@ const AudioManager = class {
 
 	setListener(object3d) {
 		this.listener = object3d;
+		return this;
+	}
+
+	/** Обновляет положение и ориентацию слушателя; вызывайте каждый кадр. */
+	update() {
+		this._updateListener();
 		return this;
 	}
 
@@ -7720,6 +7787,7 @@ const AudioManager = class {
 		if (options.position !== undefined) {
 			this._updateListener();
 			panner = ctx.createPanner();
+			panner.panningModel = 'HRTF';
 			panner.distanceModel = 'inverse';
 			panner.refDistance = 8;
 			if (panner.positionX !== undefined) {
@@ -8732,18 +8800,6 @@ const PostPipeline = class extends THREE.EventDispatcher {
 			depthWrite: false,
 			toneMapped: false
 		});
-		this.taaBlitMat = new THREE.ShaderMaterial({
-			uniforms: {
-				tColor: { value: null },
-				uTexel: { value: new THREE.Vector2() },
-				uSharpen: { value: this.taaOptions.sharpen }
-			},
-			vertexShader: TF_FS_VERT,
-			fragmentShader: TF_TAA_BLIT_FRAG,
-			depthTest: false,
-			depthWrite: false,
-			toneMapped: false
-		});
 		this.raysBrightMat = new THREE.ShaderMaterial({
 			uniforms: {
 				tScene: { value: null },
@@ -9113,14 +9169,18 @@ const PostPipeline = class extends THREE.EventDispatcher {
 
 	setGodRaysParams(params) {
 		const o = this.raysOptions;
+		const tint = o.tint;
 		Object.assign(o, params);
+		if (params.tint !== undefined) {
+			tint.copy(params.tint !== null && params.tint.isColor === true ? params.tint : new Color(params.tint));
+			o.tint = tint;
+		}
 		const bu = this.raysBlurMat.uniforms;
 		if (params.density !== undefined) bu.uDensity.value = o.density;
 		if (params.decay !== undefined) bu.uDecay.value = o.decay;
 		if (params.weight !== undefined) bu.uWeight.value = o.weight;
 		if (params.threshold !== undefined) this.raysBrightMat.uniforms.uThreshold.value = o.threshold;
 		if (params.tint !== undefined) this.finalMat.uniforms.uRaysTint.value.copy(o.tint);
-		if (params.strength !== undefined) { }
 		return this;
 	}
 
@@ -9146,7 +9206,6 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		Object.assign(o, params);
 		if (params.samples !== undefined) o.samples = Math.max(2, Math.min(64, o.samples | 0));
 		if (params.mix !== undefined) this.taaResolveMat.uniforms.uMix.value = o.mix;
-		if (params.sharpen !== undefined) this.taaBlitMat.uniforms.uSharpen.value = o.sharpen;
 		if (o.enabled === true && !wasEnabled) {
 			this.resetHistory();
 			if (this._w > 0) this.setSize(this._w, this._h);
@@ -9249,6 +9308,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 			this._invProjJittered.copy(this._projJittered).invert();
 			this._curViewProjJittered.multiplyMatrices(this._projJittered, camera.matrixWorldInverse);
 			camera.projectionMatrix.copy(this._projJittered);
+			camera.projectionMatrixInverse.copy(this._invProjJittered);
 		}
 
 		// Вода не может читать depth attachment того же framebuffer, куда
@@ -9280,7 +9340,10 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		if (this.scenePassHook !== null) this.scenePassHook(renderer, scene, camera);
 		if (this.profile) this.stats.msScene = _tfNow() - t0;
 
-		if (taaOn) camera.projectionMatrix.copy(this._projClean);
+		if (taaOn) {
+			camera.projectionMatrix.copy(this._projClean);
+			camera.projectionMatrixInverse.copy(this._projClean).invert();
+		}
 
 		if (aoOn) {
 			t0 = this.profile ? _tfNow() : 0;
@@ -9640,7 +9703,6 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		this.normalMat.dispose();
 		this.velocityMat.dispose();
 		this.taaResolveMat.dispose();
-		this.taaBlitMat.dispose();
 		this.raysBrightMat.dispose();
 		this.raysBlurMat.dispose();
 		this.finalMat.dispose();
@@ -14988,20 +15050,23 @@ const PlanarReflection = class {
 			? renderer.shadowMap.autoUpdate : true;
 		const wasVisible = water.visible;
 		water.visible = false;
-		if (renderer.xr !== undefined && renderer.xr !== null) renderer.xr.enabled = false;
-		if (renderer.shadowMap !== undefined && renderer.shadowMap !== null) renderer.shadowMap.autoUpdate = false;
-		if (renderer.state !== undefined && renderer.state !== null && renderer.state.buffers !== undefined) {
-			renderer.state.buffers.depth.setMask(true);
+		try {
+			if (renderer.xr !== undefined && renderer.xr !== null) renderer.xr.enabled = false;
+			if (renderer.shadowMap !== undefined && renderer.shadowMap !== null) renderer.shadowMap.autoUpdate = false;
+			if (renderer.state !== undefined && renderer.state !== null && renderer.state.buffers !== undefined) {
+				renderer.state.buffers.depth.setMask(true);
+			}
+			renderer.setRenderTarget(this.renderTarget);
+			if (renderer.autoClear === false && typeof renderer.clear === 'function') renderer.clear();
+			renderer.render(scene, mirror);
+		} finally {
+			water.visible = wasVisible;
+			if (renderer.shadowMap !== undefined && renderer.shadowMap !== null) {
+				renderer.shadowMap.autoUpdate = currentShadowAutoUpdate;
+			}
+			if (renderer.xr !== undefined && renderer.xr !== null) renderer.xr.enabled = currentXrEnabled;
+			renderer.setRenderTarget(currentRenderTarget);
 		}
-		renderer.setRenderTarget(this.renderTarget);
-		if (renderer.autoClear === false && typeof renderer.clear === 'function') renderer.clear();
-		renderer.render(scene, mirror);
-		water.visible = wasVisible;
-		if (renderer.shadowMap !== undefined && renderer.shadowMap !== null) {
-			renderer.shadowMap.autoUpdate = currentShadowAutoUpdate;
-		}
-		if (renderer.xr !== undefined && renderer.xr !== null) renderer.xr.enabled = currentXrEnabled;
-		renderer.setRenderTarget(currentRenderTarget);
 		return true;
 	}
 
@@ -15813,6 +15878,7 @@ function createTerrainSystem(options = {}) {
 	const _editHeight = (x, z, radius, amount, mode) => {
 		terrain.editHeight(x, z, radius, amount, mode);
 		if (heightfield !== null) heightfield.refreshRegion(x - radius, z - radius, x + radius, z + radius);
+		if (physicsBound !== null && typeof physicsBound.wakeRegion === 'function') physicsBound.wakeRegion(x, z, radius);
 		if (splatApi !== null) splatApi.refresh(Math.floor(x / streamer.chunkSize), Math.floor(z / streamer.chunkSize));
 		_markChunksAround(x, z, radius);
 		return system;
@@ -15820,6 +15886,11 @@ function createTerrainSystem(options = {}) {
 	const _clearEdits = () => {
 		terrain.clearEdits();
 		if (heightfield !== null) heightfield.clear();
+		if (physicsBound !== null && Array.isArray(physicsBound.bodies)) {
+			for (const body of physicsBound.bodies) {
+				if (body.type === 'dynamic') { body.sleeping = false; body._still = 0; }
+			}
+		}
 		if (splatApi !== null) splatApi.refresh(splatApi.chunkX, splatApi.chunkZ);
 		_markAllChunks();
 		return system;
@@ -15964,6 +16035,7 @@ uniform vec4 uSunParams;    // (угловой радиус диска [рад],
 uniform vec4 uMoonParams;   // (угловой радиус [рад], широкий ореол, яркость, «моря»)
 uniform vec4 uStarParams;   // (плотность, яркость, скорость мерцания, глубина мерцания)
 uniform vec4 uStarParams2;  // (масштаб слоя A, масштаб слоя B, яркость B, цветовая температура)
+uniform float uStarRotationSpeed; // радиан в секунду
 uniform vec4 uSkyParams;    // (gradStart, gradEnd, закатное свечение, затемнение под горизонтом)
 
 // Хеш Dave Hoskins (13/12): дешёвый, без видимой решётки.
@@ -16074,8 +16146,12 @@ void main() {
 		( 1.0 - 0.8 * sunset * band * azim );
 	if ( starVis > 0.002 ) {
 		float dens = clamp( uStarParams.x, 0.0, 1.0 );
-		vec3 sA = tfStarsLayer( dir, uStarParams2.x, 1.0 - dens * 0.021, 1.0 );
-		vec3 sB = tfStarsLayer( dir, uStarParams2.y, 1.0 - dens * 0.012, uStarParams2.z );
+		float angle = uTime * uStarRotationSpeed;
+		float cs = cos( angle ), sn = sin( angle );
+		// Обратное вращение выборки: видимые звёзды восходят на -Z и заходят на +Z, как солнце.
+		vec3 starDir = vec3( dir.x, cs * dir.y + sn * dir.z, -sn * dir.y + cs * dir.z );
+		vec3 sA = tfStarsLayer( starDir, uStarParams2.x, 1.0 - dens * 0.021, 1.0 );
+		vec3 sB = tfStarsLayer( starDir, uStarParams2.y, 1.0 - dens * 0.012, uStarParams2.z );
 		col += ( sA + sB ) * ( uStarParams.y * starVis );
 	}
 
@@ -16331,7 +16407,7 @@ const SkyDome = class extends Mesh {
 	 * Луна: moonSizeDeg (1.15), moonHalo (0.09), moonBrightness (1.35), moonMare (0.22).
 	 * Звёзды: starDensity (0.7), starBrightness (1.35), starTwinkleSpeed (2.2),
 	 *   starTwinkle (0.35), starScaleA (90), starScaleB (175), starBrightB (0.38),
-	 *   starColorMix (0.55).
+	 *   starColorMix (0.55), starRotationSpeed (0, радиан/с; положительная скорость — от -Z к +Z через зенит).
 	 * Небо: gradientStart (-0.05), gradientEnd (0.55), sunsetGlow (0.9),
 	 *   belowDarken (0.32), flashColor (0xdfe9ff).
 	 * Вуаль горизонта (H1, v2.9): horizonVeil (1) — сила сведения неба к цвету
@@ -16424,6 +16500,7 @@ const SkyDome = class extends Mesh {
 				options.starBrightness !== undefined ? options.starBrightness : 1.35,
 				options.starTwinkleSpeed !== undefined ? options.starTwinkleSpeed : 2.2,
 				options.starTwinkle !== undefined ? options.starTwinkle : 0.35) },
+			uStarRotationSpeed: { value: Number.isFinite(options.starRotationSpeed) ? options.starRotationSpeed : 0 },
 			uStarParams2: { value: new Vector4(
 				options.starScaleA !== undefined ? options.starScaleA : 90,
 				options.starScaleB !== undefined ? options.starScaleB : 175,
@@ -16942,7 +17019,7 @@ function createLowPolyCloudGeometry(radius, options) {
 	const size = tfSkyNumber(options.size, 0.055, 0.005, 0.15) * radius;
 	const altitude = tfSkyNumber(options.altitude, 0.22, 0.08, 0.5) * radius;
 	const random = createPRNG(tfSkyNumber(options.seed, 1, 0, 0xffffffff));
-	const base = new THREE.IcosahedronGeometry(1, 0);
+	const base = new THREE.IcosahedronGeometry(1, 1);
 	const vertices = base.attributes.position;
 	const positions = [], centers = [], ranks = [];
 	for (let i = 0; i < count; i++) {
@@ -16952,14 +17029,23 @@ function createLowPolyCloudGeometry(radius, options) {
 		const scale = size * (0.65 + random() * 0.7);
 		const rank = (i + 0.5) / Math.max(1, count);
 		const angle = random() * Math.PI * 2, cos = Math.cos(angle), sin = Math.sin(angle);
-		for (let lobe = 0; lobe < 5; lobe++) {
-			const x = (lobe - 2) * scale * 0.65;
-			const y = lobe === 2 ? scale * 0.25 : -scale * 0.12;
-			const s = lobe === 2 ? 1.1 : 0.65 + random() * 0.25;
+		const lobes = 8 + Math.floor(random() * 7);
+		const width = 0.85 + random() * 0.75;
+		const depth = 0.7 + random() * 0.65;
+		const height = 0.75 + random() * 0.6;
+		for (let lobe = 0; lobe < lobes; lobe++) {
+			// Плотное ядро и комки вокруг него образуют объём, а не цепочку.
+			const phi = random() * Math.PI * 2;
+			const dist = lobe === 0 ? 0 : Math.sqrt(random()) * 0.8;
+			const x = Math.cos(phi) * dist * scale * width;
+			const z = Math.sin(phi) * dist * scale * depth;
+			const y = ((random() - 0.35) * 0.65 + (lobe === 0 ? 0.18 : 0)) * scale * height;
+			const s = (lobe === 0 ? 0.68 : 0.35 + random() * 0.32) * scale;
+			const sy = 0.8 + random() * 0.55;
 			for (let j = 0; j < vertices.count; j++) {
-				const px = x + vertices.getX(j) * scale * s;
-				const pz = vertices.getZ(j) * scale * s * 0.85;
-				positions.push(px * cos - pz * sin, y + vertices.getY(j) * scale * s * 0.65, px * sin + pz * cos);
+				const px = x + vertices.getX(j) * s;
+				const pz = z + vertices.getZ(j) * s;
+				positions.push(px * cos - pz * sin, y + vertices.getY(j) * s * sy, px * sin + pz * cos);
 				centers.push(cx, cy, cz);
 				ranks.push(rank);
 			}
@@ -17024,11 +17110,13 @@ void main() {
 	float alpha = clamp( uCloudParams.z * vTfCloudFade * ( 1.0 - uCloudCover.x ), 0.0, 1.0 );
 	float dither = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
 	if ( alpha <= dither ) discard;
-	float thin = max( dot( normalize( vTfCloudNormal ), normalize( uSunDir ) ), 0.0 );
+	vec3 cloudNormal = normalize( vTfCloudNormal );
+	float thin = max( dot( cloudNormal, normalize( uSunDir ) ), 0.0 );
+	float fill = 0.65 + 0.55 * max( dot( cloudNormal, normalize( vec3( -0.45, -0.35, 0.82 ) ) ), 0.0 );
 	float daylight = 1.0 - clamp( uNightFactor, 0.0, 1.0 );
 	vec3 ambient = ( uHorizon * 0.55 + uZenith * 0.25 + vec3( 0.12 ) ) * ( 0.15 + 0.85 * daylight );
 	vec3 direct = uSunColor * clamp( uSunIntensity, 0.0, 4.0 ) * thin * 0.35;
-	vec3 cCol = mix( uCloudDark, uCloudBright, 0.35 + thin * 0.65 ) * ( ambient + direct ) * uDarken;
+	vec3 cCol = mix( uCloudDark, uCloudBright, 0.35 + thin * 0.65 ) * ( ambient * fill + direct ) * uDarken;
 	cCol *= mix( vec3( 1.0 ), vec3( 0.08, 0.12, 0.2 ), uNightDarkness );
 	float amt = clamp( uSkyFogAmt, 0.0, 1.0 );
 	// --- молния: ядро/низ

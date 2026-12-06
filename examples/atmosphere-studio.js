@@ -26,7 +26,7 @@ const weather = new TF.WeatherManager({ particles, fog, camera, lightning, water
 engine.addSystem(weather, -25);
 engine.addSystem(particles, 25);
 const sky = TF.createSkySystem({ scene, camera, engine, lights: rig, fog, post, weather, look: 'winter-day', night: { enabled: true },
-	sky: { radius: 3000, moonPhase: { enabled: true }, starDensity: 1, starBrightness: 1.2, horizonVeil: 0.35, veilHeight: 0.12 },
+	sky: { radius: 3000, moonPhase: { enabled: true }, starDensity: 1, starBrightness: 1.2, starRotationSpeed: 0.015, horizonVeil: 0.35, veilHeight: 0.12 },
 	clouds: { octaves: 6, fadeStart: 12, fadeEnd: 45, variation: 0.85, massScale: 0.22, detail: 0.6, horizonBlur: 0.9, layers: [
 		{ altitude: 550, thickness: 0.85, windMultiplier: 0.75, seed: 31 },
 		{ altitude: 1350, thickness: 0.5, coverageMultiplier: 0.72, opacityMultiplier: 0.7, scaleMultiplier: 1.25, windMultiplier: 1.05, windDirectionOffset: 0.25, seed: 73 },

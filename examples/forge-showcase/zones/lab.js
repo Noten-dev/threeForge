@@ -137,7 +137,7 @@ export function build(ctx) {
 		const stretch = sky.clouds.uniforms.uCloudStretch.value;
 		stretch.set(stretch.x === 1 ? 1 / 6 : 1, 1, Math.cos(0.4), Math.sin(0.4));
 	});
-	const lowpoly = new TF.CloudLayer({ style: 'lowpoly', coverage: 0.5, lowpoly: { count: 32, seed: 9 } });
+	const lowpoly = new TF.CloudLayer({ style: 'lowpoly', coverage: 0.7, lowpoly: { count: 64, seed: 9, size: 0.035, altitude: 0.3 } });
 	lowpoly.attachTo(sky.sky); lowpoly.visible = false;
 	lowpoly.bindSunCycle(ctx.rig.cycle); lowpoly.bindWeather(ctx.weather);
 	engine.addSystem(lowpoly, 6); post.prepassExclude.push(lowpoly);

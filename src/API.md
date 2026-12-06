@@ -76,6 +76,12 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 Системы вызываются в порядке `priority` (меньше — раньше). Большинство менеджеров движка
 (`FogManager`, `WeatherManager`, `ParticleManager`, `SunCycle`, фасады `createTerrainSystem`/`createSkySystem`)
 уже соответствуют контракту или имеют совместимый `update(dt)` — подключайте их через `addSystem`.
+`InputManager.attach(engine)` автоматически вызывает `endFrame()` после обновления систем; `detach()` отменяет регистрацию. При ручном управлении продолжайте вызывать `endFrame()` самостоятельно. Событие `pointerlockerror` сообщает об ошибке захвата указателя.
+
+Для геймпада привяжите оси через `input.bindAxis`: `moveX` (вправо положительно), `moveZ` (назад положительно), `lookX` и `lookY` (вправо и вниз положительно). `FirstPersonController` с `dragToLook: true` позволяет смотреть перетаскиванием с зажатой левой кнопкой внутри элемента ввода, если указатель не захвачен. Он сохраняет аналоговую величину и использует `lookSpeed` в радианах в секунду (по умолчанию 2).
+
+`AudioManager` можно зарегистрировать через `engine.addSystem(audio)` после `audio.setListener(camera)`: его `update()` синхронизирует слушателя каждый кадр.
+
 `PhysicsWorld` — исключение: у него `step(dt)`, оборачивайте: `engine.addSystem({ fixedUpdate: h => physics.step(h) })`.
 
 ### Типовая иерархия систем (приоритеты)
@@ -2340,6 +2346,7 @@ SkyDome — купол неба (система Engine: update(dt); меш дл�
 | `starBrightness` | `1.35` | number: общая яркость звёзд. |
 | `starTwinkleSpeed` | `2.2` | number: скорость мерцания звёзд. |
 | `starTwinkle` | `0.35` | number: сила мерцания звёзд. |
+| `starRotationSpeed` | `0` | number: вращение звёзд вокруг оси X, радиан/с. Положительное значение ведёт от востока (−Z) к западу (+Z) через зенит, как SunCycle; отрицательное — обратно. Учитывает `timeScale`. |
 | `starScaleA` | `90` | number: частота основного звёздного поля. |
 | `starScaleB` | `175` | number: частота второго звёздного поля. |
 | `starBrightB` | `0.38` | number: яркость второго звёздного поля. |

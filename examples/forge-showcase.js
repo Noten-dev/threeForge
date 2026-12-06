@@ -137,11 +137,11 @@ input.connect();
 input.bind('jump', 'Space');
 input.bind('sprint', 'ShiftLeft');
 input.bindAxis('moveX', 'KeyA', 'KeyD');
-input.bindAxis('moveZ', 'KeyS', 'KeyW');
+input.bindAxis('moveZ', 'KeyW', 'KeyS');
 
 // ---------------------------------------------------------------- игрок
 const ctl = new TF.FirstPersonController({
-	camera, input,
+	camera, input, dragToLook: true,
 	groundFn: (x, z) => world.groundHeight(x, z),
 	speed: 5.2,
 	sprintSpeed: 9.0,
@@ -177,6 +177,7 @@ engine.addSystem({ update: dt => vm.update(dt, ctl) }, 50);
 // ---------------------------------------------------------------- звук
 const audio = new TF.AudioManager();
 audio.setListener(camera);
+engine.addSystem(audio, 100);
 if (!SHOT) {
 	const unlock = () => {
 		try { audio.unlock(); } catch (err) { console.warn('[forge-showcase] audio unlock:', err); }
@@ -188,16 +189,16 @@ if (!SHOT) {
 // ---------------------------------------------------------------- HUD
 const hud = new TF.Hud({
 	title: 'FORGE SHOWCASE',
-	hints: ['WASD — идти', 'Shift — бег', 'Space — прыжок', '1 — Hub · 2-7 — зоны', 'Клик — захват мыши']
+	hints: ['WASD — идти', 'Shift — бег', 'Space — прыжок', '1 — Hub · 2-7 — зоны', 'Клик — захват мыши · перетаскивание — обзор']
 });
 if (SHOT) hud.setPrompt('');
-else hud.setPrompt('Клик — захват мыши');
+else hud.setPrompt('Клик — захват мыши · перетаскивание — обзор');
 
 if (!SHOT) {
 	document.addEventListener('pointerlockchange', () => {
 		const locked = document.pointerLockElement === renderer.domElement;
 		vm.visible = locked;
-		hud.setPrompt(locked ? '' : 'Клик — захват мыши');
+		hud.setPrompt(locked ? '' : 'Клик — захват мыши · перетаскивание — обзор');
 	});
 }
 
