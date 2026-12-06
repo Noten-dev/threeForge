@@ -106,6 +106,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 1.55: гигиена шейдерных патчей** (4): `tfAddProgramCacheKey`, `tfRecordPatch`, `tfChainOnBeforeCompile`, `cloneMaterialPatched`
 - **часть 1.58: Gameplay Kit** (12): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`, `createModel`
 - **модели v2: рецепты и инструменты агента** (5): `createModelSchema`, `validateModelRecipe`, `getModelPresets`, `getModelPreset`, `TF_MODEL_PRESETS`
+- **импорт моделей** (1): `createGLTFCache`
 - **часть 1.6: источники света, LightManager, emissive** (14): `DirectionalLight`, `SpotLight`, `LightManager`, `LIGHT_FLICKER`, `tfFlickerValue`, `createLightRig`, `installEmissivePatch`, `applyEmissiveOptions`, `EmissiveManager`, `TF_EMISSIVE_GLSL`, `TF_EMISSIVE_TIME`, `createEmissiveTexture`, `createEmissiveMaterial`, `EMISSIVE_TEXTURE_KINDS`
 - **часть 1.75: туман** (5): `FogManager`, `installFogPatch`, `TF_FOG_GLSL`, `FOG_PRESETS`, `FOG_PRESET_ORDER`
 - **часть 1.9: частицы и погода** (41): `ParticleManager`, `ParticleField`, `ParticleSystem`, `WeatherManager`, `createParticleAtlas`, `createParticleMaterial`, `TFInstancedBufferGeometry`, `TF_TILE_PAD`, `TF_TILE_SCALE`, `TF_TILE_PAD_UV`, `TF_PARTICLES_GLSL_COMMON_VERT`, `TF_PARTICLES_SPRITE_VERT`, `TF_PARTICLES_STREAK_VERT`, `TF_PARTICLES_CPU_VERT`, `TF_PARTICLES_FRAG`, `TF_PSTRIDE`, `TF_P_POS`, `TF_P_VEL`, `TF_P_AGE`, `TF_P_INVLIFE`, `TF_P_SIZE0`, `TF_P_SIZE1`, `TF_P_ROT0`, `TF_P_ROTV`, `TF_P_C0`, `TF_P_C1`, `TF_P_ALPHA`, `TF_P_FADEIN`, `TF_P_DRAG`, `TF_P_GSCALE`, `TF_P_TILE`, `TF_P_STRETCH`, `TF_P_WINDF`, `TF_P_TURBA`, `TF_P_TURBF`, `TF_QUALITY_MUL`, `TF_QUALITY_ORDER`, `TF_QUALITY_TIERS`, `WEATHER_MODES`, `WEATHER_ORDER`, `defaultFogUniforms`
@@ -650,6 +651,26 @@ scene.add(swords.group);
 Рекомендуемый цикл: `createModelSchema()`/`getModelPresets()` → рецепт →
 `validateModelRecipe(recipe)` → `createModel(recipe)` → анимация узлов по именам
 → `model.dispose()`.
+
+### createGLTFCache(options)
+
+Опциональный импорт glTF 2.0 и GLB, отдельный от синхронных рецептов `createModel`.
+Модули `three/addons/` загружаются только при первом `load()`.
+
+| Метод | Контракт |
+|---|---|
+| `cache.load(url)` | `Promise<asset>`. Принимает URL или путь относительно `baseURL` (по умолчанию `document.baseURI`). Запросы к одному URL в одном кэше объединяются; после ошибки можно повторить загрузку. |
+| `asset.instantiate(sceneIndex?)` | `{ scene, animations, dispose }`. Индекс сцены начинается с 0; без аргумента — сцена по умолчанию из файла. `animations` содержит клипы с треками выбранной сцены. |
+| `asset.dispose()` | Освобождает ссылку, полученную `load()`, не удаляя созданные экземпляры. Вызов повторно безопасен. |
+| `instance.dispose()` | Снимает экземпляр со сцены, освобождает его скелеты и снимает ссылку с ассета. Повторный вызов безопасен. |
+
+`configureLoader(loader)` — опциональная настройка `GLTFLoader` перед первым
+запросом; поддерживает `async` (например, для подключения декодеров). Декодерами
+владеет вызывающий. Геометрии, материалы, текстуры и клипы общие, не меняйте их
+на месте. Трансформы, кости и веса morph targets независимы. Удалите собственный
+`AnimationMixer` перед освобождением экземпляра. Общие GPU-ресурсы освобождаются
+после последней ссылки; `ImageBitmap` в глобальном `THREE.Cache` не закрывается
+этим API. Пример и import map — [MODELS.md](MODELS.md#15-импорт-gltf-и-glb).
 
 
 ### Тип детали `flower`

@@ -21,7 +21,7 @@
  * режим с CSM (moon.shadow.needsUpdate), build-standalone.
  *
  * Документация:
- *   API.md / API.json — справочник 200 экспортов и примеры;
+ *   API.md / API.json — справочник экспортов и примеры;
  *   QUICKSTART.md — подключение и рабочие примеры интеграции (8.5 — тени, 8.6 — Gameplay Kit);
  *   CHANGELOG.md — история исправлений (метки T/F/R/S/L/N/M/SH/GK).
  *
@@ -14598,6 +14598,165 @@ function createModel(options = {}) {
 	}
 }
 
+function _tfGLTFLocalResources(node, resources) {
+	if (node.isSkinnedMesh) resources.add(node.skeleton);
+	if (node.isInstancedMesh || node.isLight && node.shadow) resources.add(node);
+}
+
+function _tfGLTFStableTargets({ json }) {
+	return {
+		name: 'THREEFORGE_stable_animation_targets',
+		beforeRoot() {
+			if (!json.animations?.length) return;
+			const sanitize = THREE.PropertyBinding.sanitizeNodeName;
+			const names = new Set((json.nodes ?? []).map(node => sanitize(node.name ?? '')));
+			for (const { channels } of json.animations) {
+				for (const { target } of channels) {
+					const node = json.nodes?.[target.node];
+					if (!node || sanitize(node.name ?? '') !== '') continue;
+					// Без имени GLTFLoader привязывает трек к UUID только исходного узла.
+					let name = '__tf_node_' + target.node;
+					while (names.has(name)) name += '_';
+					names.add(name);
+					node.name = name;
+				}
+			}
+		}
+	};
+}
+
+function _tfPrepareGLTF(gltf, clone, ownsBitmaps) {
+	const resources = new Set(), bitmaps = new Set();
+	const targets = new Set(), bindings = new Map();
+	for (const clip of gltf.animations) {
+		for (const track of clip.tracks) {
+			bindings.set(track, THREE.PropertyBinding.parseTrackName(track.name).nodeName);
+		}
+	}
+	const clips = gltf.scenes.map(scene => {
+		targets.clear();
+		scene.traverse(node => {
+			if (node.name) targets.add(node.name);
+			_tfGLTFLocalResources(node, resources);
+			if (node.geometry) resources.add(node.geometry);
+			if (!node.material) return;
+			for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+				if (resources.has(material)) continue;
+				resources.add(material);
+				for (const texture of Object.values(material)) {
+					if (!texture?.isTexture || resources.has(texture)) continue;
+					resources.add(texture);
+					if (ownsBitmaps && typeof ImageBitmap !== 'undefined' && texture.image instanceof ImageBitmap) {
+						bitmaps.add(texture.image);
+					}
+				}
+			}
+		});
+		const sceneClips = [];
+		for (const clip of gltf.animations) {
+			const tracks = clip.tracks.filter(track => targets.has(bindings.get(track)));
+			if (tracks.length === clip.tracks.length) sceneClips.push(clip);
+			else if (tracks.length) sceneClips.push(new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode));
+		}
+		return Object.freeze(sceneClips);
+	});
+	return {
+		scenes: gltf.scenes, defaultScene: gltf.scenes.indexOf(gltf.scene), clips, clone,
+		dispose() {
+			for (const resource of resources) resource.dispose();
+			for (const bitmap of bitmaps) bitmap.close();
+		}
+	};
+}
+
+/**
+ * Кэш glTF 2.0 / GLB. Addons three загружаются только при первом load.
+ * @param {object} [options]
+ * @param {string|URL} [options.baseURL] База относительных URL; по умолчанию document.baseURI.
+ * @param {Function} [options.configureLoader] Настройка GLTFLoader (в том числе асинхронная) перед первой загрузкой.
+ * @returns {{load: Function}} load(url) → Promise<{instantiate(sceneIndex?), dispose()}>.
+ * Экземпляр: {scene, animations, dispose()}. Обе ссылки освобождаются независимо.
+ */
+function createGLTFCache({ baseURL, configureLoader } = {}) {
+	const entries = new Map();
+	let loader;
+	function getLoader() {
+		loader ??= Promise.all([
+			import('three/addons/loaders/GLTFLoader.js'),
+			import('three/addons/utils/SkeletonUtils.js')
+		]).then(async ([{ GLTFLoader }, { clone }]) => {
+			const gltfLoader = new GLTFLoader();
+			gltfLoader.register(_tfGLTFStableTargets);
+			await configureLoader?.(gltfLoader);
+			return { gltfLoader, clone };
+		}).catch(error => { loader = undefined; throw error; });
+		return loader;
+	}
+	function release(key, entry) {
+		if (--entry.refs !== 0) return;
+		entries.delete(key);
+		const asset = entry.asset;
+		entry.asset = entry.pending = null;
+		asset.dispose();
+	}
+	return {
+		async load(url) {
+			const resolved = new URL(url, baseURL ?? globalThis.document?.baseURI);
+			resolved.hash = ''; // Фрагмент не входит в URL сетевого ресурса.
+			const key = resolved.href;
+			let entry = entries.get(key);
+			if (entry === undefined) {
+				entry = { refs: 0, asset: null, pending: null };
+				entries.set(key, entry);
+				entry.pending = getLoader().then(async ({ gltfLoader, clone }) => {
+					const ownsBitmaps = !THREE.Cache.enabled;
+					const gltf = await gltfLoader.loadAsync(key);
+					entry.asset = _tfPrepareGLTF(gltf, clone, ownsBitmaps && !THREE.Cache.enabled);
+					entry.pending = null;
+				}).catch(error => {
+					entries.delete(key);
+					throw error;
+				});
+			}
+			entry.refs++;
+			if (entry.pending !== null) await entry.pending;
+			let disposed = false;
+			return {
+				instantiate(sceneIndex) {
+					if (disposed) throw new Error('createGLTFCache: ссылка на ассет уже освобождена');
+					const asset = entry.asset;
+					const index = sceneIndex ?? asset.defaultScene;
+					if (!Number.isInteger(index) || index < 0 || index >= asset.scenes.length) {
+						throw new RangeError('createGLTFCache: нет сцены ' + index + ' в ' + key);
+					}
+					const scene = asset.clone(asset.scenes[index]);
+					const resources = new Set();
+					scene.traverse(node => _tfGLTFLocalResources(node, resources));
+					entry.refs++;
+					let released = false;
+					return {
+						scene, animations: asset.clips[index],
+						dispose() {
+							if (released) return;
+							released = true;
+							scene.removeFromParent();
+							scene.clear();
+							for (const resource of resources) resource.dispose();
+							resources.clear();
+							release(key, entry);
+						}
+					};
+				},
+				dispose() {
+					if (disposed) return;
+					disposed = true;
+					release(key, entry);
+				}
+			};
+		}
+	};
+}
+
 const TF_DETAIL_DEFAULTS = {
 	tree: { enabled: true, maxRing: 4, density: 1, castShadow: true, pageSize: 1024, budget: 12000, scale: 1, sway: { strength: 0.06, speed: 1.05, freq: 0.22, maskHeight: 3.6 } },
 	rock: { enabled: true, maxRing: 5, density: 1, castShadow: true, pageSize: 1024, budget: 8000, scale: 1, sway: null },
@@ -18595,6 +18754,7 @@ export {
 	createTreeGeometry, createRockGeometry, createBushGeometry, createGrassGeometry,
 	createSwordGeometry, createFistGeometry, createFlowerGeometry, scatterProps, createModel,
 	createModelSchema, validateModelRecipe, getModelPresets, getModelPreset, TF_MODEL_PRESETS,
+	createGLTFCache,
 	createDetailMaterial, TF_DETAIL_DEFAULTS, TF_DETAIL_TYPES, TerrainDetailManager,
 	TF_WATER_WAVES_GLSL, TF_WATER_REFLECTION_GLSL, TF_WATER_VERT, TF_WATER_FRAG, TF_WATER_DEFAULT_WAVES,
 	createShoreHeightTexture, WaterSurface, PlanarReflection,

@@ -36,6 +36,10 @@
 </script>
 ```
 
+Для [импорта glTF/GLB](MODELS.md#15-импорт-gltf-и-glb) добавьте в `imports`
+`"three/addons/": "https://unpkg.com/three@0.186.0/examples/jsm/"`.
+Рецепты `createModel` этой записи не требуют.
+
 ### Сборщик (Vite / webpack / Rollup)
 
 ```bash

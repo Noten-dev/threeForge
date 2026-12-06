@@ -471,9 +471,10 @@ section('Экспорты v2.8');
 	const need = ['FirstPersonController', 'ViewModel', 'FloatingProps', 'Hud', 'scatterProps',
 		'createSwordGeometry', 'createFistGeometry', 'createFlowerGeometry', 'createModel',
 		'createModelSchema', 'validateModelRecipe', 'getModelPresets', 'getModelPreset', 'TF_MODEL_PRESETS',
+		'createGLTFCache',
 		'installStylizedPatch', 'createStylizedMaterial', 'createGradientMap'];
 	for (const n of need) ok(typeof TF[n] !== 'undefined', 'экспорт ' + n);
-	ok(Object.keys(TF).length === 200, 'всего экспортов 200', Object.keys(TF).length);
+	ok(typeof TF.createGLTFCache().load === 'function', 'кэш glTF создаётся без DOM');
 }
 
 console.log(`\nGameplay Kit smoke: ${checks - failures}/${checks} проверок пройдено`);

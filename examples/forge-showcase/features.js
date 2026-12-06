@@ -63,7 +63,7 @@ export function featureFor(name) {
 	if (/^(InstancedBatcher|CullGroup|StaticBatcher|LODGroup|CullBVH|SceneCuller|OcclusionCuller|MeshBVH|raycastMesh|computeWorldSphere|installDither|TF_DITHER)/.test(name)) return 'core';
 	if (/^(FirstPersonController|ViewModel|Hud|InputManager|AudioManager)$/.test(name)) return 'gameplay';
 	if (/^(RigidBody|SpatialHashGrid|PhysicsWorld)$/.test(name)) return 'physics';
-	if (/^(createModel|validateModel|getModel|TF_MODEL|createGradient|installStylized|createStylized|createSword|createFist|createFlower|createTree|createRock|createBush|createGrass|scatterProps|FloatingProps)/.test(name)) return 'models';
+	if (/^(createGLTFCache|createModel|validateModel|getModel|TF_MODEL|createGradient|installStylized|createStylized|createSword|createFist|createFlower|createTree|createRock|createBush|createGrass|scatterProps|FloatingProps)/.test(name)) return 'models';
 	if (/^(WaterSurface|PlanarReflection|createShore|TF_WATER)/.test(name)) return 'water';
 	if (/^(SkyDome|CloudLayer|createSky|SKY_|TF_SKY|TF_CLOUD|TF_ATMOSPHERE)/.test(name)) return 'sky';
 	if (/^(Terrain|createTerrain|buildTerrain|tfNormalMap|installTerrain|createDetail|installSway|TF_TERRAIN|TERRAIN_|TF_DETAIL|TF_SWAY|createPRNG|SimplexNoise|fbm|SIMPLEX)/.test(name)) return 'terrain';

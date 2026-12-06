@@ -6,7 +6,7 @@
 
 Этот документ отвечает на вопросы «что выбрать», «что передать», «что получить»
 и «кто обновляет/освобождает объект». Точные сигнатуры, поля опций и методы:
-[API.md](API.md), машинный индекс всех **200 экспортов**: [API.json](API.json).
+[API.md](API.md), машиночитаемый индекс экспортов: [API.json](API.json).
 Исполняемый пример интеграции: [Forge Showcase](../examples/forge-showcase.html).
 Движок остаётся единым ESM-модулем; изменение документации не меняет публичные экспорты.
 
@@ -142,6 +142,9 @@ scene.add(model);
 
 Полная схема каждого типа геометрии — `TF.createModelSchema().types`;
 рецепты, mirror/repeat и владение материалами — [MODELS.md](MODELS.md).
+Для готовых glTF/GLB используйте `TF.createGLTFCache()`:
+`await cache.load(url)` → `asset.instantiate()` → `scene.add(instance.scene)`.
+Ссылку `asset` и каждый экземпляр освобождайте отдельно. См. [контракт импорта](API.md#creategltfcacheoptions).
 
 ### Правка террейна
 
@@ -217,7 +220,7 @@ button.addEventListener('click', () => {
 const app = window.__showcase;
 app.find('WaterSurface');          // записи каталога, включая параметры/методы
 app.show('WaterSurface', true);    // открыть контракт и показать зону
-app.catalog.exports;              // все 200 экспортов
+app.catalog.exports;              // все экспорты
 app.zones;                        // id/label/spawn/description
 app.errors;                       // [] при успешной сборке всех зон
 app.context.world.groundHeight(0, 0);

@@ -378,3 +378,39 @@ npm run --silent model:catalog -- export rover-wide@1 > variant.json
 `overrides`. Старый ровер остаётся на исходных версиях. Для новой записи
 запустите `model:preview -- --catalog …` и положите `iso.png` рядом с JSON
 под именем записи.
+
+## 15. Импорт glTF и GLB
+
+Для готовых файлов используйте `createGLTFCache`, а для процедурных JSON-рецептов —
+`createModel`. Готовый меш можно добавить в ту же сцену или группу; он не становится
+новым типом `geometry` в рецепте.
+
+В браузере без сборщика добавьте в существующую import map запись
+`"three/addons/": "/node_modules/three/examples/jsm/"` (либо тот же CDN и версию,
+что у `three`). `.gltf` может ссылаться на соседние `.bin` и текстуры: оставьте
+их по исходным относительным путям и раздавайте по HTTP(S). Удалённому серверу
+нужны CORS-заголовки. `.glb` обычно хранит данные в одном файле.
+
+```js
+import { createGLTFCache } from 'threeforge';
+
+const cache = createGLTFCache(); // один кэш на приложение
+const asset = await cache.load('/assets/robot.glb');
+let robot;
+try {
+  robot = asset.instantiate();
+} finally {
+  asset.dispose(); // экземпляр сохраняет собственную ссылку
+}
+scene.add(robot.scene);
+// Позднее: остановите свой AnimationMixer, если он создан, и вызовите
+robot.dispose();
+```
+
+Для другого положения вызовите `instantiate()` снова до `asset.dispose()` или
+возьмите новую ссылку через `cache.load()`; пока жив первый экземпляр, повторной
+загрузки не будет. Геометрии, материалы, текстуры и клипы общие. Для изменения
+материала одной копии назначьте ей свой `material.clone()` и освободите его
+самостоятельно. Для независимого проигрывания создайте по `THREE.AnimationMixer`
+на экземпляр и передайте клип из `robot.animations` в `mixer.clipAction(clip)`.
+[Полный контракт →](API.md#creategltfcacheoptions)

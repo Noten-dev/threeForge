@@ -11,6 +11,7 @@
     "model:preview": "node src/tools/dev/model-preview.mjs",
     "test:models": "node --test src/tools/dev/models.test.mjs src/tools/dev/model-tools.test.mjs src/tools/dev/model-catalog.test.mjs",
     "test:models:webgl": "node src/tools/dev/models-webgl.mjs",
+    "test:gltf:webgl": "node src/tools/dev/gltf-webgl.mjs",
     "test:weather": "node --test src/tools/dev/weather.test.mjs",
     "test:terrain": "node --test src/tools/dev/terrain-streamer.test.mjs",
     "test:weather:webgl": "node src/tools/dev/weather-webgl.mjs",
