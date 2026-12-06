@@ -1401,6 +1401,9 @@ Terrain — процедурный высотный ландшафт: height(x,z
 | `position` | — | 'sphere' \| 'box' (AABB) |
 | `velocity` | — | для интерполяции рендера |
 | `halfExtents` | — | THREE.Vector3: половины размеров AABB по X/Y/Z, для shape:box. |
+| `collisionGroup` | `1` | 32-битное поле групп тела. |
+| `collisionMask` | `0xffffffff` | 32-битное поле групп, с которыми тело взаимодействует. |
+| `sensor` | `false` | Обнаруживает пересечения, но не создаёт импульсов, коррекции положения или опоры. Динамические сенсоры по-прежнему интегрируют скорость и гравитацию. |
 
 **Методы:**
 
@@ -1429,7 +1432,7 @@ Terrain — процедурный высотный ландшафт: height(x,z
 
 ### PhysicsWorld
 
-*строка 4838*
+*extends `EventDispatcher`*
 
 Лёгкий физический мир без внешних зависимостей: интеграция, коллизии sphere/box, broadphase (перебор → пространственный хеш при hashThreshold), итеративный импульсный решатель, сны тел, heightfield-рельеф, raycast. Шаг — `step(dt)` (подключайте к `Engine` как систему: `engine.addSystem({ fixedUpdate: h => physics.step(h) })`).
 
@@ -1463,6 +1466,8 @@ Terrain — процедурный высотный ландшафт: height(x,z
 | `sleepDelay` | `0.25` | время покоя тела до перехода в сон, с |
 | `cellSize` | `8` | размер ячейки SpatialHashGrid (broadphase) |
 | `recordContacts` | `false` | собирать контакты в `world.contacts` на каждом шаге |
+| `contactEvents` | `false` | Отслеживать пары и отправлять `contactenter`, `contactstay`, `contactexit` после физического шага. |
+| `heightfieldGroup`, `heightfieldMask` | `1`, `0xffffffff` | Группа и маска рельефа; одинаково действуют для сеточного и аналитического heightfield. |
 | `nanGuard` | `true` | карантин тел с NaN (отравленное тело не заражает мир) |
 | `gravity` | — | Vector3 гравитации (клонируется); дефолт (0, −25, 0) |
 
@@ -1475,11 +1480,33 @@ Terrain — процедурный высотный ландшафт: height(x,z
 | `setHeightfield(fn)` | fn: (x:number,z:number)=>number, высота видимой поверхности; null отключает аналитический рельеф. |
 | `setHeightfieldGrid(collider)` | v3.0 (T2): сеточный heightfield-коллайдер — `TerrainHeightfield` или объект с `height(x, z)` (можно передать и функцию). При наличии grid имеет приоритет над `setHeightfield`; `null` — вернуться к heightfield-функции. Возвращает `this`. |
 | `step(dt)` | dt: секунды, обычно фиксированные 1/60; интегрирует скорости/позиции и решает контакты. Используйте fixedUpdate, не update. |
-| `raycast(origin, direction, maxDistance = Infinity, out = null)` | Ближайшее попадание луча по телам (сферы — точно, боксы — по AABB). |
+| `raycast(origin, direction, maxDistance = Infinity, out = null, filter?)` | Ближайшее попадание луча по телам; дистанция в мировых единицах. |
+| `overlapBox(box, out = [], filter?)` | Добавляет тела, касающиеся или пересекающие мировой `THREE.Box3`, в `out` и возвращает его. Сферы проверяются по форме, не по их AABB. |
 | `explode(position, radius, strength)` | position: Vector3 центра, radius: мировые единицы, strength: сила импульса. Воздействует на динамические тела с линейным затуханием к краю радиуса; возвращает this. |
-| `clear()` | Удаляет все тела/контакты и очищает spatial hash; меши сцены остаются у вызывающего. |
+| `clear()` | Удаляет тела и контакты, сбрасывает историю событий без `exit` и очищает пространственный хеш; меши сцены остаются у вызывающего. |
 
-*Приватные (`_…`, не часть публичного контракта): 7 — `_reach`, `_collidePair`, `_sphereSphere`, `_sphereBox`, `_boxBox`, `_resolve`, `_collideHeightfield`*
+**Фильтрация.** Пара допустима, когда группа каждого участника пересекает маску
+другого: `(a.collisionGroup & b.collisionMask) !== 0` и наоборот. Маска `0`
+запрещает все контакты. `raycast` и `overlapBox` проверяют только тела, не
+heightfield. Их `filter` задаёт `collisionGroup` и `collisionMask` виртуального
+тела запроса (оба по умолчанию `0xffffffff`), `includeSensors` (по умолчанию
+`false`) и `exclude` (тело, например источник луча). После ручной смены масок
+или переноса опоры разбудите затронутые спящие тела через `wakeRegion`.
+
+**События.** Создайте мир с `contactEvents: true` и подпишитесь через
+`world.addEventListener('contactenter', handler)`. Payload: `{ type, a, b, sensor }`.
+Для пары тел `a` имеет меньший `id`; для рельефа `a` — тело, `b === null`.
+`sensor` означает, что хотя бы один участник — сенсор. После решения контактов
+каждая касающаяся/пересекающаяся пара даёт один `contactenter` при появлении,
+`contactstay` на каждом следующем шаге или `contactexit` при исчезновении.
+Спящие пары сохраняются; статические пары учитываются, если есть сенсор.
+Для опоры на рельефе используется `groundSlop`, для сенсора — касание или
+пересечение поверхности. Это снимок на конец шага, не CCD. Список `world.contacts`
+из `recordContacts` остаётся диагностикой решателя, а не списком событий.
+
+Обработчики могут удалять тела: это не меняет уже сформированные события текущего
+шага; `contactexit` придёт на следующем успешном `step`. Рекурсивный `step`
+из обработчика запрещён.
 
 ### InputManager
 

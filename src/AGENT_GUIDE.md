@@ -173,11 +173,15 @@ const body = physics.addBody({ shape: 'sphere', radius: 0.6, mass: 1,
 // В update вашей системы: mesh.position.copy(body.position).
 const hit = physics.raycast(camera.position,
   camera.getWorldDirection(new THREE.Vector3()), 100);
-if (hit) console.log(hit.point, hit.normal, hit.distance);
+if (hit) console.log(hit.point, hit.distance);
 // Позднее: physics.removeBody(body); scene.remove(mesh); освободить geometry/material.
 ```
 
 Физика не управляет Mesh и не симулирует поворот боксов: shape:'box' означает AABB.
+Сенсоры (`sensor: true`) не толкают тела; включите `contactEvents: true` при создании
+мира и подпишитесь на `contactenter`/`contactstay`/`contactexit`.
+Для фильтрации используйте `collisionGroup`/`collisionMask`; запросы
+`raycast` и `overlapBox` по умолчанию пропускают сенсоры. См. [контракт физики](API.md#physicsworld).
 
 ### Вода и атмосфера
 

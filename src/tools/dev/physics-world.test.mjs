@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Vector3 } from 'three';
+import { Box3, Vector3 } from 'three';
 import { Engine, PhysicsWorld, TerrainHeightfield } from '../../threeForge.js';
 
 const dt = 1 / 60;
@@ -194,4 +194,172 @@ test('engine waits for a complete fixed step and bounds catch-up after a stall',
 	engine.frame(0);
 	assert.equal(body.position.x, 5 * h, 'no remaining backlog');
 	engine.dispose();
+});
+
+function watchContacts(world) {
+	const events = [];
+	for (const type of ['contactenter', 'contactstay', 'contactexit']) {
+		world.addEventListener(type, event => events.push(event));
+	}
+	return events;
+}
+
+for (const [label, hashThreshold] of [['brute force', Infinity], ['hash', 1]]) {
+	test(`${label}: masks are bilateral and sensors report without resolving`, () => {
+		const world = new PhysicsWorld({ gravity: v(0, 0, 0), cellSize: 0.25, hashThreshold, hashAwakeMin: 1,
+			contactEvents: true, recordContacts: true });
+		const events = watchContacts(world);
+		const ball = world.addBody({ position: v(-1.05, 0, 0), velocity: v(4, 0, 0), linearDamping: 0,
+			collisionGroup: 1, collisionMask: 2 | 4 });
+		const wall = world.addBody({ shape: 'box', mass: 0, collisionGroup: 2, collisionMask: 0 });
+		const sensor = world.addBody({ mass: 0, sensor: true, collisionGroup: 4, collisionMask: 1 });
+		const step = () => world.step(0.025);
+
+		step();
+		assert.ok(Math.abs(ball.position.x + 0.95) < 1e-10);
+		assert.deepEqual(ball.velocity.toArray(), [4, 0, 0]);
+		assert.equal(ball.grounded, false);
+		assert.equal(world.contacts.length, 0);
+		assert.deepEqual(events.splice(0).map(e => [e.type, e.a, e.b, e.sensor]),
+			[['contactenter', ball, sensor, true]]);
+
+		wall.collisionMask = 1;
+		ball.collisionMask = 4;
+		ball.position.x = -1.05;
+		step();
+		assert.equal(ball.velocity.x, 4, 'the other mask rejects independently');
+		assert.deepEqual(events.splice(0).map(e => e.type), ['contactstay']);
+
+		ball.collisionMask = 2 | 4;
+		ball.position.x = -1.05;
+		step();
+		assert.ok(ball.velocity.x < 0);
+		assert.ok(world.contacts.length > 0 && world.contacts.every(c => c.a === wall && c.b === ball));
+		assert.deepEqual(events.splice(0).map(e => [e.type, e.b === wall, e.sensor]).sort(),
+			[['contactenter', true, false], ['contactstay', false, true]]);
+
+		ball.position.x = -2;
+		step();
+		assert.deepEqual(events.splice(0).map(e => [e.type, e.sensor]).sort(),
+			[['contactexit', false], ['contactexit', true]]);
+		step();
+		assert.deepEqual(events, []);
+	});
+
+	test(`${label}: sleeping contacts persist; removing a sensor does not wake the supported body`, () => {
+		const world = new PhysicsWorld({ sleepDelay: 0.05, hashThreshold, hashAwakeMin: 1, contactEvents: true });
+		const events = watchContacts(world);
+		const floor = world.addBody({ shape: 'box', mass: 0 });
+		const ball = world.addBody({ position: v(0, 1, 0) });
+		const trigger = world.addBody({ sensor: true, mass: 0, radius: 0.75, position: ball.position });
+		for (let i = 0; i < 10; i++) world.step(dt);
+		assert.ok(ball.sleeping);
+		for (const body of [floor, trigger]) {
+			assert.deepEqual(events.filter(e => (e.a === ball && e.b === body) || (e.b === ball && e.a === body)).map(e => e.type),
+				['contactenter', ...Array(9).fill('contactstay')]);
+		}
+		events.length = 0;
+		world.removeBody(trigger);
+		assert.equal(ball.sleeping, true);
+		assert.deepEqual(events, []);
+		world.step(dt);
+		assert.equal(events.filter(e => e.type === 'contactexit' && e.sensor && e.b === trigger).length, 2);
+		assert.equal(ball.sleeping, true);
+
+		events.length = 0;
+		const y = ball.position.y;
+		world.removeBody(floor);
+		assert.equal(ball.sleeping, false);
+		world.step(dt);
+		assert.ok(ball.position.y < y);
+		assert.deepEqual(events.splice(0).map(e => [e.type, e.a, e.b]), [['contactexit', floor, ball]]);
+		world.step(dt);
+		assert.deepEqual(events, []);
+	});
+}
+
+test('contact events dispatch after solving and removal in a listener exits on the next step', () => {
+	const world = new PhysicsWorld({ contactEvents: true });
+	const events = watchContacts(world);
+	const floor = world.addBody({ shape: 'box', mass: 0, restitution: 0 });
+	const ball = world.addBody({ position: v(0, 1, 0), velocity: v(0, -2, 0) });
+	function removeFloor({ a, b }) {
+		assert.deepEqual([a, b], [floor, ball]);
+		assert.equal(ball.grounded, true);
+		assert.equal(ball.velocity.y, 0);
+		assert.throws(() => world.step(dt), /рекурсивно/);
+		world.removeBody(floor);
+	}
+	world.addEventListener('contactenter', removeFloor);
+	world.step(dt);
+	world.removeEventListener('contactenter', removeFloor);
+	world.step(0);
+	world.enabled = false;
+	world.step(dt);
+	assert.deepEqual(events.map(e => e.type), ['contactenter']);
+	world.enabled = true;
+	world.step(dt);
+	assert.deepEqual(events.map(e => e.type), ['contactenter', 'contactexit']);
+
+	const sensor = world.addBody({ position: ball.position, mass: 0, sensor: true });
+	world.step(dt);
+	assert.equal(events.at(-1).b, sensor);
+	world.clear();
+	world.addBody(ball);
+	world.addBody(sensor);
+	world.step(dt);
+	assert.equal(events.at(-1).type, 'contactenter', 'clear resets history without emitting exits');
+	assert.equal(events.length, 4);
+});
+
+test('heightfield layers and sensors use the same filtering without solid response for sensors', () => {
+	const world = new PhysicsWorld({ contactEvents: true, heightfieldGroup: 2, heightfieldMask: 1,
+		gravity: v(0, 0, 0), recordContacts: true });
+	world.setHeightfieldGrid(() => 0);
+	const events = watchContacts(world);
+	const options = { position: v(0, 0.49, 0), velocity: v(0, -1, 0), linearDamping: 0, collisionMask: 2 };
+	const solid = world.addBody({ ...options, restitution: 0 });
+	const sensor = world.addBody({ ...options, position: v(4, 0.49, 0), sensor: true });
+	const rejectedByTerrain = world.addBody({ ...options, position: v(8, 0.49, 0), collisionGroup: 4 });
+	const rejectsTerrain = world.addBody({ ...options, position: v(12, 0.49, 0), collisionMask: 4 });
+	world.step(dt);
+	assert.equal(solid.position.y, 0.5);
+	assert.equal(solid.onGroundSurface, true);
+	for (const body of [sensor, rejectedByTerrain, rejectsTerrain]) {
+		assert.equal(body.position.y, 0.49 - dt);
+		assert.equal(body.velocity.y, -1);
+		assert.equal(body.onGroundSurface, false);
+	}
+	assert.ok(world.contacts.length > 0 && world.contacts.every(c => c.a === solid && c.b === null));
+	assert.deepEqual(events.splice(0).map(e => [e.type, e.a, e.b, e.sensor]),
+		[['contactenter', solid, null, false], ['contactenter', sensor, null, true]]);
+	world.setHeightfieldGrid(null);
+	world.step(dt);
+	assert.deepEqual(events.map(e => [e.type, e.a, e.b]), [['contactexit', solid, null], ['contactexit', sensor, null]]);
+});
+
+test('raycast and exact overlapBox apply both group masks, sensor inclusion and self exclusion', () => {
+	const world = new PhysicsWorld();
+	const queryGroup = 1 << 31;
+	const group = 4;
+	const sensor = world.addBody({ position: v(2, 0, 0), sensor: true, collisionGroup: group, collisionMask: queryGroup });
+	const wrongMask = world.addBody({ position: v(3, 0, 0), collisionGroup: group, collisionMask: 2 });
+	const wrongGroup = world.addBody({ position: v(4, 0, 0), collisionGroup: 2, collisionMask: queryGroup });
+	const wall = world.addBody({ shape: 'box', mass: 0, position: v(5, 0, 0), collisionGroup: group, collisionMask: queryGroup });
+	world.addBody({ position: v(6.4, 0.4, 0.4), collisionGroup: group, collisionMask: queryGroup });
+	const direction = v(2, 0, 0);
+	const origin = v(0, 0, 0);
+	const filter = { collisionGroup: queryGroup, collisionMask: group };
+	const box = new Box3(v(0, -1, -1), v(6, 0, 0));
+	assert.equal(world.raycast(origin, direction).body, wrongMask);
+	const out = { point: v(0, 0, 0) };
+	assert.equal(world.raycast(origin, direction, 10, out, filter), out);
+	assert.equal(out.body, wall);
+	assert.deepEqual([out.distance, out.point.x], [4.5, 4.5]);
+	assert.equal(world.raycast(origin, direction, 10, null, { ...filter, includeSensors: true }).body, sensor);
+	assert.equal(world.raycast(origin, direction, 5, null, { ...filter, exclude: wall }), null);
+	assert.deepEqual(world.overlapBox(box, [], filter), [wall]);
+	const overlaps = [wrongGroup];
+	assert.equal(world.overlapBox(box, overlaps, { ...filter, includeSensors: true, exclude: wall }), overlaps);
+	assert.deepEqual(overlaps, [wrongGroup, sensor]);
 });

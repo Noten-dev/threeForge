@@ -6653,6 +6653,46 @@ const _physSeenIds = new Set();
 const _physRay = new Ray();
 let _bodyIdCounter = 0;
 
+const _physDefaultFilter = Object.freeze({});
+
+function _physLayersMatch(groupA, maskA, groupB, maskB) {
+	return (groupA & maskB) !== 0 && (groupB & maskA) !== 0;
+}
+
+function _physPairAllows(a, b) {
+	return _physLayersMatch(a.collisionGroup, a.collisionMask, b.collisionGroup, b.collisionMask);
+}
+
+function _physPairKey(a, b) {
+	const lo = Math.min(a.id, b.id), hi = Math.max(a.id, b.id);
+	return hi <= 0x3ffffff ? hi * hi + lo : lo + ':' + hi;
+}
+
+function _physQueryAllows(body, group, mask, includeSensors, exclude) {
+	return body !== exclude && (includeSensors || !body.sensor)
+		&& _physLayersMatch(group, mask, body.collisionGroup, body.collisionMask);
+}
+
+function _physBodyTouchesBox(body, box) {
+	if (body.shape !== 'sphere') return box.intersectsBox(body.getBounds(_physBoxB));
+	return _physDelta.copy(body.position).clamp(box.min, box.max).distanceToSquared(body.position)
+		<= body.radius * body.radius;
+}
+
+function _physBodiesTouch(a, b) {
+	if (a.shape !== 'sphere') return _physBodyTouchesBox(b, a.getBounds(_physBoxA));
+	if (b.shape !== 'sphere') return _physBodyTouchesBox(a, b.getBounds(_physBoxA));
+	const reach = a.radius + b.radius;
+	return a.position.distanceToSquared(b.position) <= reach * reach;
+}
+
+function _physCollectContact(state, key, a, b, sensor) {
+	const previous = state.previous.get(key);
+	const contact = previous?.sensor === sensor ? previous : { a, b, sensor };
+	state.current.set(key, contact);
+	state.events.push({ type: previous === undefined ? 'contactenter' : 'contactstay', ...contact });
+}
+
 const RigidBody = class {
 	constructor(options = {}) {
 		this.isBody = true;
@@ -6670,6 +6710,9 @@ const RigidBody = class {
 		this.linearDamping = options.linearDamping !== undefined ? options.linearDamping : 0.02;
 		this.type = options.type || (this.mass > 0 ? 'dynamic' : 'static');
 		if (this.type !== 'dynamic') this.invMass = 0;
+		this.collisionGroup = options.collisionGroup ?? 1;
+		this.collisionMask = options.collisionMask ?? 0xffffffff;
+		this.sensor = options.sensor === true;
 		this.grounded = false;
 		this.onGroundSurface = false;
 		this.userData = options.userData !== undefined ? options.userData : null;
@@ -6904,8 +6947,17 @@ const TerrainHeightfield = class {
 	}
 };
 
-const PhysicsWorld = class {
+/**
+ * @typedef {object} PhysicsQueryFilter
+ * @property {number} [collisionGroup=0xffffffff] Группы виртуального тела запроса.
+ * @property {number} [collisionMask=0xffffffff] Группы тел, принимаемые запросом.
+ * @property {boolean} [includeSensors=false] Включить сенсоры в результаты.
+ * @property {RigidBody} [exclude] Исключить это тело.
+ */
+
+const PhysicsWorld = class extends EventDispatcher {
 	constructor(options = {}) {
+		super();
 		this.gravity = options.gravity !== undefined ? options.gravity.clone() : new Vector3(0, -25, 0);
 		this.maxSpeed = options.maxSpeed !== undefined ? options.maxSpeed : 200;
 		this.maxStep = options.maxStep !== undefined ? options.maxStep : 0.1;
@@ -6919,17 +6971,21 @@ const PhysicsWorld = class {
 		this.heightfield = null;
 		this.heightfieldGrid = null;
 		this.heightfieldEps = 0.5;
+		this.heightfieldGroup = options.heightfieldGroup ?? 1;
+		this.heightfieldMask = options.heightfieldMask ?? 0xffffffff;
 		this.contacts = [];
 		this.recordContacts = options.recordContacts === true;
+		this._contactState = options.contactEvents === true
+			? { previous: new Map(), current: new Map(), events: [], dispatching: false }
+			: null;
 		this.wakeImpulse = 0.5;
 		this.groundSlop = 0.06;
 		this.sleepDelay = options.sleepDelay !== undefined ? options.sleepDelay : 0.25;
 		this._pairSeen = new Set();
-		this._pairK = 16777216;
-		this._pairUseString = false;
 		this._queryBuf = [];
 		this._pairs = [];
 		this._awake = [];
+		this._groundBodies = [];
 		this.enabled = true;
 	}
 
@@ -6947,13 +7003,14 @@ const PhysicsWorld = class {
 		const i = this.bodies.indexOf(body);
 		if (i === -1) return this;
 		this.bodies.splice(i, 1);
+		if (body.sensor) return this;
 		const queue = [body];
 		for (let q = 0; q < queue.length; q++) {
 			const src = queue[q];
 			const sp = src.position, sr = this._reach(src) + 0.25;
 			for (let k = 0; k < this.bodies.length; k++) {
 				const o = this.bodies[k];
-				if (o.type !== 'dynamic' || !o.sleeping) continue;
+				if (o.type !== 'dynamic' || !o.sleeping || o.sensor || !_physPairAllows(src, o)) continue;
 				const reach = sr + this._reach(o);
 				if (o.position.distanceToSquared(sp) <= reach * reach) {
 					o.sleeping = false;
@@ -7000,16 +7057,23 @@ const PhysicsWorld = class {
 	step(dt) {
 		if (!this.enabled) return this;
 		if (!Number.isFinite(dt) || dt <= 0) return this;
+		if (this._contactState?.dispatching) throw new Error('PhysicsWorld.step: нельзя вызвать рекурсивно из события контакта');
 		if (dt > this.maxStep) dt = this.maxStep;
 		const bodies = this.bodies;
 		const guard = this.nanGuard === true;
+		const hasHeightfield = this.heightfield !== null || this.heightfieldGrid !== null;
+		const groundBodies = this._groundBodies;
+		groundBodies.length = 0;
 
 		const awake = this._awake;
 		awake.length = 0;
 		for (let i = 0; i < bodies.length; i++) {
 			const b = bodies[i];
 			if (b.type !== 'dynamic' || b.sleeping) continue;
-			awake.push(b);
+			if (!b.sensor) {
+				awake.push(b);
+				if (hasHeightfield && this._matchesHeightfield(b)) groundBodies.push(b);
+			}
 			if (guard === true) {
 				const p = b.position, v = b.velocity;
 				if (!Number.isFinite(p.x + p.y + p.z)) {
@@ -7037,22 +7101,9 @@ const PhysicsWorld = class {
 		pairs.length = 0;
 		if (useHash) {
 			this.hash.clear();
-			let maxId = 0;
-			for (let i = 0; i < bodies.length; i++) {
-				const b = bodies[i];
-				if (b.id > maxId) maxId = b.id;
-				this.hash.insert(b);
-			}
-			let K = 1;
-			while (K <= maxId) K *= 2;
-			if (K <= 67108864) { this._pairK = K; this._pairUseString = false; }
-			else this._pairUseString = true;
+			for (const body of bodies) if (!body.sensor) this.hash.insert(body);
 			this._pairSeen.clear();
-			const stride = this._pairK;
-			const useStr = this._pairUseString;
-			for (let i = 0; i < bodies.length; i++) {
-				const a = bodies[i];
-				if (a.sleeping || a.type !== 'dynamic') continue;
+			for (const a of awake) {
 				a.getBounds(_physBoxA);
 				const query = this._queryBuf;
 				query.length = 0;
@@ -7060,10 +7111,8 @@ const PhysicsWorld = class {
 				const reachA = this._reach(a);
 				for (let q = 0; q < query.length; q++) {
 					const b = query[q];
-					if (b === a || (a.invMass === 0 && b.invMass === 0)) continue;
-					const lo = a.id < b.id ? a.id : b.id;
-					const hi = a.id < b.id ? b.id : a.id;
-					const pairId = useStr ? lo + ':' + hi : lo * stride + hi;
+					if (b === a || (a.invMass === 0 && b.invMass === 0) || !_physPairAllows(a, b)) continue;
+					const pairId = _physPairKey(a, b);
 					if (this._pairSeen.has(pairId)) continue;
 					this._pairSeen.add(pairId);
 					_physDelta.subVectors(b.position, a.position);
@@ -7079,9 +7128,9 @@ const PhysicsWorld = class {
 				const ax = a.position.x, ay = a.position.y, az = a.position.z;
 				for (let j = 0; j < bodies.length; j++) {
 					const b = bodies[j];
-					if (b === a) continue;
+					if (b === a || b.sensor) continue;
 					if (b.type === 'dynamic' && !b.sleeping && b.id < a.id) continue;
-					if (a.invMass === 0 && b.invMass === 0) continue;
+					if ((a.invMass === 0 && b.invMass === 0) || !_physPairAllows(a, b)) continue;
 					const dx = b.position.x - ax, dy = b.position.y - ay, dz = b.position.z - az;
 					const reach = reachA + this._reach(b);
 					if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
@@ -7091,9 +7140,7 @@ const PhysicsWorld = class {
 		}
 
 		for (let iter = 0; iter < this.iterations; iter++) {
-			if (this.heightfield !== null || this.heightfieldGrid !== null) {
-				for (let i = 0; i < awake.length; i++) this._collideHeightfield(awake[i]);
-			}
+			for (let i = 0; i < groundBodies.length; i++) this._collideHeightfield(groundBodies[i]);
 			for (let p = 0; p < pairs.length; p += 2) this._collidePair(pairs[p], pairs[p + 1]);
 		}
 
@@ -7113,7 +7160,62 @@ const PhysicsWorld = class {
 				b._still = 0;
 			}
 		}
+		if (this._contactState !== null) this._dispatchContacts(hasHeightfield);
 		return this;
+	}
+
+	_matchesHeightfield(body) {
+		return _physLayersMatch(body.collisionGroup, body.collisionMask, this.heightfieldGroup, this.heightfieldMask);
+	}
+
+	_dispatchContacts(hasHeightfield) {
+		const state = this._contactState;
+		const bodies = this.bodies;
+		const byHash = bodies.length > 1 && bodies.length >= this.hashThreshold;
+		const query = this._queryBuf;
+		// Solver candidates omit sleeping/static pairs and use pre-correction positions.
+		if (byHash) {
+			this.hash.clear();
+			for (const body of bodies) this.hash.insert(body);
+		}
+		for (let i = 0; i < bodies.length; i++) {
+			const a = bodies[i];
+			if (hasHeightfield && (a.sensor || a.type === 'dynamic') && this._matchesHeightfield(a)) {
+				const { x, y, z } = a.position;
+				const support = a.shape === 'sphere' ? a.radius : a.halfExtents.y;
+				const gap = y - support - this._heightAt(x, z);
+				if (a.sensor ? gap <= 0 : gap < this.groundSlop) _physCollectContact(state, -a.id, a, null, a.sensor);
+			}
+			if (byHash) {
+				query.length = 0;
+				this.hash.queryBox(a.getBounds(_physBoxA), query);
+			}
+			const candidates = byHash ? query : bodies;
+			for (let j = byHash ? 0 : i + 1; j < candidates.length; j++) {
+				const b = candidates[j];
+				if (byHash && b.id <= a.id) continue;
+				const sensor = a.sensor || b.sensor;
+				if ((!sensor && a.invMass === 0 && b.invMass === 0) || !_physPairAllows(a, b) || !_physBodiesTouch(a, b)) continue;
+				const first = a.id < b.id;
+				_physCollectContact(state, _physPairKey(a, b), first ? a : b, first ? b : a, sensor);
+			}
+		}
+		query.length = 0;
+		const { previous, current, events } = state;
+		for (const [key, contact] of previous) {
+			if (!current.has(key)) events.push({ type: 'contactexit', ...contact });
+		}
+		state.previous = current;
+		state.current = previous;
+		previous.clear();
+
+		state.dispatching = true;
+		try {
+			for (const event of events) this.dispatchEvent(event);
+		} finally {
+			events.length = 0;
+			state.dispatching = false;
+		}
 	}
 
 	_reach(body) {
@@ -7259,7 +7361,6 @@ const PhysicsWorld = class {
 	}
 
 	_collideHeightfield(body) {
-		if (this.heightfield === null && this.heightfieldGrid === null) return;
 		const x = body.position.x, z = body.position.z;
 		const support = body.shape === 'sphere' ? body.radius : body.halfExtents.y;
 		const groundY = this._heightAt(x, z);
@@ -7320,9 +7421,12 @@ const PhysicsWorld = class {
 	 * @param {THREE.Vector3} direction - Направление (нормируется внутри).
 	 * @param {number} [maxDistance=Infinity] - Ограничение дистанции, метры.
 	 * @param {{body:RigidBody,point:THREE.Vector3,distance:number}|null} [out=null] - Куда писать хит.
+	 * @param {PhysicsQueryFilter} [filter] Фильтр слоёв, сенсоров и исключаемого тела.
 	 * @returns {{body:RigidBody,point:THREE.Vector3,distance:number}|null}
 	 */
-	raycast(origin, direction, maxDistance = Infinity, out = null) {
+	raycast(origin, direction, maxDistance = Infinity, out = null, {
+		collisionGroup = 0xffffffff, collisionMask = 0xffffffff, includeSensors = false, exclude = null
+	} = _physDefaultFilter) {
 		_physRay.origin.copy(origin);
 		_physRay.direction.copy(direction);
 		const len = _physRay.direction.length();
@@ -7332,6 +7436,7 @@ const PhysicsWorld = class {
 		let best = maxDistance;
 		for (let i = 0; i < this.bodies.length; i++) {
 			const body = this.bodies[i];
+			if (!_physQueryAllows(body, collisionGroup, collisionMask, includeSensors, exclude)) continue;
 			let hitPoint = null;
 			if (body.shape === 'sphere') {
 				_physSphere.center.copy(body.position);
@@ -7354,6 +7459,23 @@ const PhysicsWorld = class {
 			}
 		}
 		return closest;
+	}
+
+	/**
+	 * Добавляет в out тела, пересекающие мировой AABB (сферы проверяются точно).
+	 * @param {THREE.Box3} box
+	 * @param {RigidBody[]} [out]
+	 * @param {PhysicsQueryFilter} [filter]
+	 * @returns {RigidBody[]}
+	 */
+	overlapBox(box, out = [], {
+		collisionGroup = 0xffffffff, collisionMask = 0xffffffff, includeSensors = false, exclude = null
+	} = _physDefaultFilter) {
+		for (const body of this.bodies) {
+			if (_physQueryAllows(body, collisionGroup, collisionMask, includeSensors, exclude)
+				&& _physBodyTouchesBox(body, box)) out.push(body);
+		}
+		return out;
 	}
 
 	explode(position, radius, strength) {
@@ -7385,7 +7507,11 @@ const PhysicsWorld = class {
 	clear() {
 		this.hash.clear();
 		this._awake.length = 0;
+		this._groundBodies.length = 0;
 		this._pairs.length = 0;
+		this._queryBuf.length = 0;
+		this._pairSeen.clear();
+		this._contactState?.previous.clear();
 		this.bodies.length = 0;
 		this.contacts.length = 0;
 		return this;
