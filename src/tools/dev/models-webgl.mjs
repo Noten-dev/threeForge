@@ -126,6 +126,38 @@ try {
 	assert.deepEqual(gallery, { count: 9, chestParts: 3 });
 	await page.locator('canvas').first().screenshot({ path: `${out}/showcase.png` });
 	await page.evaluate(() => window.__dispose());
+	await page.goto(origin + '/models-test.html');
+	const previews = await page.evaluate(async () => {
+		const { createModelPreview } = await import('/src/tools/dev/model-preview-render.js');
+		const preview = createModelPreview({ position: [120, -40, 30], geometry: { width: 1, height: 24, depth: 2 } });
+		const canvas = new OffscreenCanvas(768, 768);
+		const context = canvas.getContext('2d', { willReadFrequently: true });
+		const result = {};
+		try {
+			for (const view of preview.views) {
+				const image = await createImageBitmap(await (await fetch(preview.draw(view))).blob());
+				context.drawImage(image, 0, 0);
+				const { data } = context.getImageData(0, 0, 768, 768);
+				let minX = 768, minY = 768, maxX = -1, maxY = -1;
+				for (let i = 0; i < data.length; i += 4) {
+					if (Math.abs(data[i] - data[0]) + Math.abs(data[i + 1] - data[1]) + Math.abs(data[i + 2] - data[2]) < 12) continue;
+					const x = (i / 4) % 768, y = Math.floor(i / (4 * 768));
+					minX = Math.min(minX, x); minY = Math.min(minY, y);
+					maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+				}
+				result[view] = { size: [image.width, image.height], minX, minY, maxX, maxY };
+				image.close();
+			}
+			return result;
+		} finally { preview.dispose(); }
+	});
+	assert.deepEqual(Object.keys(previews), ['iso', 'front', 'side', 'top']);
+	for (const { size, minX, minY, maxX, maxY } of Object.values(previews)) {
+		assert.deepEqual(size, [768, 768]);
+		assert.ok(minX > 20 && minY > 20 && maxX < 747 && maxY < 747, JSON.stringify(previews));
+		assert.ok(Math.max(maxX - minX, maxY - minY) > 500, JSON.stringify(previews));
+	}
+	assert.ok(previews.side.maxX - previews.side.minX > 1.8 * (previews.front.maxX - previews.front.minX));
 	assert.deepEqual(errors, []);
 	console.log('Models WebGL OK:', { ...result, merge }, `screenshots: ${out}`);
 } finally {
