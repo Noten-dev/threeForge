@@ -3,12 +3,15 @@ import { cpus } from 'node:os';
 import { chromium } from 'playwright-core';
 import { createDevServer } from './serve.mjs';
 
-const args = process.argv.slice(2);
-if (args.length > 1 || (args.length === 1 && args[0] !== '--quick')) {
-	throw new Error('Usage: npm run perf:showcase -- [--quick]');
+const argv = process.argv.slice(2);
+const args = new Set(argv);
+if (args.size !== argv.length || argv.some(arg => arg !== '--quick' && arg !== '--gpu')) {
+	throw new Error('Usage: npm run perf:showcase -- [--quick] [--gpu]');
 }
-const quick = args[0] === '--quick';
+const quick = args.has('--quick');
+const hardware = args.has('--gpu');
 const config = {
+	backend: hardware ? 'hardware' : 'swiftshader',
 	viewport: { width: 800, height: 450 },
 	warmupFrames: quick ? 1 : 3,
 	samplesPerZone: quick ? 6 : 24,
@@ -30,13 +33,14 @@ await new Promise((resolve, reject) => {
 let browser;
 const errors = [];
 try {
-	browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox'] });
+	browser = await chromium.launch(hardware
+		? { channel: 'chromium', args: ['--enable-gpu', '--disable-software-rasterizer', '--no-sandbox'] }
+		: { args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox'] });
 	const page = await browser.newPage({ viewport: config.viewport, deviceScaleFactor: 1 });
 	page.on('pageerror', err => errors.push(err.message));
 	page.on('console', msg => { if (msg.type() === 'error' || msg.type() === 'warning') errors.push(msg.text()); });
 	const origin = `http://127.0.0.1:${server.address().port}`;
 	await page.goto(origin + '/examples/forge-showcase.html?shot=1&zone=lab&cam=wide&api=WaterSurface');
-	await page.waitForFunction(() => window.__showcase, null, { timeout: 30000 });
 	const report = await page.evaluate(async config => {
 		const phaseTimeoutMs = 30000;
 		const startUrl = location.href;
@@ -83,39 +87,91 @@ try {
 			throw new Error(`Terrain did not settle in ${leg.zone}`);
 		}
 
-		function frames(app, count) {
+		async function gpuTimings(gl, timer, queries) {
+			if (!timer) return { status: 'unsupported', samples: 0 };
+			gl.flush();
+			const deadline = performance.now() + phaseTimeoutMs;
+			do {
+				if (gl.getParameter(timer.GPU_DISJOINT_EXT)) return { status: 'disjoint', samples: 0 };
+				if (queries.every(query => gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE))) {
+					const times = queries.map(query => gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
+					return { status: 'ok', samples: times.length, ...summarize(times) };
+				}
+				await new Promise(resolve => setTimeout(resolve, 4));
+			} while (performance.now() < deadline);
+			throw new Error(`GPU timing queries did not complete in ${window.__currentZone}`);
+		}
+
+		async function frames(app, count, measureGpu = false) {
 			const { engine, renderer } = app.context;
-			return new Promise((resolve, reject) => {
-				const intervals = [], drawCalls = [], triangles = [];
-				let warmup = config.warmupFrames;
-				let previous;
-				const timer = setTimeout(() => {
-					stop();
-					reject(new Error(`Frame capture timed out in ${window.__currentZone}`));
-				}, phaseTimeoutMs);
-				function stop() {
-					clearTimeout(timer);
-					engine.removeEventListener('postrender', onFrame);
-					engine.stop();
-				}
-				function onFrame() {
-					const now = performance.now();
-					if (warmup > 0) warmup--;
-					else {
-						intervals.push(now - previous);
-						drawCalls.push(renderer.info.render.calls);
-						triangles.push(renderer.info.render.triangles);
-						if (intervals.length === count) {
-							stop();
-							resolve({ samples: count, frameIntervalMs: summarize(intervals),
-								drawCalls: summarize(drawCalls), triangles: summarize(triangles) });
-						}
+			const gl = renderer.getContext();
+			const timer = measureGpu && gl.getExtension('EXT_disjoint_timer_query_webgl2');
+			const queries = [];
+			let warmup = config.warmupFrames, previous, activeQuery;
+			const intervals = [], cpu = [], drawCalls = [], triangles = [];
+			const frame = engine.frame;
+			function beginQuery() {
+				if (warmup > 0) return;
+				const query = gl.createQuery();
+				if (!query) throw new Error('Could not allocate a GPU timing query');
+				gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+				activeQuery = query;
+				queries.push(query);
+			}
+			try {
+				await new Promise((resolve, reject) => {
+					const deadline = setTimeout(() => {
+						stop();
+						reject(new Error(`Frame capture timed out in ${window.__currentZone}`));
+					}, phaseTimeoutMs);
+					function stop() {
+						clearTimeout(deadline);
+						engine.frame = frame;
+						if (timer) engine.removeEventListener('update', beginQuery);
+						engine.stop();
 					}
-					previous = now;
-				}
-				engine.addEventListener('postrender', onFrame);
-				engine.start();
-			});
+					if (timer) {
+						gl.getParameter(timer.GPU_DISJOINT_EXT); // Ignore disjoints before this sample.
+						engine.addEventListener('update', beginQuery);
+					}
+					engine.frame = function (dt) {
+						try {
+							const start = performance.now();
+							try { frame.call(this, dt); }
+							finally {
+								if (activeQuery) {
+									gl.endQuery(timer.TIME_ELAPSED_EXT);
+									activeQuery = null;
+								}
+							}
+							const now = performance.now();
+							if (warmup > 0) warmup--;
+							else {
+								intervals.push(now - previous);
+								cpu.push(now - start);
+								drawCalls.push(renderer.info.render.calls);
+								triangles.push(renderer.info.render.triangles);
+								if (intervals.length === count) {
+									stop();
+									resolve();
+								}
+							}
+							previous = now;
+						} catch (error) {
+							stop();
+							reject(error);
+						}
+						return this;
+					};
+					engine.start();
+				});
+				if (!measureGpu) return;
+				return { samples: count, frameIntervalMs: summarize(intervals), cpuFrameMs: summarize(cpu),
+					gpuRenderMs: await gpuTimings(gl, timer, queries),
+					drawCalls: summarize(drawCalls), triangles: summarize(triangles) };
+			} finally {
+				for (const query of queries) gl.deleteQuery(query);
+			}
 		}
 
 		function coldTeleport(app) {
@@ -159,8 +215,13 @@ try {
 		const { renderer, post, world } = app.context;
 		const gl = renderer.getContext();
 		const debug = gl.getExtension('WEBGL_debug_renderer_info');
+		const rendererName = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+		if (config.backend === 'hardware' &&
+			(!debug || /swiftshader|llvmpipe|softpipe|software|lavapipe|warp|microsoft basic/i.test(rendererName))) {
+			throw new Error(`Could not verify a hardware WebGL renderer: ${rendererName}`);
+		}
 		const graphics = {
-			renderer: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+			renderer: rendererName,
 			dpr: renderer.getPixelRatio(), widthPx: gl.drawingBufferWidth, heightPx: gl.drawingBufferHeight,
 			hdr: post.hdr, workers: world.streamer.workers
 		};
@@ -184,7 +245,7 @@ try {
 			const route = [];
 			for (const leg of config.route) {
 				await settleTerrain(app, leg);
-				route.push({ zone: leg.zone, ...await frames(app, config.samplesPerZone) });
+				route.push({ zone: leg.zone, ...await frames(app, config.samplesPerZone, true) });
 			}
 			const teleport = await coldTeleport(app);
 			if (app.context.renderer.getContext().getError() !== 0) throw new Error('WebGL error on measured route');

@@ -28,10 +28,19 @@ async function resolveGlslang() {
 	console.log('glslang не найден — скачиваю 16.6.0 в tools/dev/bin/ …');
 	const res = await fetch(GLSLANG_URL);
 	if (!res.ok) throw new Error('не удалось скачать glslang: HTTP ' + res.status);
-	fs.mkdirSync(path.dirname(local), { recursive: true });
-	execFileSync('tar', ['-xz', '-C', path.dirname(local), '--strip-components=1', 'bin/glslang'],
-		{ input: Buffer.from(await res.arrayBuffer()), stdio: 'pipe' });
-	fs.chmodSync(local, 0o755);
+	const binDir = path.dirname(local);
+	fs.mkdirSync(binDir, { recursive: true });
+	const staging = fs.mkdtempSync(path.join(binDir, '.glslang-'));
+	try {
+		execFileSync('tar', ['-xz', '-C', staging, '--strip-components=1', 'bin/glslang'],
+			{ input: Buffer.from(await res.arrayBuffer()), stdio: 'pipe' });
+		const executable = path.join(staging, 'glslang');
+		fs.chmodSync(executable, 0o755);
+		// Publish only an executable, complete file, even when two runs install it.
+		fs.renameSync(executable, local);
+	} finally {
+		fs.rmSync(staging, { recursive: true, force: true });
+	}
 	return local;
 }
 const glslangPath = await resolveGlslang();

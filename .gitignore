@@ -1,3 +1,6 @@
 __pycache__/
+/node_modules/
+/examples/sword-field-standalone.html
+/shots/
 /src/tools/dev/bin/
 /.bob/
