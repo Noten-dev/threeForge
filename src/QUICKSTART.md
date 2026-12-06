@@ -405,18 +405,19 @@ applyShadowQuality('ultra', { rig: lights, lights: lightManager });
 
 Пресет настраивает: каскады CSM, Vogel-тапы PCF, soft-режим, размеры карт
 солнца/луны/слотов `LightManager`, бюджет и частоту обновлений.
+С `rig` или `sun` настройка не затрагивает другие сцены, даже на том же рендерере.
 
 ### Ручная настройка
 
 ```js
-import { setSunCascadeCount, setShadowQuality } from './threeforge/threeForge.js';
+import { setShadowQuality } from './threeforge/threeForge.js';
 
-setSunCascadeCount(4);                       // 1..4 каскада (ДО первого рендера!)
+rig.sun.shadow.setCascadeCount(4);           // 1..4 каскада только этого солнца
 rig.sun.shadow.setSplitLambda(0.6);          // 0 = log-сплиты, 1 = uniform
 rig.sun.shadow.setCascadeTiles([2, 1, 1, 1]); // ближний каскад вдвое детальнее
 rig.sun.shadow.setCascadeFade(0.15);         // шире бленд между каскадами
 
-setShadowQuality({
+setShadowQuality({                          // дефолт, если у сцены нет своего пресета
   taps: 16,                                  // Vogel-тапов PCF (дефолт 12)
   soft: { mix: 0.6, depthGrowth: 0.4, radius: 3 }, // мягкие тени (×2 сэмплинга)
   fadeAllLights: true                        // туманный фейд для dir/spot/point
@@ -578,7 +579,7 @@ const lid = chest.getObjectByName('lid'); // обычный Mesh, доступе
 | Физика «взрывается» после сворачивания вкладки | Не через `Engine`: `step(dt)` получает огромный dt. Используйте `fixedUpdate`-обёртку или полагайтесь на `maxStep`/`maxFrameDelta` |
 | Тени солнца пропадают вдалеке | `SunLight`/CSM: держите `lights.cycle` подключённым к `Engine`; для `DirectionalLight` зовите `fitShadowCamera()` (T4). Дальность CSM = `min(shadow.camera.far, camera.far)` — поднимите `shadowFar` в `createLightRig` |
 | Тени «кипят»/мерцают при движении | CSM снапается на тексельную сетку автоматически; для `DirectionalLight.followCamera` не отключайте `snap`; поднимите `shadowMapSize` |
-| После `setSunCascadeCount` тени пропали/артефакты | Меняйте каскады ДО первого рендера (define шейдера глобальный); TF-материалы пересобираются сами, чужие — через `material.needsUpdate = true` |
+| `setSunCascadeCount(n)` не изменил текущие тени | Он задаёт дефолт новых источников. Для живого источника вызовите `sun.shadow.setCascadeCount(n)` |
 | Много точечных теней — просел FPS | `LightManager`: `shadowBudget` (грантов/кадр) + `shadowRate` (Гц); куб-карта = 6 граней, держите 1–2 теневых слота |
 | `PostPipeline` не рисует | Для автоматического рендера вызовите `post.attach(engine)` и убедитесь, что `engine.renderOverride` равен `null`; в собственном цикле вызывайте `post.render()` |
 | TAA «мажет» движущиеся объекты | Динамику нужно регистрировать: `post.trackObject(mesh)` (motion vectors) |
@@ -597,7 +598,7 @@ const lid = chest.getObjectByName('lid'); // обычный Mesh, доступе
 |---|---|
 | Игровой цикл, системы, пауза | `Engine` |
 | Время суток, солнце/луна, палитра неба | `SunCycle` (или риг `createLightRig`) |
-| Тени солнца (каскады, 1–4) | `SunLight` + `installSunShadowPatch`; каскады/сплиты — `setSunCascadeCount`, `shadow.setSplitLambda/setCascadeTiles` |
+| Тени солнца (каскады, 1–4) | `SunLight`; настройка — `shadow.setCascadeCount/setSplitLambda/setCascadeTiles`; фильтрация ThreeForge — `installSunShadowPatch` |
 | Качество теней (тапы/soft/пресеты) | `setShadowQuality`, `applyShadowQuality('ultra', { rig, lights })` |
 | Отладка каскадов | `SunShadowHelper(sun)` + `helper.update(camera)` |
 | Туман (пресеты, высота, вода) | `FogManager` + `installFogPatch` |

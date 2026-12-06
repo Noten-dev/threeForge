@@ -226,7 +226,7 @@ P5: скретч вместо matrixWorld.clone()
 
 *extends `Light`; строка 716*
 
-SunLight — солнце: параллельные лучи, направление = normalize(position) (светит из position в начало координат; target не нужен). Тени — каскады SunLightShadow (v2.7: 1–4, настраиваются глобально setSunCascadeCount или per-shadow через shadowOptions.cascades), подгоняются под камеру сцены автоматически. ИСПРАВЛЕНО (L3): dispose() теперь вызывает super.dispose() — Light наследует его от Object3D (dispatchEvent 'dispose'), как и в эталонном examples/jsm/lights/SunLight.js. Прежний комментарий («у Light в этом бандле его нет») относился к минифицированной сборке и устарел.
+SunLight — солнечный источник с направлением от `position` к началу координат. Число каскадов и параметры атласа принадлежат `sun.shadow`; каскады автоматически подгоняются под камеру. В одном `WebGLRenderer` можно чередовать сцены с разным числом каскадов, в том числе с обычными материалами three.js.
 
 **Конструктор:** `new SunLight(color, intensity, shadowOptions)` — `shadowOptions` передаётся в `SunLightShadow` (`cascades`, `splitLambda`, `cascadeFade`, `cascadeTiles`).
 
@@ -268,7 +268,7 @@ SunLight — солнце: параллельные лучи, направлен
 | `updateMatrices(light, viewCamera)` | viewCamera — камера, которой рендерится сцена (срезы её frustum'а). |
 | `copy(source, recursive)` | Переносит в т.ч. splitLambda/cascadeFade/cascadeTiles/число каскадов. |
 | `toJSON()` | + cascades, splitLambda, cascadeFade, cascadeTiles. |
-| `dispose()` | Снимает тень с глобального реестра (setSunCascadeCount её больше не трогает). |
+| `dispose()` | Освобождает карты теней. |
 
 ### PointLight
 
@@ -345,20 +345,15 @@ SunCycle — директор времени суток. Считает поло
 
 ### installSunShadowPatch(material)
 
-Патчит материал для теней (v2.7 — генерируемый GLSL под текущие настройки качества): CSM-выбор каскада `SunLight` (цикл на ЛЮБОЕ число каскадов), N-таповый Vogel-PCF с footprint-клампом и temporal-ротацией (`tfShadowRot`), soft-режим (второе широкое кольцо, `tfShadowSoft`), фейд теней по туману (`tfShadowFade`) — для солнца И (опция `fadeAllLights`, вкл. по умолчанию) для directional/spot/point через обёртку `tfFadeShadow(<call>, -geometryPosition.z)`. Компонуется с туманом/дизером/emissive; ключ кэша программ — динамический (число каскадов + тапы + soft + fadeAll), поэтому смена `setShadowQuality`/`setSunCascadeCount` не переиспользует молча старую программу. Патч корректен при ЛЮБОМ `renderer.shadowMap.type` (PCF/PCFSoft → Vogel; Basic/VSM → встроенный getShadow того же типа сэмплера).
+Добавляет Vogel-PCF с управляемым числом тапов и мягкостью, вращение паттерна при TAA и плавное растворение теней по глубине. Совместим с патчами тумана, дизеринга и emissive. В Basic/VSM используется встроенный `getShadow()`. Для обычного CSM не обязателен: материалы three.js без патча сохраняют штатную фильтрацию.
 
 ### getSunCascadeCount() / setSunCascadeCount(n)
 
-Число каскадов CSM — ГЛОБАЛЬНОЕ свойство шейдера (define `SUN_LIGHT_CASCADES` в чанке three задаёт размеры униформ-массивов), одно на рендерер; диапазон 1..4 (дефолт 2). `setSunCascadeCount(n)`:
-1. переопределяет define в `ShaderChunk.shadowmap_pars_fragment` — ВСЕ программы, скомпилированные после вызова, согласованы (включая нативный `getSunShadow` и shadowmask);
-2. переконфигурирует все живые `SunLightShadow` (реестр);
-3. помечает материалы с TF-патчем на рекомпиляцию (реестр WeakRef).
-
-Программы, скомпилированные ДО вызова, пересобираются через `material.needsUpdate = true` — меняйте каскады на старте/загрузке, не в бою.
+Число каскадов по умолчанию для **новых** `SunLightShadow` без явной опции `cascades` (1–4, изначально 2). `setSunCascadeCount(n)` возвращает установленное значение и не меняет живые источники. Для существующей сцены используйте `sun.shadow.setCascadeCount(n)` или `applyShadowQuality(preset, { rig })`.
 
 ### getShadowQuality() / setShadowQuality(q)
 
-Глобальные настройки фильтрации теней (для всех материалов с патчем):
+Настройки фильтрации по умолчанию для материалов с патчем, если в сцене не задан целевой пресет:
 
 | Поле | По умолчанию | Описание |
 |---|---|---|
@@ -373,7 +368,7 @@ SunCycle — директор времени суток. Считает поло
 
 ### applyShadowQuality(preset, targets)
 
-Применить пресет ко всем целям одним вызовом: каскады + тапы + soft + размеры карт солнца/луны/directional + слоты `LightManager` (mapSize/budget/rate). Возвращает копию пресета или null.
+Применяет пресет к указанным целям: каскады и атлас солнца, карты луны/directional, размеры и бюджеты слотов `LightManager`. Фильтрация для материалов с патчем выбирается по первому видимому `SunLight` с заданным пресетом в текущей сцене. Другие сцены и дефолты не меняются. Вызов без целей задаёт дефолты. Возвращает копию пресета или null.
 
 **`targets`:** `{ rig, sun, lights, directional }` (всё опционально; rig возьмёт sun/moon сам).
 

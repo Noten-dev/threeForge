@@ -618,63 +618,135 @@ const _slCascadeCorners = [
 const SUN_CASCADE_COUNT = 2;
 const SUN_CASCADE_FADE = 0.1;
 
-// ---------------------------------------------------------------------------
-// Глобальное состояние CSM (v2.7 Shadow Overhaul)
-//
-// Число каскадов — СВОЙСТВО ШЕЙДЕРА (define SUN_LIGHT_CASCADES в чанке three
-// shadowmap_pars_fragment задаёт размеры униформ-массивов sunShadowMatrix /
-// sunShadowCascade), поэтому оно одно на рендерер. setSunCascadeCount(n):
-//   1) переопределяет define в ShaderChunk.shadowmap_pars_fragment — все
-//      программы, скомпилированные ПОСЛЕ вызова, получают массивы нужного
-//      размера (включая нативный getSunShadow и shadowmask);
-//   2) переконфигурирует все живые SunLightShadow (реестр);
-//   3) помечает материалы с TF-патчем теней на рекомпиляцию (реестр WeakRef).
-// Программы, скомпилированные ДО вызова, нужно пересобрать (needsUpdate) —
-// поэтому меняйте число каскадов на старте, до первого рендера.
-// ---------------------------------------------------------------------------
-const TF_SHADOWMAP_PARS_SRC = ShaderChunk.shadowmap_pars_fragment;
+// The module-level setting is only a default for newly constructed shadows.
 let _tfSunCascades = SUN_CASCADE_COUNT;
-const _tfSunShadows = [];
 const _tfShadowMaterials = [];
 
+/** Default cascade count for newly constructed SunLightShadow instances. */
 function getSunCascadeCount() { return _tfSunCascades; }
 
+/** Set the default (1–4) for new shadows without changing live scenes. */
 function setSunCascadeCount(n) {
+	_tfSunCascades = _tfClampCascadeCount(n);
+	return _tfSunCascades;
+}
+
+function _tfClampCascadeCount(n) {
 	n = Math.round(Number(n));
-	if (!isFinite(n)) n = SUN_CASCADE_COUNT;
-	n = Math.max(1, Math.min(4, n));
-	if (n === _tfSunCascades) return n;
-	_tfSunCascades = n;
-	_tfOverrideCascadeDefine(n);
-	for (let i = _tfSunShadows.length - 1; i >= 0; i--) {
-		_tfSunShadows[i].setCascadeCount(n);
-	}
-	_tfMarkShadowMaterials();
-	return n;
+	return isFinite(n) ? Math.max(1, Math.min(4, n)) : SUN_CASCADE_COUNT;
 }
 
-function _tfOverrideCascadeDefine(n) {
-	const anchor = '#define SUN_LIGHT_CASCADES ' + SUN_CASCADE_COUNT;
-	if (n === SUN_CASCADE_COUNT) {
-		ShaderChunk.shadowmap_pars_fragment = TF_SHADOWMAP_PARS_SRC;
+const _tfSunScenes = new WeakMap();
+const _tfSunQuality = new WeakMap();
+
+function _tfTrackSunScene(light) {
+	let scene = light.parent;
+	while (scene !== null && !scene.isScene) scene = scene.parent;
+	if (scene === null) return;
+	const tracked = _tfSunScenes.get(scene);
+	if (tracked !== undefined) {
+		tracked.suns.add(light);
 		return;
 	}
-	if (TF_SHADOWMAP_PARS_SRC.indexOf(anchor) === -1) {
-		console.warn('ThreeForge: setSunCascadeCount — якорь "' + anchor + '" не найден в ' +
-			'shadowmap_pars_fragment (изменился three.js?); остаётся нативное число каскадов');
-		return;
+	const layouts = new WeakMap(), suns = new Set([light]);
+	_tfSunScenes.set(scene, { layouts, suns });
+	const before = scene.onBeforeRender;
+	scene.onBeforeRender = function (renderer, root, camera, target) {
+		before.call(this, renderer, root, camera, target);
+		let nonDefault = false, quality;
+		for (const sun of suns) {
+			let visible = sun.visible, parent = sun.parent;
+			while (parent !== null && parent !== root) {
+				visible = visible && parent.visible;
+				parent = parent.parent;
+			}
+			if (parent !== root) {
+				suns.delete(sun);
+				continue;
+			}
+			if (!visible || !sun.layers.test(camera.layers)) continue;
+			quality ??= _tfSunQuality.get(sun);
+			nonDefault ||= sun.castShadow && sun.shadow.getViewportCount() !== SUN_CASCADE_COUNT;
+		}
+		let layout = layouts.get(camera);
+		if (layout === undefined) layouts.set(camera, layout = {});
+		layout.total = 0;
+		layout.quality = quality;
+		if (!nonDefault || !renderer.shadowMap?.enabled) return;
+		// Native three materials keep their filtering. Only their CSM array
+		// declarations/indexing need adapting to the packed data from r186.
+		if (root.overrideMaterial) _tfInstallNativeSunLayout(root.overrideMaterial);
+		root.traverseVisible(object => {
+			if (object.isSunLight && object.castShadow && object.layers.test(camera.layers)) {
+				layout.total += object.shadow.getViewportCount();
+			}
+			const material = object.material;
+			if (Array.isArray(material)) {
+				for (const entry of material) _tfInstallNativeSunLayout(entry);
+			} else if (material) _tfInstallNativeSunLayout(material);
+		});
+	};
+}
+
+const _tfSunLayoutMaterials = new WeakMap();
+const _tfSunLayoutChunks = new Map();
+
+function _tfInstallNativeSunLayout(material) {
+	if (material.isMeshStandardMaterial || material.isMeshPhongMaterial || material.isMeshLambertMaterial ||
+		material.isMeshToonMaterial || material.isShadowMaterial || material.lights === true) {
+		_tfInstallSunLayout(material);
 	}
-	ShaderChunk.shadowmap_pars_fragment = TF_SHADOWMAP_PARS_SRC
-		.replace(anchor, '#define SUN_LIGHT_CASCADES ' + n);
 }
 
-function _tfRegisterSunShadow(shadow) {
-	if (_tfSunShadows.indexOf(shadow) === -1) _tfSunShadows.push(shadow);
+function tfPackedSunLoop(source) {
+	return source.replace('int cascadeOffset = shadowIndex * SUN_LIGHT_CASCADES;', `int cascadeOffset = 0;
+			for ( int j = 0; j < shadowIndex; ++j ) {
+				int count = int( sunShadowCascade[ cascadeOffset ].w );
+				cascadeOffset += count > 0 ? count : SUN_LIGHT_CASCADES;
+			}
+			int count = int( sunShadowCascade[ cascadeOffset ].w );
+			int cascadeCount = count > 0 ? count : SUN_LIGHT_CASCADES;`)
+		.replace('int i = SUN_LIGHT_CASCADES - 1;', 'int i = cascadeCount - 1;');
 }
 
-function _tfUnregisterSunShadow(shadow) {
-	const i = _tfSunShadows.indexOf(shadow);
-	if (i !== -1) _tfSunShadows.splice(i, 1);
+function _tfSunLayoutChunk(total) {
+	let chunk = _tfSunLayoutChunks.get(total);
+	if (chunk !== undefined) return chunk;
+	const arraySize = 'NUM_SUN_LIGHT_SHADOWS * SUN_LIGHT_CASCADES';
+	chunk = tfPackedSunLoop(ShaderChunk.shadowmap_pars_fragment.replaceAll(arraySize, String(total)));
+	_tfSunLayoutChunks.set(total, chunk);
+	return chunk;
+}
+
+function _tfInstallSunLayout(material) {
+	let state = _tfSunLayoutMaterials.get(material);
+	if (state !== undefined) return state;
+	state = { total: 0, quality: undefined };
+	_tfSunLayoutMaterials.set(material, state);
+	const before = material.onBeforeRender;
+	material.onBeforeRender = function (renderer, scene, camera, geometry, object, group) {
+		before.call(this, renderer, scene, camera, geometry, object, group);
+		const layout = _tfSunScenes.get(scene)?.layouts.get(camera);
+		const total = layout?.total ?? 0;
+		const quality = this.__tfSunShadowPatched ? layout?.quality : undefined;
+		if (total !== state.total || quality !== state.quality) {
+			state.total = total;
+			state.quality = quality;
+			this.needsUpdate = true;
+		}
+		if (state.soft !== undefined) {
+			if (quality === undefined) state.soft.value.copy(TF_SHADOW_UNIFORMS.tfShadowSoft.value);
+			else state.soft.value.set(quality.softMix, quality.softDepthGrowth, quality.softRadius);
+		}
+	};
+	tfAddProgramCacheKey(material, { toString: () => 'csm:' + state.total });
+	if (!material.__tfSunShadowPatched) tfChainOnBeforeCompile(material, shader => {
+		if (!material.__tfSunShadowPatched && state.total !== 0) {
+			shader.fragmentShader = shader.fragmentShader.replace(
+				'#include <shadowmap_pars_fragment>', _tfSunLayoutChunk(state.total));
+		}
+	});
+	return state;
 }
 
 function _tfRegisterShadowMaterial(material) {
@@ -718,22 +790,14 @@ const SunLightShadow = class extends LightShadow {
 		this.cascadeTiles = null;
 		this._tiles = [];
 		this._tileOffsets = [];
-		if (options.cascades !== undefined && Math.round(Number(options.cascades)) !== _tfSunCascades) {
-			console.warn('ThreeForge: SunLightShadow({cascades:' + options.cascades + '}) не совпадает с глобальным ' +
-				'getSunCascadeCount()=' + _tfSunCascades + ' — define SUN_LIGHT_CASCADES в шейдерах глобальный; ' +
-				'используйте setSunCascadeCount(n)');
-		}
 		this._initCascades(options.cascades !== undefined ? options.cascades : _tfSunCascades);
 		if (options.splitLambda !== undefined) this.setSplitLambda(options.splitLambda);
 		if (options.cascadeFade !== undefined) this.setCascadeFade(options.cascadeFade);
 		if (options.cascadeTiles !== undefined) this.setCascadeTiles(options.cascadeTiles);
-		_tfRegisterSunShadow(this);
 	}
 
 	_initCascades(count) {
-		count = Math.round(Number(count));
-		if (!isFinite(count)) count = SUN_CASCADE_COUNT;
-		count = Math.max(1, Math.min(4, count));
+		count = _tfClampCascadeCount(count);
 		this._cascadeCount = count;
 		this._cameras = [];
 		this._matrices = [];
@@ -745,7 +809,7 @@ const SunLightShadow = class extends LightShadow {
 			this._cameras.push(new OrthographicCamera());
 			this._matrices.push(new Matrix4());
 			this._frustums.push(new Frustum());
-			this._cascadeData.push(new Vector4());
+			this._cascadeData.push(new Vector4(0, 0, 0, i === 0 ? count : 0));
 			this._viewports.push(new Vector4());
 		}
 		this._viewportCount = count;
@@ -775,12 +839,7 @@ const SunLightShadow = class extends LightShadow {
 
 	/** Число каскадов 1..4 (пересоздаёт камеры/атлас; карта будет пересобрана). */
 	setCascadeCount(n) {
-		n = Math.max(1, Math.min(4, Math.round(Number(n)) || SUN_CASCADE_COUNT));
-		if (n !== _tfSunCascades) {
-			console.warn('ThreeForge: SunLightShadow.setCascadeCount(' + n + ') не совпадает с глобальным ' +
-				'getSunCascadeCount()=' + _tfSunCascades + ' — define SUN_LIGHT_CASCADES в шейдерах глобальный; ' +
-				'используйте setSunCascadeCount(n) для всех теней сразу');
-		}
+		n = _tfClampCascadeCount(n);
 		if (n !== this._cascadeCount) this._initCascades(n);
 		return this;
 	}
@@ -882,7 +941,8 @@ const SunLightShadow = class extends LightShadow {
 			const cascadeNear = i === 0 ? splits[0] : this._cascadeData[i - 1].z;
 			const cascadeFar = splits[i + 1];
 			const fadeStart = cascadeFar - cascadeFade * (cascadeFar - splits[i]);
-			this._cascadeData[i].set(i === 0 ? -1e10 : cascadeNear, cascadeFar, fadeStart, 0);
+			// r186 packs cascades consecutively; w on the first entry gives the stride.
+			this._cascadeData[i].set(i === 0 ? -1e10 : cascadeNear, cascadeFar, fadeStart, i === 0 ? cascadeCount : 0);
 
 			const nearAlpha = (cascadeNear - cameraNear) / (cameraFar - cameraNear);
 			const farAlpha = (cascadeFar - cameraNear) / (cameraFar - cameraNear);
@@ -956,11 +1016,6 @@ const SunLightShadow = class extends LightShadow {
 		if (this.cascadeTiles !== null) data.cascadeTiles = this.cascadeTiles.slice();
 		return data;
 	}
-
-	dispose() {
-		_tfUnregisterSunShadow(this);
-		if (typeof super.dispose === 'function') super.dispose();
-	}
 };
 
 const SunLight = class extends Light {
@@ -977,6 +1032,13 @@ const SunLight = class extends Light {
 		this.position.copy(Object3D.DEFAULT_UP);
 		this.updateMatrix();
 		this.shadow = new SunLightShadow(shadowOptions !== undefined && shadowOptions !== null ? shadowOptions : {});
+		this.addEventListener('added', () => _tfTrackSunScene(this));
+	}
+
+	updateMatrixWorld(force) {
+		// Also catches a light added to a detached group before it joins a scene.
+		_tfTrackSunScene(this);
+		super.updateMatrixWorld(force);
 	}
 
 	dispose() {
@@ -1066,9 +1128,8 @@ function cloneMaterialPatched(material) {
 //                   (нормируется на tfShadowFade.y), множитель радиуса кольца;
 //   fadeAllLights — растворять в дымке (tfShadowFade) тени ВСЕХ источников
 //                   (directional/spot/point), а не только солнца (дефолт вкл).
-// Изменения: tfShadowCacheKey (динамический ключ кэша программ) + реестр
-// WeakRef пропатченных материалов → setShadowQuality()/setSunCascadeCount()
-// сами помечают их на рекомпиляцию.
+// Global filter changes invalidate installed patches; a targeted preset selects
+// the filter and the packed layout at draw time.
 // ---------------------------------------------------------------------------
 const TF_SHADOW_QUALITY = {
 	taps: 12,
@@ -1092,16 +1153,21 @@ const TF_SHADOW_UNIFORMS = {
 	tfShadowSoft: { value: new Vector3(TF_SHADOW_QUALITY.softMix, TF_SHADOW_QUALITY.softDepthGrowth, TF_SHADOW_QUALITY.softRadius) }
 };
 
-// Динамический ключ кэша программ: toString() вычисляется в момент компиляции,
-// поэтому смена каскадов/тиров/режимов ДАЁТ новый ключ (three не переиспользует
-// старую программу). Живой объект добавляется в __tfCacheKeys один раз.
-const tfShadowCacheKey = {
-	toString() {
-		const q = TF_SHADOW_QUALITY;
-		return 'sunshadow:c' + _tfSunCascades + ':t' + q.taps +
-			(q.soft === true ? ':s' : '') + (q.fadeAllLights === true ? ':f' : '');
+function tfShadowQualityKey(q) {
+	return 'sunshadow:t' + q.taps + (q.soft ? ':s' : '') + (q.fadeAllLights ? ':f' : '');
+}
+
+const _tfShadowQualitySources = new Map();
+function tfGetShadowSource(q, packed) {
+	const key = tfShadowQualityKey(q) + (packed ? ':packed' : '');
+	let source = _tfShadowQualitySources.get(key);
+	if (source === undefined) {
+		source = tfBuildShadowFn(q);
+		if (packed) source = tfPackedSunLoop(source);
+		_tfShadowQualitySources.set(key, source);
 	}
-};
+	return source;
+}
 
 function tfVogelRing(taps, radiusExpr, phiExpr) {
 	const rows = [];
@@ -1200,8 +1266,7 @@ float tfGetSunShadow(
 	// soft-режим: чем дальше пиксель, тем шире penumbra (contact hardening
 	// по дальности; нормировка на tfShadowFade.y = границу растворения теней)
 	float softMix = ${softMixExpr};
-	// каскады обрабатываются от дальних к ближним; цикл на ЛЮБОЕ число
-	// SUN_LIGHT_CASCADES (задаётся setSunCascadeCount, 1..4)
+	// Blend cascades from far to near.
 	for ( int i = SUN_LIGHT_CASCADES - 1; i >= 0; i -- ) {
 		vec4 c = sunShadowCascade[ cascadeOffset + i ];
 		if ( viewDepth >= c.x && viewDepth < c.y ) {
@@ -1226,7 +1291,8 @@ let TF_SUN_SHADOW_FN = tfBuildShadowFn(TF_SHADOW_QUALITY);
 function getShadowQuality() { return Object.assign({}, TF_SHADOW_QUALITY); }
 
 /**
- * Изменить качество теней глобально (для всех материалов с installSunShadowPatch).
+ * Изменить фильтрацию по умолчанию для материалов с installSunShadowPatch.
+ * Пресеты с целевым SunLight имеют приоритет в его сцене.
  *
  * Смена taps/soft/fadeAllLights перегенерирует GLSL и помечает пропатченные
  * материалы на рекомпиляцию (one-time фриз — зовите на паузе/загрузке);
@@ -1238,24 +1304,29 @@ function getShadowQuality() { return Object.assign({}, TF_SHADOW_QUALITY); }
  */
 function setShadowQuality(q) {
 	if (q === undefined || q === null) return getShadowQuality();
-	let glslChanged = false;
-	let paramsChanged = false;
 	const Q = TF_SHADOW_QUALITY;
-	if (q.taps !== undefined) {
-		const t = Math.max(1, Math.min(64, Math.round(Number(q.taps)) || 12));
-		if (t !== Q.taps) { Q.taps = t; glslChanged = true; }
+	const oldKey = tfShadowQualityKey(Q);
+	tfUpdateShadowQuality(Q, q);
+	if (tfShadowQualityKey(Q) !== oldKey) {
+		TF_SUN_SHADOW_FN = tfGetShadowSource(Q, false);
+		_tfMarkShadowMaterials();
 	}
+	TF_SHADOW_UNIFORMS.tfShadowSoft.value.set(Q.softMix, Q.softDepthGrowth, Q.softRadius);
+	return getShadowQuality();
+}
+
+function tfUpdateShadowQuality(Q, q) {
+	if (q.taps !== undefined) Q.taps = Math.max(1, Math.min(64, Math.round(Number(q.taps)) || 12));
 	const softObj = (q.soft !== undefined && q.soft !== null && typeof q.soft === 'object') ? q.soft : null;
 	const softFlag = softObj !== null
 		? (softObj.enabled === true || softObj.enabled === undefined)
 		: (q.soft === true ? true : (q.soft === false ? false : null));
-	if (softFlag !== null && softFlag !== Q.soft) { Q.soft = softFlag; glslChanged = true; }
+	if (softFlag !== null) Q.soft = softFlag;
 	const setNum = (v, key, min, max) => {
 		if (v === undefined) return;
 		const n = Number(v);
 		if (!isFinite(n)) return;
-		const c = Math.max(min, Math.min(max, n));
-		if (c !== Q[key]) { Q[key] = c; paramsChanged = true; }
+		Q[key] = Math.max(min, Math.min(max, n));
 	};
 	if (softObj !== null) {
 		setNum(softObj.mix, 'softMix', 0, 1);
@@ -1265,18 +1336,8 @@ function setShadowQuality(q) {
 	setNum(q.softMix, 'softMix', 0, 1);
 	setNum(q.softDepthGrowth, 'softDepthGrowth', 0, 4);
 	setNum(q.softRadius, 'softRadius', 1, 12);
-	if (q.fadeAllLights !== undefined) {
-		const f = q.fadeAllLights !== false;
-		if (f !== Q.fadeAllLights) { Q.fadeAllLights = f; glslChanged = true; }
-	}
-	if (glslChanged) {
-		TF_SUN_SHADOW_FN = tfBuildShadowFn(Q);
-		_tfMarkShadowMaterials();
-	}
-	if (paramsChanged || glslChanged) {
-		TF_SHADOW_UNIFORMS.tfShadowSoft.value.set(Q.softMix, Q.softDepthGrowth, Q.softRadius);
-	}
-	return getShadowQuality();
+	if (q.fadeAllLights !== undefined) Q.fadeAllLights = q.fadeAllLights !== false;
+	return Q;
 }
 
 // Якоря вызовов встроенных теневых функций в lights_fragment_begin (r186):
@@ -1314,32 +1375,38 @@ function tfWrapShadowCallsWithFade(chunkSrc) {
 function installSunShadowPatch(material) {
 	if (material.__tfSunShadowPatched === true) return material;
 	material.__tfSunShadowPatched = true;
-	tfAddProgramCacheKey(material, tfShadowCacheKey);
+	const state = _tfInstallSunLayout(material);
+	state.soft = { value: TF_SHADOW_UNIFORMS.tfShadowSoft.value.clone() };
+	tfAddProgramCacheKey(material, { toString: () => tfShadowQualityKey(state.quality ?? TF_SHADOW_QUALITY) });
 	tfRecordPatch(material, { name: 'sunshadow', replay: (copy) => installSunShadowPatch(copy) });
 	_tfRegisterShadowMaterial(material);
-	tfChainOnBeforeCompile(material, function (shader, renderer) {
+	tfChainOnBeforeCompile(material, function (shader) {
+		const q = state.quality ?? TF_SHADOW_QUALITY;
+		const packed = state.total !== 0;
 		shader.uniforms.tfShadowRot = TF_SHADOW_UNIFORMS.tfShadowRot;
 		shader.uniforms.tfShadowFade = TF_SHADOW_UNIFORMS.tfShadowFade;
-		shader.uniforms.tfShadowSoft = TF_SHADOW_UNIFORMS.tfShadowSoft;
+		shader.uniforms.tfShadowSoft = state.soft;
 		const parsTag = '#include <shadowmap_pars_fragment>';
 		const beginTag = '#include <lights_fragment_begin>';
 		if (shader.fragmentShader.indexOf(parsTag) === -1 || shader.fragmentShader.indexOf(beginTag) === -1) {
+			if (packed) shader.fragmentShader = shader.fragmentShader.replace(parsTag, _tfSunLayoutChunk(state.total));
 			console.warn('ThreeForge: sun shadow patch — чанки не найдены, материал останется на встроенном пути');
 			return;
 		}
 		let beginChunk = ShaderChunk.lights_fragment_begin;
 		const callSrc = 'getSunShadow( sunShadowMap[ i ], sunLightShadow, UNROLLED_LOOP_INDEX )';
 		if (beginChunk.indexOf(callSrc) === -1) {
-			console.warn('ThreeForge: sun shadow patch — вызов getSunShadow не совпал, материал останется на встроенном пути');
+			if (packed) shader.fragmentShader = shader.fragmentShader.replace(parsTag, _tfSunLayoutChunk(state.total));
 			return;
 		}
 		beginChunk = beginChunk.replace(callSrc, 'tfGetSunShadow( sunShadowMap[ UNROLLED_LOOP_INDEX ], sunLightShadow, UNROLLED_LOOP_INDEX )');
-		if (TF_SHADOW_QUALITY.fadeAllLights === true) {
+		if (q.fadeAllLights === true) {
 			const wrapped = tfWrapShadowCallsWithFade(beginChunk);
 			if (wrapped !== null) beginChunk = wrapped;
 		}
+		const pars = packed ? _tfSunLayoutChunk(state.total) : parsTag;
 		shader.fragmentShader = shader.fragmentShader
-			.replace(parsTag, parsTag + '\n' + TF_SUN_SHADOW_FN)
+			.replace(parsTag, pars + '\n' + tfGetShadowSource(q, packed))
 			.replace(beginTag, beginChunk);
 	});
 	return material;
@@ -2067,7 +2134,10 @@ function createLightRig(options = {}) {
 	}
 
 	group.add(sun, hemi, moon);
-	if (scene !== null) scene.add(group);
+	if (scene !== null) {
+		scene.add(group);
+		if (sun.isSunLight) _tfTrackSunScene(sun);
+	}
 
 	const cycle = options.cycle !== undefined && options.cycle !== null
 		? options.cycle
@@ -2881,18 +2951,22 @@ function applyShadowQuality(preset, targets = {}) {
 			' (ожидается ' + SHADOW_QUALITY_ORDER.join('/') + ' или объект)');
 		return null;
 	}
-	if (p.cascades !== undefined) setSunCascadeCount(p.cascades);
-	setShadowQuality({
-		taps: p.taps !== undefined ? p.taps : undefined,
-		soft: p.soft !== undefined ? p.soft : false,
-		fadeAllLights: p.fadeAllLights !== false
-	});
+	const filter = { taps: p.taps, soft: p.soft ?? false, fadeAllLights: p.fadeAllLights !== false };
 
 	const rig = targets.rig !== undefined && targets.rig !== null ? targets.rig : null;
 	const sun = targets.sun !== undefined && targets.sun !== null
 		? targets.sun : (rig !== null ? rig.sun : null);
+	if (sun?.isSunLight) {
+		const q = tfUpdateShadowQuality({ ...(_tfSunQuality.get(sun) ?? TF_SHADOW_QUALITY) }, filter);
+		_tfSunQuality.set(sun, q);
+		_tfTrackSunScene(sun);
+	} else if (sun === null && targets.lights == null && targets.directional == null) {
+		if (p.cascades !== undefined) setSunCascadeCount(p.cascades);
+		setShadowQuality(filter);
+	}
 	if (sun !== null && sun.shadow !== undefined && sun.shadow !== null) {
 		const sh = sun.shadow;
+		if (p.cascades !== undefined && typeof sh.setCascadeCount === 'function') sh.setCascadeCount(p.cascades);
 		if (p.sunMapSize !== undefined) sh.mapSize.set(p.sunMapSize, p.sunMapSize);
 		if (p.splitLambda !== undefined && typeof sh.setSplitLambda === 'function') sh.setSplitLambda(p.splitLambda);
 		if (typeof sh.setCascadeTiles === 'function') sh.setCascadeTiles(p.sunTiles !== undefined ? p.sunTiles : null);

@@ -50,8 +50,9 @@ section('SunLightShadow: эквивалентность дефолтов эта�
 	ok(mine.getViewportCount() === 2, 'viewportCount=2');
 	ok(mine._frameExtents.equals(ref._frameExtents), 'frameExtents равны', mine._frameExtents.toArray() + ' vs ' + ref._frameExtents.toArray());
 	for (let i = 0; i < 2; i++) {
-		ok(mine._cascadeData[i].equals(ref._cascadeData[i]), `cascadeData[${i}] равны`,
-			mine._cascadeData[i].toArray() + ' vs ' + ref._cascadeData[i].toArray());
+		const split = mine._cascadeData[i], expected = ref._cascadeData[i];
+		ok(split.x === expected.x && split.y === expected.y && split.z === expected.z,
+			`cascadeData[${i}]: границы и фейд совпадают`);
 		ok(mine._viewports[i].equals(ref._viewports[i]), `viewport[${i}] равен`);
 		const a = mine.getMatrix(i).elements, b = ref.getMatrix(i).elements;
 		let same = true;
@@ -96,29 +97,22 @@ section('SunLightShadow: splitLambda / cascadeFade / cascadeTiles');
 	sh.dispose();
 }
 
-section('setSunCascadeCount: чанк, реестры, рекомпиляция');
+section('setSunCascadeCount: default for new shadows only');
 {
-	const sh = new TF.SunLightShadow();
-	ok(TF.getSunCascadeCount() === 2, 'дефолт 2 каскада');
-	const origChunk = THREE.ShaderChunk.shadowmap_pars_fragment;
-	TF.setSunCascadeCount(4);
-	ok(TF.getSunCascadeCount() === 4, 'глобально 4');
-	ok(sh.getCascadeCount() === 4, 'живая тень переконфигурирована (реестр)');
-	ok(sh._frameExtents.x === 4, 'атлас 4×1');
-	ok(THREE.ShaderChunk.shadowmap_pars_fragment.indexOf('#define SUN_LIGHT_CASCADES 4') !== -1,
-		'чанк shadowmap_pars_fragment переопределён');
-	const mat = new THREE.MeshStandardMaterial();
-	TF.installSunShadowPatch(mat);
-	const ver0 = mat.version;
-	TF.setSunCascadeCount(3);
-	ok(mat.version > ver0, 'пропатченный материал помечен на рекомпиляцию (version++)');
-	ok(sh.getCascadeCount() === 3, 'тень → 3 каскада');
-	ok(mat.customProgramCacheKey().indexOf('sunshadow:c3') !== -1, 'cache key содержит число каскадов');
-	TF.setSunCascadeCount(2);
-	ok(THREE.ShaderChunk.shadowmap_pars_fragment === origChunk, 'возврат к 2 — чанк восстановлен');
+	const before = new TF.SunLightShadow();
+	try {
+		TF.setSunCascadeCount(4);
+		const after = new TF.SunLightShadow();
+		ok(after.getCascadeCount() === 4 && before.getCascadeCount() === 2,
+			'новый дефолт не меняет живую тень');
+		const explicit = new TF.SunLightShadow({ cascades: 1 });
+		ok(explicit.getCascadeCount() === 1, 'явное число каскадов имеет приоритет');
+	} finally { TF.setSunCascadeCount(2); }
+	const mat = TF.installSunShadowPatch(new THREE.MeshStandardMaterial());
 	const cloned = TF.cloneMaterialPatched(mat);
 	ok(cloned.__tfSunShadowPatched === true, 'cloneMaterialPatched переносит патч теней');
-	sh.dispose();
+	mat.dispose();
+	cloned.dispose();
 }
 
 // ------------------------------------------------------- 2. Качество/GLSL
@@ -269,15 +263,14 @@ section('applyShadowQuality + SunShadowHelper');
 	const lights = new TF.LightManager({ scene, camera: cam });
 	const p = TF.applyShadowQuality('ultra', { rig, lights });
 	ok(p !== null && p.cascades === 4, 'ultra: 4 каскада');
-	ok(TF.getSunCascadeCount() === 4, 'глобально 4 каскада');
+	ok(TF.getSunCascadeCount() === 2, 'пресет рига не меняет дефолт новых теней');
 	ok(rig.sun.shadow.getCascadeCount() === 4, 'солнце рига переконфигурировано');
 	ok(rig.sun.shadow.mapSize.x === 1536, 'sun mapSize 1536');
 	ok(rig.sun.shadow._frameExtents.x === 5, 'tiles [2,1,1,1] → атлас 5×');
 	ok(rig.sun.shadow.splitLambda === 0.6, 'splitLambda 0.6');
-	ok(TF.getShadowQuality().taps === 16 && TF.getShadowQuality().soft === true, 'taps=16, soft вкл');
+	ok(TF.getShadowQuality().taps === 12 && TF.getShadowQuality().soft === false, 'пресет рига не меняет фильтр по умолчанию');
 	TF.applyShadowQuality('high', { rig, lights });
-	ok(TF.getSunCascadeCount() === 2 && TF.getShadowQuality().taps === 12 && TF.getShadowQuality().soft === false,
-		'возврат к high = прежнему дефолту');
+	ok(rig.sun.shadow.getCascadeCount() === 2 && rig.sun.shadow.mapSize.x === 1024, 'high восстановил атлас рига');
 
 	const helper = new TF.SunShadowHelper(rig.sun);
 	scene.add(helper);
@@ -288,12 +281,11 @@ section('applyShadowQuality + SunShadowHelper');
 		if (!isFinite(helper._positions[i])) finite = false;
 	}
 	ok(finite, 'helper: координаты конечны');
-	TF.setSunCascadeCount(4);
+	rig.sun.shadow.setCascadeCount(4);
 	rig.sun.shadow.setCascadeTiles([2, 1, 1, 1]);
 	helper.update(cam);
 	ok(helper._geometry.drawRange.count === 4 * 24 + 2, 'helper: 4 каскада');
 	helper.dispose();
-	TF.setSunCascadeCount(2);
 	rig.dispose();
 	lights.dispose();
 	scene.clear();

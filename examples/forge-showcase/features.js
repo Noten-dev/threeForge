@@ -12,7 +12,7 @@ export const features = [
 		lifecycle: 'После изменений инстансов flush(). Обновляйте куллеры после камеры. Снимайте системы; dispose() батчера не освобождает переданные geometry/material.' },
 	{ id: 'lighting', title: 'Свет, CSM, emissive, патчи', zone: 'lighting', source: 'examples/forge-showcase/zones/lighting.js',
 		purpose: 'Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.',
-		inputs: 'createLightRig({scene, camera}); LightManager({scene, camera}); renderer.shadowMap.enabled=true. applyShadowQuality(name,{rig,lights}); материалам CSM нужен installSunShadowPatch.',
+		inputs: 'createLightRig({scene, camera}); LightManager({scene, camera}); renderer.shadowMap.enabled=true. applyShadowQuality(name,{rig,lights}); installSunShadowPatch добавляет фильтрацию ThreeForge.',
 		result: 'rig.sun/hemi/moon/cycle; менеджер отбирает локальные источники. Emissive повышает яркость материала, bloom даёт ореол.',
 		lifecycle: 'addSystem(rig/LightManager/EmissiveManager). Для копии патченного материала cloneMaterialPatched(). Освободите менеджеры и риг при выходе.' },
 	{ id: 'weather', title: 'Туман, погода, GPU/CPU частицы', zone: 'weather', source: 'examples/forge-showcase/zones/weather.js',

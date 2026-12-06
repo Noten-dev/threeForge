@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { installSunShadowPatch, LightManager, SunCycle, SunLight, TF_SHADOW_UNIFORMS } from '../../threeForge.js';
+import { applyShadowQuality, installSunShadowPatch, LightManager, SunCycle, SunLight, TF_SHADOW_UNIFORMS } from '../../threeForge.js';
 
 // Runs in the reference page, using its WebGL context. Read before the next render.
 export function runShadowRegressions(renderer) {
@@ -211,6 +211,62 @@ export function runShadowRegressions(renderer) {
 			}
 		}
 	}
+
+	// Alternate between scenes on the same renderer, with the same materials.
+	const originalChunk = T.ShaderChunk.shadowmap_pars_fragment;
+	camera.position.set(0, 7, 12);
+	camera.lookAt(0, 0, -2);
+	camera.fov = 54;
+	camera.far = 60;
+	camera.updateProjectionMatrix();
+	function makeCascadeScene(count) {
+		const scene = new T.Scene();
+		const light = new SunLight(0xffffff, 1.4, { cascades: count });
+		light.castShadow = true;
+		light.shadow.camera.far = 42;
+		light.shadow.mapSize.set(256, 256);
+		const receiver = plane(floorGeometry, standard, 0, 0, -30);
+		receiver.receiveShadow = true;
+		const occluder = plane(casterGeometry, casterMaterial, 3, 0.9, -23);
+		occluder.castShadow = true;
+		const group = new T.Group().add(light);
+		scene.add(receiver, occluder, group, new T.AmbientLight(0xffffff, 0.18));
+		return { scene, receiver, light, group };
+	}
+	const a = makeCascadeScene(2), b = makeCascadeScene(1);
+	applyShadowQuality({ cascades: 1, taps: 4, sunMapSize: 256 }, { sun: b.light });
+	function probeScene(test, material, label) {
+		test.receiver.material = material;
+		render(test.scene, camera, label);
+		const pairs = [-6, -21].map(z => [sample(camera, 1, z)[0], sample(camera, 5.5, z)[0]]);
+		check(pairs.every(([dark, lit]) => lit > 110 && lit - dark > 45), `${label}: near and far shadows`, pairs);
+		return pairs.flat();
+	}
+	const isolation = [];
+	for (const [material, label] of [[standard, 'three'], [patched, 'patched']]) {
+		const before = probeScene(b, material, `${label} B before`);
+		for (const count of [2, 4, 3, 2]) {
+			applyShadowQuality({ cascades: count, taps: 16, sunMapSize: 512,
+				soft: count === 4 ? { mix: 0.25, depthGrowth: 0, radius: 1.5 } : false,
+				sunTiles: count === 4 ? [2, 1, 1, 1] : null }, { sun: a.light });
+			const first = probeScene(a, material, `${label} A/${count}`);
+			const second = probeScene(b, material, `${label} B after A/${count}`);
+			check(second.every((v, i) => Math.abs(v - before[i]) <= 1), `${label}: B pixels unchanged`, second);
+			const expectedWidth = (count === 4 ? 5 : count) * 512;
+			check(a.light.shadow.map.width === expectedWidth && b.light.shadow.map.width === 256,
+				`${label}: only A's atlas resizes`, [a.light.shadow.map.width, b.light.shadow.map.width]);
+			isolation.push({ label, count, a: first, b: second });
+		}
+	}
+	// The zero-intensity sun still occupies the first sampler slot.
+	const decoy = new SunLight(0xffffff, 0, { cascades: 3 });
+	decoy.castShadow = true;
+	decoy.shadow.mapSize.set(128, 128);
+	a.group.remove(a.light).add(decoy, a.light);
+	probeScene(a, standard, 'mixed 3+2 / three');
+	probeScene(a, patched, 'mixed 3+2 / patched');
+	check(T.ShaderChunk.shadowmap_pars_fragment === originalChunk, 'three shader chunk stays unchanged');
+	for (const light of [a.light, b.light, decoy]) light.dispose();
 	sun.dispose();
 	floorGeometry.dispose();
 	casterGeometry.dispose();
@@ -218,5 +274,5 @@ export function runShadowRegressions(renderer) {
 	patched.dispose();
 	casterMaterial.dispose();
 	mask.dispose();
-	return { checks, failures, slots, cascades, settings: { width, height, splitLambda, fade, fogFade }, images };
+	return { checks, failures, slots, cascades, isolation, settings: { width, height, splitLambda, fade, fogFade }, images };
 }

@@ -87,29 +87,20 @@ async function main() {
 
 	// 1. Текущий патч движка (installSunShadowPatch) — базовая линия
 	const combos = [];
-	const cascadeCounts = TF.getSunCascadeCount !== undefined ? [2, 3, 4] : [2];
 	const tiers = TF.getShadowQuality !== undefined
 		? [{ taps: 4, soft: false }, { taps: 12, soft: false }, { taps: 16, soft: true }, { taps: 24, soft: true }]
 		: [{ taps: 12, soft: false }];
-	for (const n of cascadeCounts) {
+	for (const type of ['pcf', 'vsm', 'basic']) {
 		for (const tier of tiers) {
-			for (const type of ['pcf', 'vsm', 'basic']) {
-				combos.push({ n, tier, type, sun: 1, dir: 1, spot: 0, point: 0, fadeAll: true });
-			}
+			combos.push({ tier, type, sun: 1, dir: 1, spot: 0, point: 0, fadeAll: true });
 		}
+		combos.push({ tier: { taps: 12, soft: false }, type, sun: 0, dir: 1, spot: 1, point: 1, fadeAll: true });
 	}
-	// крайние составы: без солнца (фейд для dir/spot/point), всё вместе
-	if (TF.getSunCascadeCount !== undefined) {
-		combos.push({ n: 2, tier: { taps: 12, soft: false }, type: 'pcf', sun: 0, dir: 1, spot: 1, point: 1, fadeAll: true });
-		combos.push({ n: 2, tier: { taps: 12, soft: false }, type: 'vsm', sun: 0, dir: 1, spot: 1, point: 1, fadeAll: true });
-		combos.push({ n: 2, tier: { taps: 12, soft: false }, type: 'basic', sun: 0, dir: 1, spot: 1, point: 1, fadeAll: true });
-		combos.push({ n: 2, tier: { taps: 12, soft: false }, type: 'pcf', sun: 0, dir: 1, spot: 0, point: 1, fadeAll: false });
-		combos.push({ n: 4, tier: { taps: 32, soft: true }, type: 'pcf', sun: 1, dir: 1, spot: 1, point: 1, fadeAll: true });
-		combos.push({ n: 3, tier: { taps: 8, soft: true }, type: 'pcf', sun: 1, dir: 0, spot: 0, point: 0, fadeAll: true });
-	}
+	combos.push({ tier: { taps: 12, soft: false }, type: 'pcf', sun: 0, dir: 1, spot: 0, point: 1, fadeAll: false });
+	combos.push({ tier: { taps: 32, soft: true }, type: 'pcf', sun: 2, dir: 1, spot: 1, point: 1, fadeAll: true });
+	combos.push({ tier: { taps: 8, soft: true }, type: 'pcf', sun: 1, dir: 0, spot: 0, point: 0, fadeAll: true });
 
 	for (const c of combos) {
-		if (TF.setSunCascadeCount !== undefined) TF.setSunCascadeCount(c.n);
 		if (TF.setShadowQuality !== undefined) TF.setShadowQuality({
 			taps: c.tier.taps, soft: c.tier.soft, fadeAllLights: c.fadeAll
 		});
@@ -128,12 +119,11 @@ async function main() {
 		};
 		const glsl = assembleFragment(shader.fragmentShader, nums,
 			['USE_SHADOWMAP', SHADOWMAP_TYPE_DEFINES[c.type]]);
-		const label = `tf-n${c.n}-t${c.tier.taps}${c.tier.soft ? '-soft' : ''}-${c.type}-s${c.sun}d${c.dir}p${c.spot}q${c.point}${c.fadeAll ? '' : '-nofade'}`;
+		const label = `tf-t${c.tier.taps}${c.tier.soft ? '-soft' : ''}-${c.type}-s${c.sun}d${c.dir}p${c.spot}q${c.point}${c.fadeAll ? '' : '-nofade'}`;
 		validateFragment(label, glsl);
 	}
 
 	// 2. Совместимость с туманом + дизером + terrain detail (цепочка патчей)
-	if (TF.setSunCascadeCount !== undefined) TF.setSunCascadeCount(2);
 	{
 		const material = new THREE.MeshStandardMaterial({ fog: true });
 		const fog = new TF.FogManager({});
