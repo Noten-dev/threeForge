@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Box3, Vector3 } from 'three';
 import { createModel, getModelPreset, getModelPresets } from '../../threeForge.js';
-import { readCatalogModel, readCatalogRecipe, searchModelCatalog } from './model-catalog-data.mjs';
+import { createCatalogVariant, readCatalogModel, readCatalogRecipe, searchModelCatalog } from './model-catalog-data.mjs';
 
 function run(tool, ...args) {
 	return JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL(`./${tool}.mjs`, import.meta.url)), ...args], { encoding: 'utf8' }));
@@ -128,4 +128,28 @@ test('каталог не подбирает версию автоматичес
 		['missing@1', /Нет записи каталога component:panel@1/], ['floating@1', /точная ссылка/],
 		['component:a@1', /a@1 → b@1 → a@1/], ['mutable@1', /не может зависеть от preset/], ['../panel@2', /точная ссылка/]
 	]) await assert.rejects(readCatalogRecipe(ref, root), error);
+});
+
+test('ошибки правок и занятые файлы не меняют каталог', async t => {
+	const { root, save } = await fixture(t);
+	await save('component', 'panel@1', { type: 'box' });
+	await save('model', 'source@1', { parts: [{ id: 'panel', use: 'panel' }] }, { dependencies: { panel: 'panel@1' } });
+	await save('model', 'beacon@1', undefined, { gltf: { file: 'beacon.glb' } });
+	const directory = join(root, 'models');
+	const original = await readFile(join(directory, 'source@1.json'), 'utf8');
+	const preview = join(directory, 'occupied@1.png');
+	await writeFile(preview, 'existing preview');
+	for (const [source, target, patch, error] of [
+		['source@1', 'variant@1', { overrides: { 'unknown/part': { position: [1, 0, 0] } } }, /unknown\/part/],
+		['source@1', 'variant@1', { dependencies: { panel: 'panel@2' } }, /Нет записи каталога component:panel@2/],
+		['source@1', 'variant@1', { dependencies: { panel: 'panel' } }, /точная ссылка/],
+		['source@1', 'variant@1', { dependencies: { unknown: 'panel@1' } }, /Нет псевдонима/],
+		['source@1', 'source@1', {}, /уже существует/],
+		['source@1', 'occupied@1', {}, /уже существует/],
+		['source@1', '../variant@1', {}, /точная ссылка/],
+		['beacon@1', 'variant@1', {}, /только для JSON-рецептов/]
+	]) await assert.rejects(createCatalogVariant(source, target, patch, root), error);
+	assert.deepEqual((await readdir(directory)).sort(), ['beacon@1.json', 'occupied@1.png', 'source@1.json']);
+	assert.equal(await readFile(join(directory, 'source@1.json'), 'utf8'), original);
+	assert.equal(await readFile(preview, 'utf8'), 'existing preview');
 });

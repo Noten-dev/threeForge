@@ -381,6 +381,40 @@ npm run --silent model:catalog -- export rover-wide@1 > variant.json
 запустите `model:preview -- --catalog …` и положите `iso.png` рядом с JSON
 под именем записи.
 
+### Создание варианта из каталога
+
+`model:catalog variant` берёт точную версию JSON-модели, применяет файл правок
+и создаёт новую запись и её `iso`-превью. Готовые модели glTF/GLB не поддерживаются.
+Например, сохраните в `rover-trail.json`:
+
+```json
+{
+  "title": "Ровер для бездорожья",
+  "dependencies": { "axle": "rover-axle@2" },
+  "overrides": {
+    "axle/wheel": { "position": [1.05, 0, 0] },
+    "axle/shaft": { "geometry": { "height": 2.1 } }
+  }
+}
+```
+
+```sh
+npm run model:catalog -- variant rover@1 rover-trail@1 rover-trail.json
+npm run model:inspect -- --unmerged --catalog rover-trail@1
+npm run model:preview -- --catalog rover-trail@1 --out /tmp/rover-trail
+```
+
+`dependencies` заменяет только объявленные в исходной модели псевдонимы
+компонентов и требует точных версий. Здесь `rover-axle@2` сама фиксирует
+`rover-wheel@2`. `overrides` дополняет исходные правки по путям ID: указанные
+поля заменяются, а параметры `geometry` дополняются по ключам. Можно также
+указать `title`, `description` и `tags`; по умолчанию заголовок берётся из
+новой ссылки, описание и теги — из исходника.
+
+Команда проверяет зависимости, пути и рецепт и рендерит PNG в Chromium
+Playwright до публикации. Исходная версия не меняется. Если JSON или PNG
+варианта уже существует, команда отказывается его перезаписывать.
+
 ### Готовые модели glTF/GLB
 
 ```sh

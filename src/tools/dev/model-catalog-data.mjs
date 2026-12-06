@@ -1,7 +1,7 @@
-import { readFile, readdir } from 'node:fs/promises';
+import { link, lstat, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createModelSchema } from '../../threeForge.js';
+import { createModelSchema, validateModelRecipe } from '../../threeForge.js';
 
 const defaultRoot = fileURLToPath(new URL('../../../catalog/', import.meta.url));
 const refPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9][0-9]*$/;
@@ -9,6 +9,13 @@ const namespace = 'catalog:';
 const { depth } = createModelSchema().limits;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasText = value => typeof value === 'string' && value.trim() !== '';
+
+function checkMetadata(entry, label) {
+	if (!isRecord(entry) || !hasText(entry.title) || !hasText(entry.description)
+		|| !Array.isArray(entry.tags) || !entry.tags.every(hasText)) {
+		throw new Error(`${label}: требуются title, description и tags`);
+	}
+}
 
 function gltfInput(ref, { file, scene }) {
 	return { kind: 'gltf', url: `/catalog/models/${ref}/${file}`, scene };
@@ -30,10 +37,7 @@ async function readEntry(root, kind, ref) {
 		if (error.code === 'ENOENT') throw new Error(`Нет записи каталога ${label}`);
 		throw new Error(`${label}: ${error.message}`);
 	}
-	if (!isRecord(entry) || !hasText(entry.title) || !hasText(entry.description)
-		|| !Array.isArray(entry.tags) || !entry.tags.every(hasText)) {
-		throw new Error(`${label}: требуются title, description и tags`);
-	}
+	checkMetadata(entry, label);
 	if (Object.hasOwn(entry, 'gltf')) {
 		if (kind !== 'model' || ['recipe', 'dependencies', 'materials'].some(key => Object.hasOwn(entry, key))) {
 			throw new Error(`${label}: gltf допустим только у модели и несовместим с recipe, dependencies и materials`);
@@ -90,6 +94,81 @@ export async function readCatalogRecipe(target, root = defaultRoot) {
 	const input = await readCatalogModel(target, root);
 	if (input.kind !== 'recipe') throw new Error(`${target}: export доступен только для JSON-рецептов; путь к файлу glTF указан в search`);
 	return input.recipe;
+}
+
+export async function createCatalogVariant(source, target, patch, root = defaultRoot) {
+	const entry = await readEntry(root, 'model', source);
+	if (entry.gltf) throw new Error(`${source}: variant доступен только для JSON-рецептов`);
+	checkRef(target);
+	if (!isRecord(patch)) throw new Error('Правки варианта должны быть объектом');
+	for (const key of Object.keys(patch)) {
+		if (!['title', 'description', 'tags', 'dependencies', 'overrides'].includes(key)) {
+			throw new Error(`Неизвестное поле правок варианта: ${key}`);
+		}
+	}
+	entry.title = Object.hasOwn(patch, 'title') ? patch.title : target;
+	if (Object.hasOwn(patch, 'description')) entry.description = patch.description;
+	if (Object.hasOwn(patch, 'tags')) entry.tags = patch.tags;
+	checkMetadata(entry, target);
+	if (Object.hasOwn(patch, 'dependencies')) {
+		if (!isRecord(patch.dependencies)) throw new Error('dependencies должен быть объектом');
+		for (const [alias, ref] of Object.entries(patch.dependencies)) {
+			if (!Object.hasOwn(entry.dependencies ?? {}, alias)) throw new Error(`Нет псевдонима зависимости ${JSON.stringify(alias)} в ${source}`);
+			entry.dependencies[alias] = checkRef(ref);
+		}
+	}
+	if (Object.hasOwn(patch, 'overrides')) {
+		if (!isRecord(patch.overrides)) throw new Error('overrides должен быть объектом');
+		const previous = entry.recipe.overrides ?? {};
+		entry.recipe.overrides = {
+			...previous,
+			...Object.fromEntries(Object.entries(patch.overrides).map(([path, change]) => {
+				if (!isRecord(change)) throw new Error(`overrides[${JSON.stringify(path)}] должен быть объектом`);
+				const prior = Object.hasOwn(previous, path) ? previous[path] : undefined;
+				const update = { ...prior, ...change };
+				if (isRecord(prior?.geometry) && isRecord(change.geometry)) {
+					update.geometry = { ...prior.geometry, ...change.geometry };
+				}
+				return [path, update];
+			}))
+		};
+	}
+	entry.recipe.name = target.split('@')[0];
+
+	const directory = join(root, 'models');
+	const manifest = join(directory, target + '.json');
+	const preview = join(directory, target + '.png');
+	for (const path of [manifest, preview]) {
+		try { await lstat(path); }
+		catch (error) {
+			if (error.code === 'ENOENT') continue;
+			throw error;
+		}
+		throw new Error(`${target}: файл варианта уже существует: ${path}`);
+	}
+	// Разворачивание меняет рецепт: на диск идут исходные псевдонимы и точные ссылки.
+	const json = JSON.stringify(entry, null, 2) + '\n';
+	const recipe = await expandCatalogRecipe(target, root, entry);
+	const check = validateModelRecipe(recipe);
+	if (!check.ok) throw new Error(check.errors.join('; '));
+	const { renderModelImages } = await import('./model-preview-images.mjs');
+	const [[, png]] = await renderModelImages({ kind: 'recipe', recipe }, ['iso']);
+
+	const staging = await mkdtemp(join(directory, '.variant-'));
+	try {
+		const stagedManifest = join(staging, 'model.json');
+		const stagedPreview = join(staging, 'iso.png');
+		await writeFile(stagedManifest, json);
+		await writeFile(stagedPreview, Buffer.from(png, 'base64'));
+		// JSON делает запись видимой для search. Публикуем его последним, без перезаписи.
+		await link(stagedPreview, preview);
+		try { await link(stagedManifest, manifest); }
+		catch (error) {
+			await unlink(preview);
+			throw error;
+		}
+	} finally { await rm(staging, { recursive: true, force: true }); }
+	return { ref: target, manifest, preview };
 }
 
 async function expandCatalogRecipe(target, root, entry) {

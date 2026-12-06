@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { validateModelRecipe } from '../../threeForge.js';
 import { readModelInput } from './model-input.mjs';
-import { withModelPage } from './model-browser.mjs';
+import { renderModelImages } from './model-preview-images.mjs';
 
 const usage = 'npm run model:preview -- (recipe.json | --preset rover | --catalog id@версия) --out directory';
 try {
@@ -15,27 +15,7 @@ try {
 		if (!check.ok) throw new Error(check.errors.join('; '));
 	}
 	const out = resolve(outArg);
-	const files = await withModelPage(input, page => page.evaluate(async data => {
-		const { createModelPreview } = await import('/src/tools/dev/model-preview-render.js');
-		let model, dispose;
-		if (data.kind === 'gltf') {
-			const { openGLTFModel } = await import('/src/tools/dev/model-scene.js');
-			({ scene: model, dispose } = await openGLTFModel(data));
-		} else {
-			const { createModel } = await import('/src/threeForge.js');
-			model = createModel(data.recipe);
-			dispose = () => model.dispose();
-		}
-		const preview = createModelPreview(model, dispose);
-		try {
-			return preview.views.map(view => {
-				const png = preview.draw(view);
-				if (!png.startsWith('data:image/png;base64,')) throw new Error(`Не удалось получить PNG (${view})`);
-				return [view, png.slice('data:image/png;base64,'.length)];
-			});
-		}
-		finally { preview.dispose(); }
-	}, input), { webgl: true });
+	const files = await renderModelImages(input);
 	await mkdir(out, { recursive: true });
 	const images = {};
 	for (const [view, png] of files) {

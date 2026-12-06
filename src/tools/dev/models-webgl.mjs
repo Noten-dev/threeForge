@@ -1,12 +1,16 @@
 /** Реальный рендер моделей и интеграция с галереей Showcase. */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright-core';
 import { createDevServer } from './serve.mjs';
+import { createModel } from '../../threeForge.js';
+import { createCatalogVariant, readCatalogRecipe, searchModelCatalog } from './model-catalog-data.mjs';
+import { describeModel } from './model-scene.js';
 
 const out = process.env.MODELS_OUTPUT || '/tmp/threeforge-models';
 await mkdir(out, { recursive: true });
@@ -17,6 +21,48 @@ const catalogTool = async (tool, ...args) => {
 	]);
 	return JSON.parse(stdout);
 };
+
+async function verifyCatalogVariant() {
+	const root = await mkdtemp(join(tmpdir(), 'threeforge-variant-webgl-'));
+	try {
+		const catalog = new URL('../../../catalog/', import.meta.url);
+		await mkdir(join(root, 'models'));
+		await mkdir(join(root, 'components'));
+		for (const ref of ['rover-axle@1', 'rover-axle@2', 'rover-wheel@1', 'rover-wheel@2']) {
+			const path = `components/${ref}.json`;
+			await cp(new URL(path, catalog), join(root, path));
+		}
+		const source = join(root, 'models/rover@1.json');
+		const entry = JSON.parse(await readFile(new URL('models/rover@1.json', catalog), 'utf8'));
+		entry.recipe.overrides = { 'axle/shaft': { geometry: { radius: 0.09 } } };
+		const original = JSON.stringify(entry);
+		await writeFile(source, original);
+		const patch = {
+			title: 'Ровер для бездорожья',
+			dependencies: { axle: 'rover-axle@2' },
+			overrides: { 'axle/wheel': { position: [1.05, 0, 0] }, 'axle/shaft': { geometry: { height: 2.1 } } }
+		};
+		const { manifest, preview } = await createCatalogVariant('rover@1', 'rover-trail@1', patch, root);
+		assert.equal(await readFile(source, 'utf8'), original);
+		const published = JSON.parse(await readFile(manifest, 'utf8'));
+		assert.deepEqual(published.dependencies, { axle: 'rover-axle@2' });
+		assert.deepEqual(published.recipe.overrides['axle/shaft'].geometry, { radius: 0.09, height: 2.1 });
+		assert.deepEqual((await searchModelCatalog('бездорожья', root)).map(({ ref }) => ref), ['rover-trail@1']);
+		const report = async ref => {
+			const model = createModel(await readCatalogRecipe(ref, root));
+			try { return describeModel(model); }
+			finally { model.dispose(); }
+		};
+		const before = await report('rover@1'), after = await report('rover-trail@1');
+		const tire = ({ tree }) => tree.children.find(node => node.recipePath === 'axle')
+			.children.find(node => node.recipePath === 'axle/wheel')
+			.children.find(node => node.recipePath === 'axle/wheel/tire');
+		assert.ok(after.bounds.size[0] > before.bounds.size[0]);
+		assert.notEqual(tire(before).triangles, tire(after).triangles);
+		return 'data:image/png;base64,' + await readFile(preview, 'base64');
+	} finally { await rm(root, { recursive: true, force: true }); }
+}
+
 const server = createDevServer();
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
 let browser;
@@ -152,8 +198,9 @@ try {
 	assert.deepEqual(inspection.animations.map(({ name }) => name), ['Signal']);
 	const catalogImages = await Promise.all(Object.entries(catalogPreview.images).map(async ([view, file]) =>
 		[view, 'data:image/png;base64,' + await readFile(file, 'base64')]));
+	const variantImage = await verifyCatalogVariant();
 	await page.goto(origin + '/models-test.html');
-	const previews = await page.evaluate(async importedImages => {
+	const previews = await page.evaluate(async ({ importedImages, variantImage }) => {
 		const { createModelPreview } = await import('/src/tools/dev/model-preview-render.js');
 		const { createModel } = await import('/src/threeForge.js');
 		const model = createModel({ position: [120, -40, 30], geometry: { width: 1, height: 24, depth: 2 } });
@@ -181,10 +228,10 @@ try {
 		} finally { preview.dispose(); }
 		const imported = {};
 		for (const [view, image] of importedImages) imported[view] = await measure(image);
-		return { recipe, imported };
-	}, catalogImages);
-	for (const views of Object.values(previews)) {
-		assert.deepEqual(Object.keys(views), ['iso', 'front', 'side', 'top']);
+		return { recipe, imported, variant: { iso: await measure(variantImage) } };
+	}, { importedImages: catalogImages, variantImage });
+	for (const [kind, views] of Object.entries(previews)) {
+		assert.deepEqual(Object.keys(views), kind === 'variant' ? ['iso'] : ['iso', 'front', 'side', 'top']);
 		for (const { size, minX, minY, maxX, maxY } of Object.values(views)) {
 			assert.deepEqual(size, [768, 768]);
 			assert.ok(minX > 20 && minY > 20 && maxX < 747 && maxY < 747, JSON.stringify(views));
