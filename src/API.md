@@ -114,6 +114,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 3: продвинутый рендеринг** (33): `TF_FS_VERT`, `TF_AO_FRAG`, `TF_AO_BLUR_FRAG`, `TF_COMPOSITE_FRAG`, `TF_DEBUG_FRAG`, `TF_FXAA_FRAG`, `TF_NORMAL_VERT`, `TF_NORMAL_FRAG`, `PostPipeline`, `TF_VELOCITY_VERT`, `TF_VELOCITY_FRAG`, `TF_TAA_RESOLVE_FRAG`, `TF_TAA_BLIT_FRAG`, `TF_VELOCITY_LAYER`, `tfHalton`, `TF_RAYS_BRIGHT_FRAG`, `TF_RAYS_BLUR_FRAG`, `TF_FINAL_FRAG`, `TF_BLOOM_BRIGHT_FRAG`, `TF_BLOOM_BLUR_FRAG`, `TF_DITHER_PARS_GLSL`, `TF_DITHER_MAIN_GLSL`, `installDitherLODPatch`, `LODGroup`, `computeWorldSphere`, `CullBVH`, `SceneCuller`, `OcclusionCuller`, `MeshBVH`, `raycastMesh`, `StaticBatcher`, `buildTerrainWorkerSource`, `TerrainStreamer`
 - **часть 4: игровой террейн** (37): `TERRAIN_TEXTURE_KINDS`, `TF_TERRAIN_TEX_STYLE`, `createTerrainTexture`, `createTerrainNormalMap`, `createTerrainTextureSet`, `createTerrainSplatmap`, `tfNormalMapFromHeight`, `TF_TERRAIN_DETAIL_GLSL`, `TF_TERRAIN_DETAIL_VERT`, `TF_TERRAIN_SPLAT_GLSL`, `TF_TERRAIN_DETAIL_COLOR`, `TF_TERRAIN_DETAIL_ROUGH`, `TF_TERRAIN_DETAIL_NORMAL`, `createTerrainDetailUniforms`, `installTerrainDetailPatch`, `createTerrainMaterial`, `TF_SWAY_TIME`, `TF_SWAY_GLSL`, `TF_SWAY_VERT`, `installSwayPatch`, `createTreeGeometry`, `createRockGeometry`, `createBushGeometry`, `createGrassGeometry`, `createDetailMaterial`, `TF_DETAIL_DEFAULTS`, `TF_DETAIL_TYPES`, `TerrainDetailManager`, `TF_WATER_WAVES_GLSL`, `TF_WATER_REFLECTION_GLSL`, `TF_WATER_VERT`, `TF_WATER_FRAG`, `TF_WATER_DEFAULT_WAVES`, `createShoreHeightTexture`, `WaterSurface`, `PlanarReflection`, `createTerrainSystem`
 - **часть 5: небо** (11): `TF_SKY_VERT`, `TF_SKY_FRAG`, `TF_ATMOSPHERE_GLSL`, `SkyDome`, `TF_CLOUD_WRAP`, `TF_CLOUD_VERT`, `TF_CLOUD_FRAG`, `TF_CLOUD_DENSITY_GLSL`, `CloudLayer`, `createSkySystem`, `SKY_LOOK_PRESETS`
+- **освещение окружением** (1): `createEnvironmentLighting`
 
 ## Часть 1: ядро
 
@@ -2626,6 +2627,49 @@ setCloudCoverage, getState, dispose}.
 |---|---|
 | `getState()` | Возвращает {look, transition, sky, clouds, cloudLayers}; transition — прогресс 0..1. |
 | `dispose()` | Снимает tick, prepass-исключения и связи fog/weather/cycle/water; освобождает созданные купол/облака. |
+
+### createEnvironmentLighting
+
+Подключает PMREM/IBL к PBR-материалам сцены (`MeshStandardMaterial`, `MeshPhysicalMaterial`),
+не меняя видимый фон, светильники и тени. Без вызова рендер не меняется.
+
+| Опция | По умолчанию | Описание |
+|---|---|---|
+| `scene`, `renderer` | `engine.scene`, `engine.renderer` | `THREE.Scene` и `THREE.WebGLRenderer`. |
+| `texture` или `sky` | — | Ровно один источник: загруженная HDR/LDR-панорама с `EquirectangularReflectionMapping` или `CubeTexture`; либо `SkyDome`, например `skySystem.sky`. |
+| `intensity` | `1` | Множитель `scene.environmentIntensity`. Не применяется к материалам с собственным `envMap`. |
+| `size` | `128` | Размер грани захвата неба: степень двойки (округляется вниз), 16–1024. Для текстур разрешение выбирает three.js. |
+| `updateInterval` | `0` | Секунды между захватами неба. `0` — один захват при создании, затем только `refresh()`. Панорамы автоматически не пересчитываются. |
+| `engine`, `priority` | `null`, `10` | При положительном интервале Engine обновляет PMREM после неба; без Engine вызывайте `update(dt)` сами. |
+
+```js
+const ibl = createEnvironmentLighting({
+  engine, sky: skySystem.sky, intensity: 0.35, updateInterval: 2,
+});
+// При ручном переключении времени суток: skySystem.setTime(19); ibl.refresh();
+// При выгрузке: ibl.dispose(); skySystem.dispose();
+```
+
+Захватывается только купол: палитра, закат и ореолы, без облаков, локального
+тумана, молний, анимации звёзд и солнечного диска. Положение игровой камеры
+не влияет на захват. Для статической сцены не задавайте период: захват и
+фильтрация выполняются синхронно.
+
+IBL складывается с `AmbientLight` и `HemisphereLight`. Если они уже имитируют
+свет неба, уменьшите их интенсивность или `intensity` IBL. Материальный `aoMap`
+в three.js гасит непрямой свет, включая IBL. Экранный AO в `PostPipeline`
+приближённо ослабляет долю итогового света; режим оценки по `lights` не
+измеряет IBL. При необходимости задайте долю вручную:
+`post.setAO({ lights: false, ambientShare: 0.65 })` (пример настройки, не универсальное значение).
+
+| Сигнатура | Описание |
+|---|---|
+| `refresh()` | Пересчитывает PMREM сейчас, освобождает старый render target и перезапускает интервал. |
+| `update(dt)` | При включённом периоде обновляет небо не чаще одного раза за вызов. |
+| `dispose()` | Снимает тик и освобождает PMREM. Восстанавливает прежнее окружение, только если его не заменил вызывающий код. Не освобождает переданные текстуру или купол. |
+
+На сцену — один контроллер. Чтобы заменить источник, вызовите `dispose()` и
+создайте контроллер заново. Освобождайте контроллер до купола и рендера.
 
 ### Художественная атмосфера по референсам (опорные настройки)
 

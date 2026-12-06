@@ -69,6 +69,7 @@ export function featureFor(name) {
 	if (/^(Terrain|createTerrain|buildTerrain|tfNormalMap|installTerrain|createDetail|installSway|TF_TERRAIN|TERRAIN_|TF_DETAIL|TF_SWAY|createPRNG|SimplexNoise|fbm|SIMPLEX)/.test(name)) return 'terrain';
 	if (/^(FogManager|installFog|FOG_|TF_FOG|Particle|Weather|createParticle|WEATHER_|defaultFog|TFInstanced|TF_TILE|TF_PARTICLES|TF_PSTRIDE|TF_P_|TF_QUALITY)/.test(name)) return 'weather';
 	if (/^(PostPipeline|tfHalton|TF_FS_|TF_AO_|TF_COMPOSITE|TF_DEBUG|TF_FXAA|TF_NORMAL|TF_VELOCITY|TF_TAA|TF_RAYS|TF_FINAL|TF_BLOOM)/.test(name)) return 'render';
+	if (name === 'createEnvironmentLighting') return 'lighting';
 	if (/^(Sun|PointLight|DirectionalLight|SpotLight|LightManager|EmissiveManager|createLight|createEmissive|installEmissive|applyEmissive|EMISSIVE_|LIGHT_|tfFlicker|SUN_|getSun|setSun|getShadow|setShadow|applyShadow|SHADOW_|installSun|TF_SUN|TF_SHADOW|TF_EMISSIVE|tfAdd|tfRecord|tfChain|cloneMaterial)/.test(name)) return 'lighting';
 	throw new Error('Нет группы API: ' + name);
 }

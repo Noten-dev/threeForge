@@ -162,6 +162,10 @@ try {
 		texture.dispose();
 		return { checks, failures };
 	});
+	const environment = await page.evaluate(async () => {
+		const { runEnvironmentRegressions } = await import('/src/tools/dev/environment-webgl-fixture.js');
+		return runEnvironmentRegressions(window.__lighting.renderer);
+	});
 	const { images, ...shadows } = await page.evaluate(async () => {
 		const { runShadowRegressions } = await import('/src/tools/dev/shadow-webgl-fixture.js');
 		return runShadowRegressions(window.__lighting.renderer);
@@ -170,12 +174,13 @@ try {
 		await writeFile(path.join(out, `${name}.png`), Buffer.from(data.slice('data:image/png;base64,'.length), 'base64'));
 	}
 	await writeFile(path.join(out, 'report.json'), JSON.stringify({ browser: browser.version(), three: 'r186',
-		warmupFrames: 5, snapshots, ...results, shadows, errors }, null, 2));
-	console.log(`WebGL lighting: ${results.checks} post, ${shadows.checks} shadow checks; ` +
-		`${results.failures.length + shadows.failures.length} failures; ${out}`);
+		warmupFrames: 5, snapshots, ...results, shadows, environment, errors }, null, 2));
+	console.log(`WebGL lighting: ${results.checks} post, ${shadows.checks} shadow, ${environment.checks} IBL checks; ` +
+		`${results.failures.length + shadows.failures.length + environment.failures.length} failures; ${out}`);
 	assert.deepEqual(errors, [], 'Ошибки WebGL/страницы');
 	assert.deepEqual(results.failures, [], 'Несовпадение прямого рендера и постобработки');
 	assert.deepEqual(shadows.failures, [], 'Регрессии слотов света и каскадных теней');
+	assert.deepEqual(environment.failures, [], 'Регрессии освещения окружением');
 } finally {
 	if (browser) await browser.close();
 	await new Promise(resolve => server.close(resolve));

@@ -122,6 +122,7 @@ engine.start();
 - `PhysicsWorld` не имеет `update`; передача его напрямую в `addSystem` не запустит физику.
 - Фасады уже регистрируют свои подсистемы. Не добавляйте их второй раз.
 - `PostPipeline.attach(engine)` подключает постобработку, `ViewModel.attach(engine)` — проход вьюмодели. Порядок вызовов не важен.
+- Для IBL вызовите `TF.createEnvironmentLighting({ engine, sky: sky.sky, intensity: 0.35, updateInterval: 2 })` либо передайте загруженную `texture` вместо неба. Без интервала обновляйте через `refresh()` после смены атмосферы. Освободите IBL раньше источника и рендера. Свет складывается с ambient/hemi; [как настроить AO](API.md#createenvironmentlighting).
 - `ParticleManager` обслуживает и fixedUpdate, и update. Не тикайте управляемые поля повторно.
 - `InputManager.endFrame()` — после всех потребителей `pressed/released`.
 - Куллеры запускайте после изменения камеры; motion vectors требуют `post.trackObject(mesh)`.

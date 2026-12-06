@@ -107,7 +107,7 @@ const exports = ast.body.filter(n => n.type === 'ExportNamedDeclaration').flatMa
 		}
 	}
 	// Фасады возвращают объект system: его методы также публичный контракт.
-	if (name === 'createTerrainSystem' || name === 'createSkySystem') {
+	if (name === 'createTerrainSystem' || name === 'createSkySystem' || name === 'createEnvironmentLighting') {
 		walk(node.body, (n) => {
 			if (n.type !== 'VariableDeclarator' || n.id.name !== 'system' || n.init?.type !== 'ObjectExpression') return;
 			walk(n.init, p => {

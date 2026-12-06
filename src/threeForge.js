@@ -19364,6 +19364,121 @@ function createSkySystem(options = {}) {
 	return system;
 }
 
+const tfEnvironmentOwners = new WeakSet();
+
+/**
+ * Опциональный PMREM для PBR-материалов: готовая панорама/cubemap или SkyDome.
+ * @param {object} options
+ * @param {THREE.WebGLRenderer} [options.renderer=options.engine.renderer]
+ * @param {THREE.Scene} [options.scene=options.engine.scene]
+ * @param {THREE.Texture} [options.texture] Загруженная equirectangular-текстура или cubemap.
+ * @param {SkyDome} [options.sky] Альтернатива texture, например createSkySystem(...).sky.
+ * @param {number} [options.intensity=1] Множитель scene.environmentIntensity.
+ * @param {number} [options.size=128] Размер грани при захвате неба.
+ * @param {number} [options.updateInterval=0] Период захвата неба в секундах; 0 — только refresh().
+ * @param {Engine} [options.engine] Регистрирует периодическое обновление.
+ * @param {number} [options.priority=10] После обновления SunCycle и SkyDome.
+ */
+function createEnvironmentLighting(options = {}) {
+	const { engine = null, scene = engine?.scene, renderer = engine?.renderer,
+		texture = null, sky = null, priority = 10 } = options;
+	if (!scene?.isScene || !renderer?.isWebGLRenderer) {
+		throw new TypeError('createEnvironmentLighting: передайте Scene и WebGLRenderer');
+	}
+	if ((texture === null) === (sky === null) || (sky !== null && !(sky instanceof SkyDome))) {
+		throw new TypeError('createEnvironmentLighting: передайте одну texture или SkyDome');
+	}
+	const cube = texture?.mapping === THREE.CubeReflectionMapping || texture?.mapping === THREE.CubeRefractionMapping;
+	if (texture !== null && (!texture.isTexture || (!cube &&
+		texture.mapping !== THREE.EquirectangularReflectionMapping &&
+		texture.mapping !== THREE.EquirectangularRefractionMapping))) {
+		throw new TypeError('createEnvironmentLighting: texture должна быть equirectangular или cubemap');
+	}
+	if (tfEnvironmentOwners.has(scene)) throw new Error('createEnvironmentLighting: сцена уже управляет окружением');
+
+	const previousEnvironment = scene.environment, previousIntensity = scene.environmentIntensity;
+	const intensity = tfSkyNumber(options.intensity, 1, 0);
+	const interval = sky === null ? 0 : tfSkyNumber(options.updateInterval, 0, 0);
+	const captureOptions = { size: tfSkyNumber(options.size, 128, 16, 1024) };
+	const pmrem = new THREE.PMREMGenerator(renderer);
+	let captureScene = null, material = null, target = null, elapsed = 0, disposed = false;
+	let captureOverrides = null;
+	if (sky !== null) {
+		captureScene = new THREE.Scene();
+		captureScene.background = new Color(0);
+		// Локальный туман, молнии и прямой солнечный диск не входят в дальнее освещение.
+		captureOverrides = { uSunParams: { value: new Vector4() }, uTime: { value: 0 },
+			uSkyFogAmt: { value: 0 }, uHorizonVeil: { value: 0 }, uFlash: { value: 0 } };
+		material = new ShaderMaterial({
+			vertexShader: TF_SKY_VERT, side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false
+		});
+		const dome = new Mesh(sky.geometry, material);
+		dome.scale.setScalar(1 / sky.radius);
+		dome.renderOrder = 1;
+		captureScene.add(dome);
+	}
+
+	const system = {
+		name: 'tfEnvironmentLighting',
+		/** Пересчитать PMREM сейчас; перезапускает интервал автоматического обновления. */
+		refresh() {
+			if (disposed || (target !== null && scene.environment !== target.texture)) return this;
+			let next;
+			if (sky !== null) {
+				const source = sky.material;
+				if (material.fragmentShader !== source.fragmentShader) {
+					material.fragmentShader = source.fragmentShader;
+					material.defines = source.defines;
+					material.needsUpdate = true;
+				}
+				captureOverrides.uSunParams.value.copy(source.uniforms.uSunParams.value).w = 0;
+				Object.assign(material.uniforms, source.uniforms, captureOverrides);
+				next = pmrem.fromScene(captureScene, 0, 0.1, 2, captureOptions);
+			} else {
+				next = cube ? pmrem.fromCubemap(texture) : pmrem.fromEquirectangular(texture);
+			}
+			const old = target;
+			target = next;
+			scene.environment = next.texture;
+			if (old === null) scene.environmentIntensity = intensity;
+			else old.dispose();
+			elapsed = 0;
+			return this;
+		},
+		/** Ручной тик без Engine: dt в секундах. */
+		update(dt) {
+			if (!disposed && interval > 0 && scene.environment === target?.texture && dt > 0 && Number.isFinite(dt)) {
+				elapsed += dt;
+				if (elapsed >= interval) this.refresh();
+			}
+			return this;
+		},
+		/** Снять систему, восстановить прежнее окружение и освободить только собственные ресурсы. */
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			if (engine !== null && interval > 0) engine.removeSystem(this);
+			if (target !== null && scene.environment === target.texture) {
+				scene.environment = previousEnvironment;
+				if (scene.environmentIntensity === intensity) scene.environmentIntensity = previousIntensity;
+			}
+			tfEnvironmentOwners.delete(scene);
+			target?.dispose();
+			material?.dispose();
+			pmrem.dispose();
+		}
+	};
+	tfEnvironmentOwners.add(scene);
+	try {
+		system.refresh();
+		if (engine !== null && interval > 0) engine.addSystem(system, priority);
+	} catch (error) {
+		system.dispose();
+		throw error;
+	}
+	return system;
+}
+
 export {
 	Engine, InstancedBatcher, CullGroup,
 	SunLight, SunLightShadow, PointLight, SunCycle,
@@ -19424,5 +19539,5 @@ export {
 	createTerrainSystem,
 	TF_SKY_VERT, TF_SKY_FRAG, TF_ATMOSPHERE_GLSL, SkyDome,
 	TF_CLOUD_WRAP, TF_CLOUD_VERT, TF_CLOUD_FRAG, TF_CLOUD_DENSITY_GLSL, CloudLayer,
-	createSkySystem, SKY_LOOK_PRESETS
+	createSkySystem, SKY_LOOK_PRESETS, createEnvironmentLighting
 };

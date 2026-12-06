@@ -3,7 +3,7 @@
   "engineVersion": "3.0.0",
   "engine": "src/threeForge.js",
   "three": "0.186.0",
-  "sourceSha256": "14f650c11c4449ff5ca793a1e30a84843794ef4a4dc391d369532ef4901dec34",
+  "sourceSha256": "3e84f1bcf9f90e94370331acc7737193c2c47887d00556720c6abe35653c5fac",
   "conventions": {
     "time": "seconds",
     "angles": "radians unless explicitly documented otherwise",
@@ -10416,6 +10416,61 @@
       "coverage": "supporting-api",
       "methods": [],
       "keys": []
+    },
+    {
+      "name": "createEnvironmentLighting",
+      "kind": "function",
+      "feature": "lighting",
+      "purpose": "Подключает PMREM/IBL к PBR-материалам сцены (`MeshStandardMaterial`, `MeshPhysicalMaterial`),\nне меняя видимый фон, светильники и тени. Без вызова рендер не меняется.",
+      "source": {
+        "file": "src/threeForge.js",
+        "line": 19382
+      },
+      "jsdoc": "Опциональный PMREM для PBR-материалов: готовая панорама/cubemap или SkyDome.\n@param {object} options\n@param {THREE.WebGLRenderer} [options.renderer=options.engine.renderer]\n@param {THREE.Scene} [options.scene=options.engine.scene]\n@param {THREE.Texture} [options.texture] Загруженная equirectangular-текстура или cubemap.\n@param {SkyDome} [options.sky] Альтернатива texture, например createSkySystem(...).sky.\n@param {number} [options.intensity=1] Множитель scene.environmentIntensity.\n@param {number} [options.size=128] Размер грани при захвате неба.\n@param {number} [options.updateInterval=0] Период захвата неба в секундах; 0 — только refresh().\n@param {Engine} [options.engine] Регистрирует периодическое обновление.\n@param {number} [options.priority=10] После обновления SunCycle и SkyDome.",
+      "reference": "Подключает PMREM/IBL к PBR-материалам сцены (`MeshStandardMaterial`, `MeshPhysicalMaterial`),\nне меняя видимый фон, светильники и тени. Без вызова рендер не меняется.\n\n| Опция | По умолчанию | Описание |\n|---|---|---|\n| `scene`, `renderer` | `engine.scene`, `engine.renderer` | `THREE.Scene` и `THREE.WebGLRenderer`. |\n| `texture` или `sky` | — | Ровно один источник: загруженная HDR/LDR-панорама с `EquirectangularReflectionMapping` или `CubeTexture`; либо `SkyDome`, например `skySystem.sky`. |\n| `intensity` | `1` | Множитель `scene.environmentIntensity`. Не применяется к материалам с собственным `envMap`. |\n| `size` | `128` | Размер грани захвата неба: степень двойки (округляется вниз), 16–1024. Для текстур разрешение выбирает three.js. |\n| `updateInterval` | `0` | Секунды между захватами неба. `0` — один захват при создании, затем только `refresh()`. Панорамы автоматически не пересчитываются. |\n| `engine`, `priority` | `null`, `10` | При положительном интервале Engine обновляет PMREM после неба; без Engine вызывайте `update(dt)` сами. |\n\n```js\nconst ibl = createEnvironmentLighting({\n  engine, sky: skySystem.sky, intensity: 0.35, updateInterval: 2,\n});\n// При ручном переключении времени суток: skySystem.setTime(19); ibl.refresh();\n// При выгрузке: ibl.dispose(); skySystem.dispose();\n```\n\nЗахватывается только купол: палитра, закат и ореолы, без облаков, локального\nтумана, молний, анимации звёзд и солнечного диска. Положение игровой камеры\nне влияет на захват. Для статической сцены не задавайте период: захват и\nфильтрация выполняются синхронно.\n\nIBL складывается с `AmbientLight` и `HemisphereLight`. Если они уже имитируют\nсвет неба, уменьшите их интенсивность или `intensity` IBL. Материальный `aoMap`\nв three.js гасит непрямой свет, включая IBL. Экранный AO в `PostPipeline`\nприближённо ослабляет долю итогового света; режим оценки по `lights` не\nизмеряет IBL. При необходимости задайте долю вручную:\n`post.setAO({ lights: false, ambientShare: 0.65 })` (пример настройки, не универсальное значение).\n\n| Сигнатура | Описание |\n|---|---|\n| `refresh()` | Пересчитывает PMREM сейчас, освобождает старый render target и перезапускает интервал. |\n| `update(dt)` | При включённом периоде обновляет небо не чаще одного раза за вызов. |\n| `dispose()` | Снимает тик и освобождает PMREM. Восстанавливает прежнее окружение, только если его не заменил вызывающий код. Не освобождает переданные текстуру или купол. |\n\nНа сцену — один контроллер. Чтобы заменить источник, вызовите `dispose()` и\nсоздайте контроллер заново. Освобождайте контроллер до купола и рендера.",
+      "example": null,
+      "coverage": "supporting-api",
+      "methods": [
+        {
+          "name": "refresh",
+          "signature": "refresh()",
+          "parameters": [],
+          "jsdoc": "Пересчитать PMREM сейчас; перезапускает интервал автоматического обновления.",
+          "line": 19424,
+          "description": "Пересчитывает PMREM сейчас, освобождает старый render target и перезапускает интервал."
+        },
+        {
+          "name": "update",
+          "signature": "update(dt)",
+          "parameters": [
+            {
+              "source": "dt",
+              "hasDefault": false,
+              "rest": false
+            }
+          ],
+          "jsdoc": "Ручной тик без Engine: dt в секундах.",
+          "line": 19449,
+          "description": "При включённом периоде обновляет небо не чаще одного раза за вызов."
+        },
+        {
+          "name": "dispose",
+          "signature": "dispose()",
+          "parameters": [],
+          "jsdoc": "Снять систему, восстановить прежнее окружение и освободить только собственные ресурсы.",
+          "line": 19457,
+          "description": "Снимает тик и освобождает PMREM. Восстанавливает прежнее окружение, только если его не заменил вызывающий код. Не освобождает переданные текстуру или купол."
+        }
+      ],
+      "signature": "createEnvironmentLighting(options = {})",
+      "parameters": [
+        {
+          "source": "options = {}",
+          "hasDefault": true,
+          "rest": false
+        }
+      ],
+      "line": 19382
     }
   ]
 }
