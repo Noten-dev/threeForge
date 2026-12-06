@@ -11,7 +11,7 @@
 2. Ядро — `Engine` (fixed-timestep цикл); всё остальное — опциональные системы, подключаемые через `engine.addSystem(system, priority)`.
 3. Контракт системы: `{ fixedUpdate?(h, engine), update?(dt, alpha, engine) }` — оба метода опциональны.
 4. Крупные сборки «одним вызовом»: `createTerrainSystem(...)` и `createSkySystem(...)` — фасады, которые сами связывают и регистрируют subsystems.
-5. `PostPipeline` подключается особым образом: `post.attach(engine)` (ставит `engine.renderOverride`).
+5. Постобработку подключает `post.attach(engine)`, вьюмодель — `vm.attach(engine)`. Порядок подключения не важен.
 6. `PhysicsWorld` — НЕ система: у него `step(dt)`, оборачивайте в `fixedUpdate`.
 
 ---
@@ -126,7 +126,7 @@ const post = new PostPipeline({ renderer, scene, camera, fog, quality: 'high' })
 post.setTAA({ enabled: true });
 post.setGodRays(true);
 post.setBloomEnabled(true);
-post.attach(engine); // sets engine.renderOverride
+post.attach(engine);
 
 // Террейн: чанки через Web Workers, материал с процедурными текстурами,
 // растительность/камни, вода. Все подобъекты настраиваются или отключаются (false).
@@ -576,7 +576,7 @@ const lid = chest.getObjectByName('lid'); // обычный Mesh, доступе
 | Тени «кипят»/мерцают при движении | CSM снапается на тексельную сетку автоматически; для `DirectionalLight.followCamera` не отключайте `snap`; поднимите `shadowMapSize` |
 | После `setSunCascadeCount` тени пропали/артефакты | Меняйте каскады ДО первого рендера (define шейдера глобальный); TF-материалы пересобираются сами, чужие — через `material.needsUpdate = true` |
 | Много точечных теней — просел FPS | `LightManager`: `shadowBudget` (грантов/кадр) + `shadowRate` (Гц); куб-карта = 6 граней, держите 1–2 теневых слота |
-| `PostPipeline` не рисует | Нужен `post.attach(engine)`; `renderer` обязателен в конструкторе; при своём цикле — `engine.renderOverride` |
+| `PostPipeline` не рисует | Для автоматического рендера вызовите `post.attach(engine)` и убедитесь, что `engine.renderOverride` равен `null`; в собственном цикле вызывайте `post.render()` |
 | TAA «мажет» движущиеся объекты | Динамику нужно регистрировать: `post.trackObject(mesh)` (motion vectors) |
 | Небо не видно / купол уезжает | Группа `createSkySystem` должна оставаться в начале координат — купол позиционируется мировой позицией камеры |
 | Звук молчит | `audio.unlock()` по пользовательскому жесту; pointer lock — тоже только по жесту |

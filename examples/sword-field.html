@@ -196,7 +196,7 @@ vm.add(fist, {
 	offset: { x: 0.3, y: -0.33, z: -0.62 },
 	rotation: { x: 0.18, y: -0.42, z: 0.12 }
 });
-vm.attach(engine); // строго после post.attach(engine)
+vm.attach(engine);
 engine.addSystem({ update: dt => vm.update(dt, ctl) }, 50);
 
 // ---------------------------------------------------------------- поле мечей

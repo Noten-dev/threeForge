@@ -95,7 +95,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 | `WeatherManager` | погода: осадки, ветер, молнии | `update(dt)` |
 | `ParticleManager` | частицы (GPU/CPU) | `fixedUpdate(h)` + `update(dt, alpha, engine)` |
 | `SceneCuller` / `OcclusionCuller` | отсечение невидимого | `update(dt)` |
-| `PostPipeline` | постобработка | `attach(engine)` — сама ставит `renderOverride` |
+| `PostPipeline` | постобработка | `attach(engine)` — подключает основной пайплайн |
 
 Фасады `createTerrainSystem` и `createSkySystem` связывают всё автоматически (см. их описания и QUICKSTART).
 
@@ -135,7 +135,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 | `renderer` | `null` | WebGLRenderer: цикл через renderer.setAnimationLoop + авто-рендер scene/camera (иначе rAF без рендера) |
 | `scene` | `null` | THREE.Scene для авто-рендера |
 | `camera` | `null` | камера для авто-рендера |
-| `renderOverride` | `null` | функция(engine, dt, alpha), ЗАМЕНЯЮЩАЯ прямой renderer.render (точка подключения PostPipeline/SSAO) |
+| `renderOverride` | `null` | функция `(engine, dt, alpha)`, заменяющая весь автоматический рендер кадра, включая PostPipeline и ViewModel |
 | `profile` | `false` | per-system тайминги (EMA мс) в this._profile |
 
 **Методы:**
@@ -495,15 +495,15 @@ canvas.onclick = () => ctl.lock();
 
 Оружие/руки от первого лица: отдельная сцена, рисуется ПОСЛЕ основной **в тот же render
 target без clearDepth** — корректная окклюзия миром, нулевой клиппинг дальних объектов.
-С `PostPipeline` автоматически встаёт в хук `scenePassHook` (внутрь `sceneRT`, т.е. под
-bloom/AO/TAA), без него — обёрткой `engine.renderOverride`.
+С активным `PostPipeline` вьюмодель рисуется в `sceneRT` до постэффектов;
+без постобработки — сразу после мира в текущий буфер. Порядок подключения не важен.
 
 ```js
 const vm = new ViewModel({ camera, swayAmp: 0.02, bobAmp: 0.014 });
 const fist = new THREE.Mesh(createFistGeometry(), skinMat);
 fist.add(new THREE.Mesh(createSwordGeometry({ bladeLength: 0.92 }), bladeMat));
 vm.add(fist, { offset: { x: 0.3, y: -0.33, z: -0.62 }, rotation: { x: 0.22, y: -0.42, z: 0.12 } });
-vm.attach(engine);                              // после post.attach(engine)
+vm.attach(engine);
 engine.addSystem({ update: dt => vm.update(dt, ctl) }, 50); // sway/bob от контроллера
 ```
 
@@ -515,8 +515,8 @@ engine.addSystem({ update: dt => vm.update(dt, ctl) }, 50); // sway/bob от к�
 | `add(object, options = {})` | object: Object3D; options.offset/rotation: {x,y,z}, sway/bob: множители. Возвращает holder: Group или null. |
 | `remove(object)` | Принимает исходный предмет или holder; возвращает boolean удаления. GPU-ресурсы остаются у владельца. |
 | `clear()` | Убирает все holder из сцены вьюмодели; не освобождает геометрии/материалы. Возвращает this. |
-| `attach(engine)` | Встраивает renderPass в post.scenePassHook либо engine.renderOverride. Вызывать после post.attach; update всё равно регистрирует вызывающий. |
-| `detach()` | Восстанавливает предыдущий render hook; возвращает this. |
+| `attach(engine)` | Регистрирует проход вьюмодели независимо от `PostPipeline`. `update` по-прежнему регистрирует вызывающий. |
+| `detach()` | Снимает только собственный проход; возвращает this. |
 | `renderPass(renderer, camera)` | Рендерит предметы в текущий render target. При attach вызывается автоматически. |
 
 ### scatterProps(options)
@@ -676,8 +676,8 @@ hud.setCrosshair(true); hud.dispose();
 
 Финальный пасс: `grade: { vignette: 0..1, saturation, tint }` (конструктор или
 `post.setGrade({...})`); по умолчанию нейтрален (0/1/белый). Плюс хук
-`post.scenePassHook(renderer, scene, camera)` — вызывается после рендера сцены в текущий
-RT (его занимает `ViewModel`; при ручной установке зовите свой коллбэк сами).
+`post.scenePassHook(renderer, scene, camera)` — пользовательский коллбэк. Вызывается
+в текущем render target после мира и перед зарегистрированными вьюмоделями.
 
 ---
 
@@ -1544,7 +1544,7 @@ fbm — фрактальный шум (сумма октав с нормиров
 
 ## Часть 3: продвинутый рендеринг
 
-> ThreeForge Engine — часть 3: продвинутый рендеринг и оптимизация сложных сцен (объединено из threeforge-advanced.js; все системы ОПЦИОНАЛЬНЫ — без них движок работает как раньше; интеграция PostPipeline — Engine.renderOverride) 3.1 PostPipeline + SSAO — конвейер постобработки: HDR-таргет + DepthTexture → SSAO (16 cosine-семплов, IGN, range-check) → билатеральный блюр → композит (AO × HDR → тонмаппинг → sRGB) + опциональный FXAA; quality='high' — normal-prepass (override-материал, instancing). 3.1b TAA + motion vectors — Halton(2,3)-джиттер, velocity-проход, репроекция истории, анти-гостинг 3×3-AABB-кламп. TAA заменяет FXAA. 3.1c God-rays — radial blur от солнца. 3.1d Bloom — HDR bright-pass…
+> ThreeForge Engine — часть 3: продвинутый рендеринг и оптимизация сложных сцен (объединено из threeforge-advanced.js; все системы ОПЦИОНАЛЬНЫ — без них движок работает как раньше; интеграция через `PostPipeline.attach(engine)`) 3.1 PostPipeline + SSAO — конвейер постобработки: HDR-таргет + DepthTexture → SSAO (16 cosine-семплов, IGN, range-check) → билатеральный блюр → композит (AO × HDR → тонмаппинг → sRGB) + опциональный FXAA; quality='high' — normal-prepass (override-материал, instancing). 3.1b TAA + motion vectors — Halton(2,3)-джиттер, velocity-проход, репроекция истории, анти-гостинг 3×3-AABB-кламп. TAA заменяет FXAA. 3.1c God-rays — radial blur от солнца. 3.1d Bloom — HDR bright-pass…
 
 *3.1 постобработка / SSAO*
 
@@ -1552,7 +1552,7 @@ fbm — фрактальный шум (сумма октав с нормиров
 
 *extends `THREE.EventDispatcher`; строка 6395*
 
-Постпроцессинг поверх `renderer`: SSAO, TAA + motion vectors, god-rays, bloom, FXAA, финальный composite. Подключение — `post.attach(engine)` (устанавливает `engine.renderOverride`, fog → linear, `info.autoReset=false`).
+Постпроцессинг поверх `renderer`: SSAO, TAA + motion vectors, god-rays, bloom, FXAA, финальный composite. `post.attach(engine)` выбирает пайплайн для автоматического рендера, переводит туман в `linear` и устанавливает `renderer.info.autoReset = false`. Пользовательский `engine.renderOverride` имеет приоритет и не меняется при подключении или отключении пайплайна.
 
 Цветовой тракт, единицы света, ограничения HDR/LDR и эталонная сцена:
 [LIGHTING.md](LIGHTING.md). `grade` применяется также без FXAA/TAA/god-rays;
@@ -1586,8 +1586,8 @@ fbm — фрактальный шум (сумма октав с нормиров
 
 | Сигнатура | Описание |
 |---|---|
-| `attach(engine)` | (статистика draw calls аккумулируется за все проходы кадра). |
-| `detach()` | Восстанавливает прежний engine.renderOverride и снимает связь с Engine. |
+| `attach(engine)` | Подключает пайплайн вместо предыдущего. Статистика draw calls аккумулируется за все проходы кадра. |
+| `detach()` | Снимает пайплайн, восстанавливает настройки тумана и `renderer.info.autoReset`. Не снимает вьюмодели. |
 | `setSize(width, height)` | ------------------------------- ресурсы ------------------------------- |
 | `setAO(params)` | через setAOSamples()/setSize (рекомпиляция/ресайз). |
 | `setBloomEnabled(on)` | on: boolean; включает/выключает HDR bloom, возвращает this. |

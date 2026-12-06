@@ -119,7 +119,7 @@ engine.start();
 - `Engine.addSystem` возвращает **engine**, не system. Храните регистрацию отдельно.
 - `PhysicsWorld` не имеет `update`; передача его напрямую в `addSystem` не запустит физику.
 - Фасады уже регистрируют свои подсистемы. Не добавляйте их второй раз.
-- `PostPipeline.attach` заменяет рендер. `ViewModel.attach(engine)` вызывайте после него.
+- `PostPipeline.attach(engine)` подключает постобработку, `ViewModel.attach(engine)` — проход вьюмодели. Порядок вызовов не важен.
 - `ParticleManager` обслуживает и fixedUpdate, и update. Не тикайте управляемые поля повторно.
 - `InputManager.endFrame()` — после всех потребителей `pressed/released`.
 - Куллеры запускайте после изменения камеры; motion vectors требуют `post.trackObject(mesh)`.

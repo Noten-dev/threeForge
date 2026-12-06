@@ -210,37 +210,78 @@ section('GK7: ViewModel');
 {
 	const renderer = {
 		autoClear: true,
+		info: { autoReset: true, reset() {} },
+		target: null,
 		calls: [],
-		render(scene, cam) { this.calls.push(scene); }
+		getDrawingBufferSize(out) { return out.set(32, 32); },
+		setRenderTarget(target) { this.target = target; },
+		render(scene) { this.calls.push({ scene, target: this.target, autoClear: this.autoClear }); }
 	};
 	const camera = new THREE.PerspectiveCamera();
-	const engine = { renderer, scene: new THREE.Scene(), camera, renderOverride: null, postPipeline: null };
-	const vm = new TF.ViewModel({ camera });
+	const scene = new THREE.Scene();
+	const fog = new TF.FogManager({ scene, camera });
+	const engine = new TF.Engine({ renderer, scene, camera });
 	const sword = new THREE.Mesh(TF.createSwordGeometry(), new THREE.MeshStandardMaterial());
-	vm.add(sword, { offset: { x: 0.3, y: -0.3, z: -0.7 } });
-	ok(vm.items.length === 1, 'VM: item добавлен');
-	vm.attach(engine);
-	ok(typeof engine.renderOverride === 'function', 'VM: override установлен');
-	engine.renderOverride(engine, 1 / 60, 1);
-	ok(renderer.calls.length === 2 && renderer.calls[0] === engine.scene && renderer.calls[1] === vm.scene, 'VM: сцена затем вьюмодель');
-	ok(renderer.autoClear === true, 'VM: autoClear восстановлен');
-
-	// с пост-пайплайном: хук, а не обёртка
-	const pipe = { scenePassHook: null };
-	const engine2 = { renderer, scene: new THREE.Scene(), camera, renderOverride: (e) => { renderer.calls.push(e.scene); }, postPipeline: pipe };
+	const vm = new TF.ViewModel({ camera });
 	const vm2 = new TF.ViewModel({ camera });
-	vm2.add(new THREE.Mesh(geo0(), new THREE.MeshStandardMaterial()));
-	vm2.attach(engine2);
-	ok(pipe.scenePassHook === vm2._boundPass || typeof pipe.scenePassHook === 'function', 'VM: scenePassHook установлен');
-	renderer.calls.length = 0;
-	engine2.renderOverride(engine2);
-	pipe.scenePassHook(renderer, engine2.scene, camera);
-	ok(renderer.calls.length === 2 && renderer.calls[1] === vm2.scene, 'VM: хук рисует вьюмодель в тот же RT');
-	vm2.detach();
-	ok(pipe.scenePassHook === null, 'VM: detach возвращает хук');
-	ok(engine.renderOverride !== null, 'VM: engine1 override не тронут');
+	vm.add(sword, { offset: { x: 0.3, y: -0.3, z: -0.7 } });
+	vm2.add(new THREE.Mesh(sword.geometry, sword.material));
+	const hookScene = new THREE.Scene();
+	const hook = r => r.render(hookScene, camera);
+	const options = { renderer, scene, camera, fog, ao: { enabled: false },
+		fxaa: false, taa: { velocityPass: false }, scenePassHook: hook };
+	const post = new TF.PostPipeline(options);
+	const replacement = new TF.PostPipeline(options);
+	const frame = () => {
+		renderer.calls.length = 0;
+		engine.frame(1 / 60);
+		return renderer.calls;
+	};
+	const draws = (calls, target, ...scenes) => calls.length === scenes.length &&
+		scenes.every((item, i) => calls[i].scene === item && calls[i].target === target);
+
+	vm.attach(engine);
+	let calls = frame();
+	ok(draws(calls, null, scene, vm.scene), 'VM: основной мир и вьюмодель без постобработки');
+	ok(calls[1]?.autoClear === false && renderer.autoClear === true, 'VM: не очищает буфер и восстанавливает autoClear');
+	post.attach(engine);
+	calls = frame();
+	ok(calls.length === 4 && draws(calls.slice(0, -1), post.sceneRT, scene, hookScene, vm.scene) &&
+		calls.at(-1).target === null, 'VM → post: сцена, пользовательский хук и VM в sceneRT до композита');
+
 	vm.detach();
-	ok(engine.renderOverride === null, 'VM: detach возвращает override');
+	vm2.attach(engine).attach(engine);
+	calls = frame();
+	ok(draws(calls.slice(0, -1), post.sceneRT, scene, hookScene, vm2.scene), 'Post → VM: один проход после повторного attach');
+	vm.attach(engine);
+	vm2.detach();
+	ok(draws(frame().slice(0, -1), post.sceneRT, scene, hookScene, vm.scene), 'VM: detach ранней регистрации не снимает позднюю');
+
+	replacement.attach(engine);
+	post.dispose();
+	ok(draws(frame().slice(0, -1), replacement.sceneRT, scene, hookScene, vm.scene),
+		'Post: dispose заменённого пайплайна не снимает новый или его хук');
+	ok(fog.shaderColorSpace === 'linear' && renderer.info.autoReset === false, 'Post: замена сохраняет настройки активного пайплайна');
+	replacement.enabled = false;
+	ok(draws(frame(), null, scene, hookScene, vm.scene), 'Post: bypass вызывает хук и VM в буфере вывода');
+
+	const manual = new THREE.Scene();
+	engine.renderOverride = e => e.renderer.render(manual, e.camera);
+	ok(draws(frame(), null, manual), 'Engine: renderOverride заменяет автоматическую композицию кадра');
+	replacement.detach();
+	ok(draws(frame(), null, manual), 'Post: detach не меняет пользовательский override');
+	ok(fog.shaderColorSpace === 'srgb' && renderer.info.autoReset === true, 'Post: detach восстанавливает renderer и fog');
+	replacement.attach(engine);
+	ok(draws(frame(), null, manual), 'Post: attach не перезаписывает существующий override');
+	replacement.detach();
+	engine.renderOverride = null;
+	ok(draws(frame(), null, scene, vm.scene), 'Post: detach оставляет VM в прямом рендере');
+	replacement.attach(engine);
+	engine.dispose();
+	ok(fog.shaderColorSpace === 'srgb' && renderer.info.autoReset === true, 'Engine: dispose снимает активный пайплайн');
+	replacement.dispose();
+	sword.geometry.dispose();
+	sword.material.dispose();
 
 	// sway/bob ограничен
 	const vm3 = new TF.ViewModel({ camera });

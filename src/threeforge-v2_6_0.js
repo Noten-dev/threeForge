@@ -8,8 +8,8 @@
  * LightManager (shadowBudget/shadowRate), пресеты (applyShadowQuality), SunShadowHelper.
  * Дефолты = поведение v2.6. Имена файлов/прежних экспортов не менялись.
  *
- * v2.8 (GK1..GK10): Gameplay Kit — FirstPersonController, ViewModel (+хук
- * PostPipeline.scenePassHook), scatterProps, FloatingProps, Hud, stylized-материалы
+ * v2.8 (GK1..GK10): Gameplay Kit — FirstPersonController, ViewModel,
+ * scatterProps, FloatingProps, Hud, stylized-материалы
  * (createStylizedMaterial/installStylizedPatch/createGradientMap), процедурные
  * createSwordGeometry/createFistGeometry/createFlowerGeometry, тип детали 'flower',
  * grade финального пасса (vignette/saturation/tint). Дефолты нейтральны (186 экспортов).
@@ -28,7 +28,7 @@
  * Все системы опциональны. Игровой цикл — Engine (fixed timestep); системы
  * подключаются через engine.addSystem({ fixedUpdate?(h), update?(dt, alpha) }, priority).
  * Крупные сборки «одним вызовом»: createTerrainSystem, createSkySystem, createLightRig.
- * Постобработка: PostPipeline.attach(engine) (устанавливает engine.renderOverride).
+ * Постобработка: PostPipeline.attach(engine) (регистрирует основной пайплайн).
  */
 import * as THREE from 'three';
 
@@ -71,6 +71,8 @@ const Engine = class extends EventDispatcher {
 		this.systems = [];
 		this.stats = { fps: 0, frameTime: 0, simSteps: 0, fpsAccum: 0, fpsFrames: 0, renderMs: 0 };
 		this.renderOverride = options.renderOverride || null;
+		this.postPipeline = null;
+		this._viewModels = [];
 		this.profile = options.profile === true;
 		this._profile = new Map();
 		this._timer = new Timer();
@@ -242,18 +244,31 @@ const Engine = class extends EventDispatcher {
 		if (this.renderer !== null && this.scene !== null && this.camera !== null) {
 			if (this.profile) {
 				const t0 = _tfNow();
-				if (this.renderOverride !== null) this.renderOverride(this, dt, alpha);
-				else this.renderer.render(this.scene, this.camera);
+				this._render(dt, alpha);
 				const d = _tfNow() - t0;
 				const s = this.stats;
 				s.renderMs += (d - s.renderMs) * 0.1;
-			} else if (this.renderOverride !== null) {
-				this.renderOverride(this, dt, alpha);
 			} else {
-				this.renderer.render(this.scene, this.camera);
+				this._render(dt, alpha);
 			}
 			this.dispatchEvent({ type: 'postrender', dt, alpha });
 		}
+	}
+
+	_render(dt, alpha) {
+		if (this.renderOverride !== null) {
+			this.renderOverride(this, dt, alpha);
+		} else if (this.postPipeline !== null) {
+			this.postPipeline.render();
+		} else {
+			this.renderer.render(this.scene, this.camera);
+			this._renderScenePasses(this.renderer, this.camera);
+		}
+	}
+
+	_renderScenePasses(renderer, camera) {
+		const viewModels = this._viewModels;
+		for (let i = 0; i < viewModels.length; i++) viewModels[i].renderPass(renderer, camera);
 	}
 
 	_profRun(sys, index, phase, fn) {
@@ -307,6 +322,8 @@ const Engine = class extends EventDispatcher {
 		this.systems = [];
 		this._timer.dispose();
 		this._profile.clear();
+		this.postPipeline?.detach();
+		for (const vm of this._viewModels) vm.detach();
 		this.renderOverride = null;
 		this.scene = null;
 		this.camera = null;
@@ -3319,8 +3336,8 @@ const FirstPersonController = class extends EventDispatcher {
 /**
  * Вьюмодель: отдельная сцена, рисуемая ПОСЛЕ основной в текущий render target
  * без очистки depth — корректная окклюзия миром и нулевой клиппинг дальних
- * объектов. С PostPipeline встаёт в хук scenePassHook (внутрь sceneRT),
- * без него — обёрткой engine.renderOverride.
+ * объектов. Проход выполняется после сцены: в sceneRT при активной
+ * постобработке, иначе в текущий буфер рендера.
  */
 const ViewModel = class {
 	constructor(options = {}) {
@@ -3334,10 +3351,6 @@ const ViewModel = class {
 		this.bobAmp = options.bobAmp !== undefined ? options.bobAmp : 0.012;
 		this._phase = 0;
 		this._engine = null;
-		this._prevOverride = null;
-		this._prevHook = null;
-		this._hookSet = false;
-		this._boundPass = (renderer, scene, camera) => this.renderPass(renderer, camera);
 	}
 
 	add(object, options = {}) {
@@ -3380,38 +3393,19 @@ const ViewModel = class {
 		return this;
 	}
 
+	/** Зарегистрировать проход сцены независимо от PostPipeline. */
 	attach(engine) {
-		if (this._engine !== null) this.detach();
+		if (this._engine === engine) return this;
+		this.detach();
 		this._engine = engine;
-		const pipe = engine.postPipeline !== undefined && engine.postPipeline !== null ? engine.postPipeline : null;
-		if (pipe !== null) {
-			this._prevHook = pipe.scenePassHook !== undefined ? pipe.scenePassHook : null;
-			pipe.scenePassHook = this._boundPass;
-			this._hookSet = true;
-		} else {
-			this._prevOverride = engine.renderOverride;
-			const prev = this._prevOverride;
-			engine.renderOverride = (eng, dt, alpha) => {
-				if (prev !== null && prev !== undefined) prev(eng, dt, alpha);
-				else if (eng.renderer !== null && eng.scene !== null && eng.camera !== null) {
-					eng.renderer.render(eng.scene, eng.camera);
-				}
-				this.renderPass(eng.renderer, eng.camera);
-			};
-		}
+		engine._viewModels = [...engine._viewModels, this];
 		return this;
 	}
 
 	detach() {
-		const engine = this._engine;
-		if (engine === null) return this;
-		const pipe = engine.postPipeline !== undefined && engine.postPipeline !== null ? engine.postPipeline : null;
-		if (this._hookSet === true && pipe !== null) pipe.scenePassHook = this._prevHook;
-		else engine.renderOverride = this._prevOverride;
+		if (this._engine === null) return this;
+		this._engine._viewModels = this._engine._viewModels.filter(vm => vm !== this);
 		this._engine = null;
-		this._hookSet = false;
-		this._prevOverride = null;
-		this._prevHook = null;
 		return this;
 	}
 
@@ -3447,8 +3441,11 @@ const ViewModel = class {
 		}
 		const prevAuto = renderer.autoClear;
 		renderer.autoClear = false;
-		renderer.render(this.scene, cam);
-		renderer.autoClear = prevAuto;
+		try {
+			renderer.render(this.scene, cam);
+		} finally {
+			renderer.autoClear = prevAuto;
+		}
 		return this;
 	}
 };
@@ -8589,7 +8586,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 			this.gradeOptions.tint.isColor !== true) {
 			this.gradeOptions.tint = new Color(this.gradeOptions.tint);
 		}
-		// GK7: хук вьюмодели — вызывается ПОСЛЕ рендера сцены в текущий RT.
+		// Пользовательский проход после рендера сцены в текущий render target.
 		this.scenePassHook = options.scenePassHook !== undefined ? options.scenePassHook : null;
 
 	this.bloomOptions = Object.assign({
@@ -8635,7 +8632,6 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		this.rtBloomA = null;
 		this.rtBloomB = null;
 		this._engine = null;
-		this._prevOverride = null;
 		this._prevAutoReset = true;
 		this._prevFogCS = 'srgb';
 		this._transparentHidden = [];
@@ -8906,20 +8902,17 @@ const PostPipeline = class extends THREE.EventDispatcher {
 	}
 
 	attach(engine) {
-		if (this._engine !== null) this.detach();
+		if (this._engine === engine) return this;
 		if (engine === undefined || engine === null) {
 			console.warn('ThreeForge: PostPipeline.attach — нужен Engine');
 			return this;
 		}
+		this.detach();
+		engine.postPipeline?.detach();
 		this._engine = engine;
-		this._prevOverride = engine.renderOverride;
+		this._prevAutoReset = this.renderer.info.autoReset;
 		engine.postPipeline = this;
-		this._boundRender = () => this.render();
-		engine.renderOverride = this._boundRender;
-		if (engine.renderer !== null && engine.renderer !== undefined) {
-			this._prevAutoReset = engine.renderer.info.autoReset;
-			engine.renderer.info.autoReset = false;
-		}
+		this.renderer.info.autoReset = false;
 		if (this.fog !== null) {
 			this._prevFogCS = this.fog.shaderColorSpace;
 			this.fog.setShaderColorSpace('linear');
@@ -8930,11 +8923,8 @@ const PostPipeline = class extends THREE.EventDispatcher {
 	detach() {
 		const engine = this._engine;
 		if (engine === null) return this;
-		engine.renderOverride = this._prevOverride;
-		if (engine.postPipeline === this) engine.postPipeline = null;
-		if (engine.renderer !== null && engine.renderer !== undefined) {
-			engine.renderer.info.autoReset = this._prevAutoReset;
-		}
+		engine.postPipeline = null;
+		this.renderer.info.autoReset = this._prevAutoReset;
 		if (this.fog !== null) this.fog.setShaderColorSpace(this._prevFogCS);
 		this._engine = null;
 		return this;
@@ -9252,6 +9242,11 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		return this;
 	}
 
+	_renderScenePasses(renderer, scene, camera) {
+		if (this.scenePassHook !== null) this.scenePassHook(renderer, scene, camera);
+		this._engine?._renderScenePasses(renderer, camera);
+	}
+
 	render() {
 		const renderer = this.renderer;
 		const scene = this.scene;
@@ -9268,7 +9263,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		if (this.enabled === false) {
 			renderer.setRenderTarget(null);
 			renderer.render(scene, camera);
-			if (this.scenePassHook !== null) this.scenePassHook(renderer, scene, camera);
+			this._renderScenePasses(renderer, scene, camera);
 			return;
 		}
 
@@ -9340,7 +9335,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		let t0 = this.profile ? _tfNow() : 0;
 		renderer.setRenderTarget(this.sceneRT);
 		renderer.render(scene, camera);
-		if (this.scenePassHook !== null) this.scenePassHook(renderer, scene, camera);
+		this._renderScenePasses(renderer, scene, camera);
 		if (this.profile) this.stats.msScene = _tfNow() - t0;
 
 		if (taaOn) {
