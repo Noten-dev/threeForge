@@ -8,6 +8,7 @@
     "test:models": "node --test src/tools/dev/models.test.mjs",
     "test:models:webgl": "node src/tools/dev/models-webgl.mjs",
     "test:weather": "node --test src/tools/dev/weather.test.mjs",
+    "test:terrain": "node --test src/tools/dev/terrain-streamer.test.mjs",
     "test:weather:webgl": "node src/tools/dev/weather-webgl.mjs",
     "test:server": "node --test src/tools/dev/serve.test.mjs",
     "serve": "node src/tools/dev/serve.mjs",

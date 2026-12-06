@@ -6176,6 +6176,7 @@ const Terrain = class {
 		// Sparse-слой рантайм-правок высот: Map<"ix,iz", delta> или null.
 		// null — нейтральный дефолт: height() идёт по прежней ветке без аллокаций.
 		this._edits = null;
+		this._editRevision = 0;
 		if (options.editCellSize !== undefined && options.editCellSize !== null) {
 			const ecs = options.editCellSize;
 			if (!(Number.isFinite(ecs) && ecs > 0)) throw new Error('Terrain: editCellSize должен быть > 0');
@@ -6302,11 +6303,13 @@ const Terrain = class {
 			}
 			this._addEditNode(ix, iz, delta);
 		}
+		if (affected.length > 0) this._editRevision++;
 		return this;
 	}
 
 	/** Очистить все рантайм-правки (возврат к bit-for-bit базовому рельефу). */
 	clearEdits() {
+		if (this._edits !== null) this._editRevision++;
 		this._edits = null;
 		return this;
 	}
@@ -11031,6 +11034,7 @@ function buildTerrainWorkerSource(palette = null) {
 		'		self.postMessage( { id: msg.id, cmd: "ready" } );',
 		'	} else if ( msg.cmd === "build" ) {',
 		'		try {',
+		'			if ( msg.edits !== undefined ) __terrain._edits = msg.edits;',
 		'			const a = __terrain.buildChunkArrays( msg.chunkX, msg.chunkZ, msg.size, msg.segments, { skirt: msg.skirt, stitch: msg.stitch } );',
 		'			self.postMessage( {',
 		'				id: msg.id, cmd: "built", chunkX: msg.chunkX, chunkZ: msg.chunkZ,',
@@ -11080,10 +11084,6 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		this.stats = { built: 0, removed: 0, queued: 0, inFlight: 0, lastBuildMs: 0, chunks: 0 };
 		this._lastCenter = null;
 		this._disposed = false;
-		this._neededSet = null;
-		this._queuedKeys = new Map();
-		// Чанки, затронутые правками террейна: воркеры не видят _edits,
-		// поэтому такие чанки пересобираются синхронно на main-thread.
 		this._dirty = new Map();
 
 		if (this.workers > 0) this._initWorkers();
@@ -11113,7 +11113,8 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 			octaves: this.terrain.octaves,
 			ridgeMix: this.terrain.ridgeMix,
 			waterLevel: this.terrain.waterLevel,
-			palette: this.terrain._palRGB
+			palette: this.terrain._palRGB,
+			editCellSize: this.terrain._editCellSize
 		};
 		for (let i = 0; i < this.workers; i++) {
 			let w;
@@ -11125,7 +11126,7 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 				this.workers = 0;
 				break;
 			}
-			const entry = { worker: w, busy: false, ready: false, failed: false };
+			const entry = { worker: w, busy: false, ready: false, failed: false, editRevision: 0 };
 			w.onmessage = (e) => this._onWorkerMessage(entry, e.data);
 			w.onerror = (e) => {
 				console.warn('ThreeForge: TerrainStreamer worker error:', (e && e.message) || e);
@@ -11134,9 +11135,7 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 				for (const [id, req] of this._inFlight) {
 					if (req.entry === entry) {
 						this._inFlight.delete(id);
-						if (req.cmd === 'build' && req.job !== undefined) {
-							this._enqueue(req.job.cx, req.job.cz, req.job.seg, req.job.prio);
-						}
+						if (req.cmd === 'build') this._lastCenter = null;
 					}
 				}
 			};
@@ -11174,19 +11173,23 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		return null;
 	}
 
-	_dispatchWorker(job) {
-		const w = this._freeWorker();
-		if (w === null) return false;
+	_dispatchWorker(entry, job) {
 		const id = this._reqId++;
-		w.busy = true;
-		this._inFlight.set(id, { cmd: 'build', entry: w, job, t0: _tfNow() });
-		w.worker.postMessage({
+		const editRevision = this.terrain._editRevision ?? 0;
+		const message = {
 			id, cmd: 'build',
 			chunkX: job.cx, chunkZ: job.cz,
 			size: this.chunkSize, segments: job.seg,
 			skirt: job.skirt, stitch: job.stitch
-		});
-		return true;
+		};
+		// Workers keep a snapshot; clone the sparse grid only when it has changed.
+		if (entry.editRevision !== editRevision) {
+			message.edits = this.terrain._edits;
+			entry.editRevision = editRevision;
+		}
+		entry.busy = true;
+		this._inFlight.set(id, { cmd: 'build', entry, job, editRevision, invalidated: false, t0: _tfNow() });
+		entry.worker.postMessage(message);
 	}
 
 	_expireStaleRequests(now) {
@@ -11203,9 +11206,7 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 				entry.busy = false;
 				try { entry.worker.terminate(); } catch { }
 			}
-			if (req.cmd === 'build' && req.job !== undefined) {
-				this._enqueue(req.job.cx, req.job.cz, req.job.seg, req.job.prio);
-			}
+			if (req.cmd === 'build') this._lastCenter = null;
 		}
 	}
 
@@ -11219,10 +11220,21 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 			return;
 		}
 		entry.busy = false;
+		const job = req.job;
+		// A reply can arrive before update() has seen the latest camera position.
+		this._updateFocus();
+		const ccx = Math.floor(this.focusPosition.x / this.chunkSize);
+		const ccz = Math.floor(this.focusPosition.z / this.chunkSize);
+		const ring = Math.max(Math.abs(job.cx - ccx), Math.abs(job.cz - ccz));
+		if (req.invalidated || req.editRevision !== (this.terrain._editRevision ?? 0) ||
+			ring > this.viewDistance || job.seg !== this._segmentsForRing(ring) ||
+			!this._sameStitch(job.stitch, this._stitchFor(job.cx, job.cz, job.seg, ccx, ccz))) {
+			this._lastCenter = null;
+			return;
+		}
+		if (!this._jobStillNeeded(job)) return;
 		if (msg.cmd === 'built') {
-			// Воркер собрал геометрию без правок: не затираем sync-rebuild.
-			if (this._dirty.has(_tsKey(msg.chunkX, msg.chunkZ))) return;
-			this._assemble(msg.chunkX, msg.chunkZ, req.job.seg, msg.arrays);
+			this._assemble(job, msg.arrays);
 		} else {
 			console.warn('ThreeForge: TerrainStreamer — воркер не собрал чанк:', msg.error);
 		}
@@ -11243,70 +11255,53 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		const size = this.chunkSize;
 		const ccx = Math.floor(fp.x / size);
 		const ccz = Math.floor(fp.z / size);
-		const centerChanged = this._lastCenter === null || this._lastCenter.x !== ccx || this._lastCenter.z !== ccz;
-		if (this._lastCenter === null) this._lastCenter = { x: ccx, z: ccz };
-		else { this._lastCenter.x = ccx; this._lastCenter.z = ccz; }
-
 		const R = this.viewDistance;
-		if (this._neededSet === null || this._neededSet === undefined) this._neededSet = new Set();
-		const needed = this._neededSet;
-		needed.clear();
-
-		if (centerChanged || this.chunks.size === 0) {
+		if (this._lastCenter === null || this._lastCenter.x !== ccx || this._lastCenter.z !== ccz ||
+			this._lastCenter.radius !== R) {
+			this._lastCenter = { x: ccx, z: ccz, radius: R };
+			this._queue.length = 0;
 			for (let dz = -R; dz <= R; dz++) {
 				for (let dx = -R; dx <= R; dx++) {
 					const cx = ccx + dx, cz = ccz + dz;
 					const ring = Math.max(Math.abs(dx), Math.abs(dz));
 					const seg = this._segmentsForRing(ring);
-					const key = _tsKey(cx, cz);
-					needed.add(key);
-					const existing = this.chunks.get(key);
-					if (existing !== undefined) {
-						if (existing.seg === seg && existing.state !== 'removed') continue;
-						existing.stale = true;
+					const job = this._makeJob(cx, cz, seg, ccx, ccz);
+					if (this._jobStillNeeded(job) && !this._jobInFlight(job)) {
+						job.prio = ring;
+						this._queue.push(job);
 					}
-					this._enqueue(cx, cz, seg, ring);
 				}
 			}
+			this._queue.sort((a, b) => a.prio - b.prio);
+			// Keep the one-chunk hysteresis for existing meshes, not for new work.
 			for (const [key, chunk] of this.chunks) {
-				if (needed.has(key)) continue;
 				if (Math.max(Math.abs(chunk.cx - ccx), Math.abs(chunk.cz - ccz)) > R + 1) {
 					this._removeChunk(key, chunk);
 				}
 			}
 		}
 
-		this._queue.sort((a, b) => a.prio - b.prio);
-		this.stats.queued = this._queue.length;
-
 		const t0 = _tfNow();
 		let builtThisFrame = 0;
-		let guard = this._queue.length + this._inFlight.size + 8;
-		while (this._queue.length > 0 && guard-- > 0) {
-			if (this.workers > 0 && this._checkWorkerHealth()) {
-				if (this._countBuildsInFlight() >= this.maxInFlight) break;
-				const w = this._freeWorker();
-				if (w === null) break;
-				const job = this._dequeue();
-				if (!this._jobStillNeeded(job)) continue;
-				this._prepareJob(job);
-				if (this._dirty.has(job.key)) {
-					this._buildSync(job);
-					this._dirty.delete(job.key);
-					builtThisFrame++;
-					continue;
-				}
-				this._dispatchWorker(job);
+		while (this._queue.length > 0) {
+			const job = this._queue[0];
+			if (!this._jobStillNeeded(job)) {
+				this._queue.shift();
 				continue;
 			}
-			if (_tfNow() - t0 > this.budgetMs && builtThisFrame > 0) break;
-			const job = this._dequeue();
-			if (!this._jobStillNeeded(job)) continue;
-			this._prepareJob(job);
-			this._buildSync(job);
+			if (!this._dirty.has(job.key) && this.workers > 0 && this._checkWorkerHealth()) {
+				if (this._countBuildsInFlight() >= this.maxInFlight) break;
+				const entry = this._freeWorker();
+				if (entry === null) break;
+				this._queue.shift();
+				this._dispatchWorker(entry, job);
+				continue;
+			}
+			if (builtThisFrame > 0 && _tfNow() - t0 > this.budgetMs) break;
+			this._queue.shift();
 			this._dirty.delete(job.key);
+			this._buildSync(job);
 			builtThisFrame++;
-			if (_tfNow() - t0 > this.budgetMs) break;
 		}
 		this.stats.inFlight = this._countBuildsInFlight();
 		this.stats.chunks = this.chunks.size;
@@ -11320,69 +11315,55 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		return n;
 	}
 
-	_enqueue(cx, cz, seg, ring) {
-		const key = _tsKey(cx, cz);
-		if (this._jobInFlight(cx, cz, seg)) return;
-		const queued = this._queuedKeys.get(key);
-		if (queued !== undefined) {
-			if (queued.seg === seg) return;
-			queued.seg = seg;
-			queued.prio = ring;
-			return;
-		}
-		const job = { cx, cz, seg, prio: ring, key, skirt: 0, stitch: null };
-		this._queue.push(job);
-		this._queuedKeys.set(key, job);
-	}
-
-	_dequeue() {
-		const job = this._queue.shift();
-		if (job !== undefined && this._queuedKeys.get(job.key) === job) this._queuedKeys.delete(job.key);
-		return job;
-	}
-
-	_jobInFlight(cx, cz, seg) {
+	_jobInFlight(job) {
+		const revision = this.terrain._editRevision ?? 0;
 		for (const req of this._inFlight.values()) {
-			if (req.cmd === 'build' && req.job.cx === cx && req.job.cz === cz && req.job.seg === seg) return true;
+			if (req.cmd === 'build' && !req.invalidated && req.editRevision === revision &&
+				req.job.key === job.key && req.job.seg === job.seg &&
+				this._sameStitch(req.job.stitch, job.stitch)) return true;
 		}
 		return false;
 	}
 
 	_jobStillNeeded(job) {
 		const existing = this.chunks.get(job.key);
-		if (existing !== undefined && existing.seg === job.seg && !existing.stale) return false;
-		return true;
+		return existing === undefined || existing.stale || existing.seg !== job.seg ||
+			!this._sameStitch(existing._stitch, job.stitch);
 	}
 
-	_prepareJob(job) {
-		const step = this.chunkSize / job.seg;
-		job.skirt = step * this.skirtCells;
-		const fp = this.focusPosition;
-		const size = this.chunkSize;
-		const ccx = Math.floor(fp.x / size);
-		const ccz = Math.floor(fp.z / size);
-		const ringOf = (cx, cz) => Math.max(Math.abs(cx - ccx), Math.abs(cz - ccz));
-		const segN = this._segmentsForRing(ringOf(job.cx, job.cz + 1));
-		const segS = this._segmentsForRing(ringOf(job.cx, job.cz - 1));
-		const segW = this._segmentsForRing(ringOf(job.cx - 1, job.cz));
-		const segE = this._segmentsForRing(ringOf(job.cx + 1, job.cz));
-		if (segN !== job.seg || segS !== job.seg || segW !== job.seg || segE !== job.seg) {
-			job.stitch = { north: segN, south: segS, west: segW, east: segE };
-		} else {
-			job.stitch = null;
-		}
+	_makeJob(cx, cz, seg, ccx, ccz) {
+		return { cx, cz, seg, key: _tsKey(cx, cz), skirt: this.chunkSize / seg * this.skirtCells,
+			stitch: this._stitchFor(cx, cz, seg, ccx, ccz) };
+	}
+
+	_stitchFor(cx, cz, seg, ccx, ccz) {
+		const dx = cx - ccx, dz = cz - ccz;
+		const north = this._segmentsForRing(Math.max(Math.abs(dx), Math.abs(dz + 1)));
+		const south = this._segmentsForRing(Math.max(Math.abs(dx), Math.abs(dz - 1)));
+		const west = this._segmentsForRing(Math.max(Math.abs(dx - 1), Math.abs(dz)));
+		const east = this._segmentsForRing(Math.max(Math.abs(dx + 1), Math.abs(dz)));
+		// Only coarser neighbours alter this chunk's geometry.
+		return north < seg || south < seg || west < seg || east < seg
+			? { north: Math.min(north, seg), south: Math.min(south, seg),
+				west: Math.min(west, seg), east: Math.min(east, seg) }
+			: null;
+	}
+
+	_sameStitch(a, b) {
+		return a === b || (a !== null && b !== null &&
+			a.north === b.north && a.south === b.south && a.west === b.west && a.east === b.east);
 	}
 
 	_buildSync(job) {
 		const t0 = _tfNow();
 		const arrays = this.terrain.buildChunkArrays(job.cx, job.cz, this.chunkSize, job.seg,
 			{ skirt: job.skirt, stitch: job.stitch });
-		this._assemble(job.cx, job.cz, job.seg, arrays);
+		this._assemble(job, arrays);
 		this.stats.lastBuildMs = _tfNow() - t0;
 	}
 
-	_assemble(cx, cz, seg, arrays) {
-		const key = _tsKey(cx, cz);
+	_assemble(job, arrays) {
+		const { cx, cz, seg, key, stitch } = job;
 		const geo = new THREE.BufferGeometry();
 		geo.setAttribute('position', new THREE.BufferAttribute(arrays.positions, 3));
 		geo.setAttribute('normal', new THREE.BufferAttribute(arrays.normals, 3));
@@ -11398,7 +11379,7 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		mesh.receiveShadow = true;
 		mesh.name = 'tfTerrainChunk_' + key;
 		const old = this.chunks.get(key);
-		const chunk = { cx, cz, seg, mesh, state: 'ready', stale: false };
+		const chunk = { cx, cz, seg, mesh, state: 'ready', stale: false, _stitch: stitch };
 		this.chunks.set(key, chunk);
 		if (old !== undefined && old.mesh !== null) {
 			if (old.mesh.parent !== null) old.mesh.parent.remove(old.mesh);
@@ -11440,9 +11421,8 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 	}
 
 	/**
-	 * Пометить чанк затронутым рантайм-правкой террейна.
-	 * Пока чанк в _dirty, воркерные результаты для него отбрасываются,
-	 * а сборка идёт через sync-путь (_buildSync) — воркеры не видят _edits.
+	 * Пометить чанк для синхронной пересборки. Незавершённые задания для него
+	 * больше не могут заменить геометрию даже после rebuildEdited().
 	 */
 	markDirty(cx, cz) {
 		if (!Number.isFinite(cx) || !Number.isFinite(cz)) {
@@ -11452,6 +11432,10 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		cz = Math.floor(cz);
 		const key = _tsKey(cx, cz);
 		this._dirty.set(key, { cx, cz });
+		this._lastCenter = null;
+		for (const req of this._inFlight.values()) {
+			if (req.cmd === 'build' && req.job.key === key) req.invalidated = true;
+		}
 		const chunk = this.chunks.get(key);
 		if (chunk !== undefined) chunk.stale = true;
 		return this;
@@ -11462,33 +11446,22 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		if (this._disposed === true || this._dirty.size === 0) return this;
 		const entries = Array.from(this._dirty.values());
 		this._dirty.clear();
+		this._updateFocus();
 		const ccx = Math.floor(this.focusPosition.x / this.chunkSize);
 		const ccz = Math.floor(this.focusPosition.z / this.chunkSize);
 		for (let i = 0; i < entries.length; i++) {
 			const cx = entries[i].cx, cz = entries[i].cz;
-			const key = _tsKey(cx, cz);
-			const chunk = this.chunks.get(key);
-			let seg;
-			if (chunk !== undefined) {
-				seg = chunk.seg;
-			} else {
-				const ring = Math.max(Math.abs(cx - ccx), Math.abs(cz - ccz));
-				seg = this._segmentsForRing(ring);
-			}
-			const job = { cx, cz, seg, prio: 0, key, skirt: 0, stitch: null };
-			this._prepareJob(job);
-			this._buildSync(job);
+			const ring = Math.max(Math.abs(cx - ccx), Math.abs(cz - ccz));
+			const seg = this.chunks.get(_tsKey(cx, cz))?.seg ?? this._segmentsForRing(ring);
+			this._buildSync(this._makeJob(cx, cz, seg, ccx, ccz));
 		}
 		return this;
 	}
 
 	forceRebuildAll() {
 		for (const chunk of this.chunks.values()) chunk.stale = true;
-		const ccx = Math.floor(this.focusPosition.x / this.chunkSize);
-		const ccz = Math.floor(this.focusPosition.z / this.chunkSize);
-		for (const chunk of this.chunks.values()) {
-			const ring = Math.max(Math.abs(chunk.cx - ccx), Math.abs(chunk.cz - ccz));
-			this._enqueue(chunk.cx, chunk.cz, this._segmentsForRing(ring), ring);
+		for (const req of this._inFlight.values()) {
+			if (req.cmd === 'build') req.invalidated = true;
 		}
 		this._lastCenter = null;
 		return this;
@@ -11505,7 +11478,6 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		}
 		for (const [key, chunk] of [...this.chunks]) this._removeChunk(key, chunk);
 		this._queue.length = 0;
-		this._queuedKeys.clear();
 		this._inFlight.clear();
 		this._dirty.clear();
 	}
