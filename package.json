@@ -4,6 +4,7 @@
   "type": "module",
   "description": "ThreeForge Engine \u2014 single-file three.js r186 game engine",
   "scripts": {
+    "perf:showcase": "node src/tools/dev/showcase-perf.mjs",
     "test": "node --test && npm run smoke && npm run shadow && npm run showcase && npm run docs:check",
     "model:inspect": "node src/tools/dev/model-recipe.mjs",
     "test:models": "node --test src/tools/dev/models.test.mjs",
