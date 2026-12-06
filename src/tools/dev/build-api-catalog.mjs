@@ -9,9 +9,16 @@ import { parse } from 'acorn';
 import { features, featureFor } from '../../../examples/forge-showcase/features.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const engineFile = 'src/threeforge-v2_6_0.js';
+const engineFile = 'src/threeForge.js';
 const source = fs.readFileSync(path.join(root, engineFile), 'utf8');
 const docs = fs.readFileSync(path.join(root, 'src/API.md'), 'utf8');
+const engineVersion = fs.readFileSync(path.join(root, 'src/VERSION'), 'utf8').trim();
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+if (!engineVersion || manifest.version !== engineVersion || lock.version !== engineVersion ||
+	lock.packages?.['']?.version !== engineVersion) {
+	throw new Error('Версии в package.json и package-lock.json должны совпадать с src/VERSION.');
+}
 const comments = [];
 const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module', locations: true,
 	onComment: (block, text, start, end) => { if (block && text.startsWith('*')) comments.push({ text, start, end }); } });
@@ -115,7 +122,7 @@ const exports = ast.body.filter(n => n.type === 'ExportNamedDeclaration').flatMa
 	}
 	return entry;
 });
-const output = JSON.stringify({ schemaVersion: 1, engineVersion: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, engine: engineFile, three: '0.186.0',
+const output = JSON.stringify({ schemaVersion: 1, engineVersion, engine: engineFile, three: '0.186.0',
 	sourceSha256: createHash('sha256').update(source).digest('hex'),
 	conventions: { time: 'seconds', angles: 'radians unless explicitly documented otherwise',
 		coordinates: 'Y up; X/Z ground plane; world units conventionally metres',

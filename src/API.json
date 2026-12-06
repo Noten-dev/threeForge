@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "engineVersion": "3.0.0",
-  "engine": "src/threeforge-v2_6_0.js",
+  "engine": "src/threeForge.js",
   "three": "0.186.0",
-  "sourceSha256": "0226ee2e6cbaaf48c0b898fdd83c15a436efcfeab682a6ce3664cf359865caa3",
+  "sourceSha256": "dfaac018d6279e142958c25ad30268fe07fadccb5caf266db452266ca80217e8",
   "conventions": {
     "time": "seconds",
     "angles": "radians unless explicitly documented otherwise",
@@ -130,7 +130,7 @@
       "feature": "engine",
       "purpose": "Игровой цикл с фиксированным шагом физики: `fixedUpdate(h)` систем вызывается с шагом `fixedTimeStep` секунд (аккумулятор, защита от «спирали смерти» — `maxSubSteps`, `maxFrameDelta`), `update(dt, alpha)` — каждый кадр; `alpha` — доля аккумулятора для интерполяции рендера. Работает через `renderer.setAnimationLoop` (если renderer задан) или rAF.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 55
       },
       "jsdoc": "",
@@ -306,7 +306,7 @@
       "feature": "core",
       "purpose": "InstancedBatcher — пул инстансов поверх THREE.InstancedMesh со «страницами». - add(matrix, color) -> handle; remove(handle) — swap-remove (O(1), плотный массив инстансов, без «дыр»). - Частичная загрузка на GPU: батчер помечает только изменённый диапазон слотов (dirtyMin..dirtyMax) и загружает его через updateRanges — вместо полного bufferSubData на весь pageSize каждый кадр. - frustum culling: собственная растущая boundingSphere на страницу (обновляется из AABB всех инстансов; периодический computeBounds() сжимает её обратно). ИСПРАВЛЕНО (критические баги оригинала в remove()/add()): 1)…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 344
       },
       "jsdoc": "",
@@ -555,7 +555,7 @@
       "feature": "core",
       "purpose": "P5: скретч вместо matrixWorld.clone()",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 7912
       },
       "jsdoc": "",
@@ -649,7 +649,7 @@
       "feature": "lighting",
       "purpose": "SunLight — солнце: параллельные лучи, направление = normalize(position) (светит из position в начало координат; target не нужен). Тени — каскады SunLightShadow (v2.7: 1–4, настраиваются глобально setSunCascadeCount или per-shadow через shadowOptions.cascades), подгоняются под камеру сцены автоматически. ИСПРАВЛЕНО (L3): dispose() теперь вызывает super.dispose() — Light наследует его от Object3D (dispatchEvent 'dispose'), как и в эталонном examples/jsm/lights/SunLight.js. Прежний комментарий («у Light в этом бандле его нет») относился к минифицированной сборке и устарел.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 963
       },
       "jsdoc": "",
@@ -739,7 +739,7 @@
       "feature": "lighting",
       "purpose": "Каскадные тени солнца (CSM) поверх атласа: N фрустумов-срезов view-камеры упакованы в одну карту (`mapSize` = размер ОДНОГО каскада; атлас = mapSize × сумма тайлов). v2.7: число каскадов, схема сплитов, фейд и веса тайлов настраиваются; дефолты покадрово эквивалентны эталону three (examples/jsm/lights/SunLightShadow).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 696
       },
       "jsdoc": "",
@@ -956,7 +956,7 @@
       "feature": "lighting",
       "purpose": "PointLight — точечный источник. ИСПРАВЛЕНО/ДОРАБОТАНО (L2): прежняя версия была заглушкой без shadow, без power и без copy/toJSON/dispose, а комментарий запрещал castShadow («PointLightShadow в бандл не вошёл»). В реальном three r186 (import из 'three') PointLightShadow ЕСТЬ, а WebGLShadowMap.render() для light.isPointLight рендерит куб-карту (6 граней, WebGLCubeRenderTarget) и сам выставляет camera.far = light.distance || camera.far. Поэтому тени точечных источников доступны «из коробки»; по-прежнему opt-in (castShadow = false по умолчанию — куб-тени дороги). Контракт WebGLLights для…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1693
       },
       "jsdoc": "",
@@ -1117,7 +1117,7 @@
       "feature": "lighting",
       "purpose": "SunCycle — директор времени суток. Считает положение/палитру солнца, луны и неба для часа time ∈ [0..24) и записывает результат в связанные цели (всё опционально, null = не трогать): sun (SunLight), hemi (HemisphereLight), moon (DirectionalLight; v2.7 — опционально с тенями), fogColor (общий Color тумана/фона/горизонта), skyUniforms, waterUniforms. v2.7: вместо булева порога — ПЛАВНЫЕ shadow.intensity солнца и луны по высоте светила (поля shadowFactor/moonShadowFactor): ночью застывшая карта заката больше не сэмплируется (интенсивность 0), рассвет/закат без щелчка; shadow-проход по-прежнему выключается (экономия без рекомпиляции программ). sunDirection/moonDirection/sunColor — ЖИВЫЕ объекты: можно отдавать их напрямую в value униформ (uSunDir.value =…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1350
       },
       "jsdoc": "",
@@ -1240,7 +1240,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: SUN_CASCADE_COUNT. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 615
       },
       "jsdoc": "",
@@ -1255,7 +1255,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: SUN_CASCADE_FADE. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 616
       },
       "jsdoc": "",
@@ -1270,7 +1270,7 @@
       "feature": "lighting",
       "purpose": "Число каскадов CSM — ГЛОБАЛЬНОЕ свойство шейдера (define `SUN_LIGHT_CASCADES` в чанке three задаёт размеры униформ-массивов), одно на рендерер; диапазон 1..4 (дефолт 2). `setSunCascadeCount(n)`:\n1. переопределяет define в `ShaderChunk.shadowmap_pars_fragment` — ВСЕ программы, скомпилированные после вызова, согласованы (включая нативный `getSunShadow` и shadowmask);\n2. переконфигурирует все живые `SunLightShadow` (реестр);\n3. помечает материалы с TF-патчем на рекомпиляцию (реестр WeakRef).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 637
       },
       "jsdoc": "",
@@ -1288,7 +1288,7 @@
       "feature": "lighting",
       "purpose": "Число каскадов CSM — ГЛОБАЛЬНОЕ свойство шейдера (define `SUN_LIGHT_CASCADES` в чанке three задаёт размеры униформ-массивов), одно на рендерер; диапазон 1..4 (дефолт 2). `setSunCascadeCount(n)`:\n1. переопределяет define в `ShaderChunk.shadowmap_pars_fragment` — ВСЕ программы, скомпилированные после вызова, согласованы (включая нативный `getSunShadow` и shadowmask);\n2. переконфигурирует все живые `SunLightShadow` (реестр);\n3. помечает материалы с TF-патчем на рекомпиляцию (реестр WeakRef).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 639
       },
       "jsdoc": "",
@@ -1312,7 +1312,7 @@
       "feature": "lighting",
       "purpose": "Глобальные настройки фильтрации теней (для всех материалов с патчем):",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1223
       },
       "jsdoc": "Текущие настройки качества теней (копия).",
@@ -1330,7 +1330,7 @@
       "feature": "lighting",
       "purpose": "Глобальные настройки фильтрации теней (для всех материалов с патчем):",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1236
       },
       "jsdoc": "Изменить качество теней глобально (для всех материалов с installSunShadowPatch).\n\nСмена taps/soft/fadeAllLights перегенерирует GLSL и помечает пропатченные\nматериалы на рекомпиляцию (one-time фриз — зовите на паузе/загрузке);\nsoftMix/softDepthGrowth/softRadius — униформы (без рекомпиляции).\n\n@param {{taps?:number, soft?:boolean|{mix?:number, depthGrowth?:number, radius?:number, enabled?:boolean},\n  softMix?:number, softDepthGrowth?:number, softRadius?:number, fadeAllLights?:boolean}} [q]\n@returns {object} Итоговые настройки (копия).",
@@ -1354,7 +1354,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: SHADOW_QUALITY_PRESETS. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 2830
       },
       "jsdoc": "",
@@ -1375,7 +1375,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: SHADOW_QUALITY_ORDER. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 2858
       },
       "jsdoc": "",
@@ -1390,7 +1390,7 @@
       "feature": "lighting",
       "purpose": "Применить пресет ко всем целям одним вызовом: каскады + тапы + soft + размеры карт солнца/луны/directional + слоты `LightManager` (mapSize/budget/rate). Возвращает копию пресета или null.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 2874
       },
       "jsdoc": "Применить пресет качества теней ко всем связанным целям.\n\nСмена каскадов/тапов/soft ПЕРЕКОМПИЛИРУЕТ пропатченные материалы (one-time\nфриз) — зовите на загрузке/паузе, не в бою.\n\n@param {string|object} preset Имя ('low'|'medium'|'high'|'ultra') или объект-пресет.\n@param {{rig?:object, sun?:THREE.Light, lights?:LightManager, directional?:THREE.DirectionalLight}} [targets]\n  rig — объект createLightRig (возьмёт sun и moon сам);\n  sun — SunLight напрямую (если rig не задан);\n  lights — LightManager (бюджет/частота/размеры карт слотов);\n  directional — одиночный DirectionalLight (размер карты).\n@returns {object|null} Применённый пресет (копия) или null.",
@@ -1423,7 +1423,7 @@
       "feature": "lighting",
       "purpose": "Отладочная визуализация CSM: wireframe-боксы орто-фрустумов каскадов (свой цвет на каскад) + линия направления света. `update(camera)` пересчитывает матрицы каскадов сам — работает и когда теневой проход выключен (ночь/autoUpdate=false). Добавляйте в сцену, зовите `update(camera)` каждый кадр (или системой Engine), `dispose()` по окончании.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 2957
       },
       "jsdoc": "",
@@ -1491,7 +1491,7 @@
       "feature": "gameplay",
       "purpose": "Walker от первого лица: pointer-lock обзор, WASD, спринт, прыжок, гравитация, опора на\n`groundFn`/`terrain.height`, head-bob. Без `document`/`input` — чистая кинематика (тестируется headless).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3201
       },
       "jsdoc": "Walker от первого лица: pointer-lock обзор, WASD + спринт + прыжок,\nгравитация и опора на terrain.height/groundFn, head-bob.\nГоловоногий: без document работает как чистая кинематика (input=null).",
@@ -1648,7 +1648,7 @@
       "feature": "gameplay",
       "purpose": "Оружие/руки от первого лица: отдельная сцена, рисуется ПОСЛЕ основной **в тот же render\ntarget без clearDepth** — корректная окклюзия миром, нулевой клиппинг дальних объектов.\nС активным `PostPipeline` вьюмодель рисуется в `sceneRT` до постэффектов;\nбез постобработки — сразу после мира в текущий буфер. Порядок подключения не важен.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3342
       },
       "jsdoc": "Вьюмодель: отдельная сцена, рисуемая ПОСЛЕ основной в текущий render target\nбез очистки depth — корректная окклюзия миром и нулевой клиппинг дальних\nобъектов. Проход выполняется после сцены: в sceneRT при активной\nпостобработке, иначе в текущий буфер рендера.",
@@ -1800,7 +1800,7 @@
       "feature": "models",
       "purpose": "Парящие острова/камни: `add(object, {amp, freq, phase, rotSpeed, tilt})`, `remove`, `clear`,\n`update(dt)`; `attach(engine)` (priority -5). Bob по sin, медленное вращение и наклон.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3455
       },
       "jsdoc": "",
@@ -1931,7 +1931,7 @@
       "feature": "gameplay",
       "purpose": "В headless-среде (`document === undefined`) `hud.available === false`, все методы безопасны.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3528
       },
       "jsdoc": "Минимальный DOM-HUD в стиле референса: плашка-подсказка снизу\n(«ИГРА · Tab — … · Esc — …»), опциональные промпт и прицел.\nВ headless-среде (без document) — безопасные заглушки.",
@@ -2031,7 +2031,7 @@
       "feature": "models",
       "purpose": "Rim-подсветка (френель) для любого материала с чанком <opaque_fragment>\n(MeshToonMaterial/MeshStandardMaterial/...): пастельный контурный свет,\nкак у стилизованных night-сцен. Совместим с fog/shadow/sway-патчами и\nmaterial.copy (патч регистрируется в tfRecordPatch).\n@param {THREE.Material} material\n@param {object} [options] rim (сила), rimPower, rimColor, uniforms (shared).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3114
       },
       "jsdoc": "Rim-подсветка (френель) для любого материала с чанком <opaque_fragment>\n(MeshToonMaterial/MeshStandardMaterial/...): пастельный контурный свет,\nкак у стилизованных night-сцен. Совместим с fog/shadow/sway-патчами и\nmaterial.copy (патч регистрируется в tfRecordPatch).\n@param {THREE.Material} material\n@param {object} [options] rim (сила), rimPower, rimColor, uniforms (shared).",
@@ -2060,7 +2060,7 @@
       "feature": "models",
       "purpose": "Stylized-материал «как на референсе»: MeshToonMaterial (ступенчатый свет)\n+ gradientMap + rim-френель. Дружит с туманом, тенями v2.7 и sway.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3174
       },
       "jsdoc": "Stylized-материал «как на референсе»: MeshToonMaterial (ступенчатый свет)\n+ gradientMap + rim-френель. Дружит с туманом, тенями v2.7 и sway.",
@@ -2088,7 +2088,7 @@
       "feature": "models",
       "purpose": "Градиентная карта для MeshToonMaterial: ступени «toon»-освещения.\n@param {number|number[]} stepsOrLevels число ступеней (2..8) или массив уровней 0..1.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3147
       },
       "jsdoc": "Градиентная карта для MeshToonMaterial: ступени «toon»-освещения.\n@param {number|number[]} stepsOrLevels число ступеней (2..8) или массив уровней 0..1.",
@@ -2121,7 +2121,7 @@
       "feature": "lighting",
       "purpose": "Патчит материал для теней (v2.7 — генерируемый GLSL под текущие настройки качества): CSM-выбор каскада `SunLight` (цикл на ЛЮБОЕ число каскадов), N-таповый Vogel-PCF с footprint-клампом и temporal-ротацией (`tfShadowRot`), soft-режим (второе широкое кольцо, `tfShadowSoft`), фейд теней по туману (`tfShadowFade`) — для солнца И (опция `fadeAllLights`, вкл. по умолчанию) для directional/spot/point через обёртку `tfFadeShadow(<call>, -geometryPosition.z)`. Компонуется с туманом/дизером/emissive; ключ кэша программ — динамический (число каскадов + тапы + soft + fadeAll), поэтому смена `setShadowQuality`/`setSunCascadeCount` не переиспользует молча старую программу. Патч корректен при ЛЮБОМ `renderer.shadowMap.type` (PCF/PCFSoft → Vogel; Basic/VSM → встроенный getShadow того же типа сэмплера).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1311
       },
       "jsdoc": "",
@@ -2145,7 +2145,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: TF_SUN_SHADOW_FN. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1220
       },
       "jsdoc": "",
@@ -2160,7 +2160,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: TF_SHADOW_UNIFORMS. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1086
       },
       "jsdoc": "",
@@ -2180,7 +2180,7 @@
       "feature": "lighting",
       "purpose": "Стабильный ключ кэша программ: base(three) + метки патчей ThreeForge.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 997
       },
       "jsdoc": "",
@@ -2209,7 +2209,7 @@
       "feature": "lighting",
       "purpose": "Журнал патчей — для корректного clone() (см. cloneMaterialPatched).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1016
       },
       "jsdoc": "",
@@ -2238,7 +2238,7 @@
       "feature": "lighting",
       "purpose": "Композиция onBeforeCompile: предыдущий патч вызывается ПЕРЕД новым.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1023
       },
       "jsdoc": "",
@@ -2267,7 +2267,7 @@
       "feature": "lighting",
       "purpose": "Клонировать материал, СОХРАНИВ патчи ThreeForge (туман/тени/дизер/emissive).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1042
       },
       "jsdoc": "Клонировать материал, СОХРАНИВ патчи ThreeForge (туман/тени/дизер/emissive).\n\n`material.clone()` в three r186 не переносит onBeforeCompile — копия\nвозвращается «голой». Этот метод клонирует материал и повторяет на копии\nвсе зарегистрированные патчи в исходном порядке.\n\n@param {THREE.Material} material\n@returns {THREE.Material} Клон с теми же патчами.",
@@ -2291,7 +2291,7 @@
       "feature": "lighting",
       "purpose": "DirectionalLight — направленный свет (солнце вне CSM, луна, прожекторы «из бесконечности», вспышки молний). Направление = position → target. Надстройка над THREE.DirectionalLight: - разумные дефолты теней (bias/normalBias/radius/mapSize); - fitShadowCamera(target) — подгонка орто-фрустума под объект/Box3 (+ снап на тексельную сетку: тени не «кипят» при движении света); - followCamera(camera) — свет «едет» вместе с камерой (бесконечные миры: теневая карта покрывает только окрестность игрока). ВАЖНО: three читает light.target.matrixWorld (WebGLLights.setupView и LightShadow.updateMatrices).…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1780
       },
       "jsdoc": "",
@@ -2434,7 +2434,7 @@
       "feature": "lighting",
       "purpose": "SpotLight — конус. Надстройка над THREE.SpotLight: дефолты теней, setCone()/aimAt(), подгонка near/far теневой камеры под конус.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1945
       },
       "jsdoc": "",
@@ -2606,7 +2606,7 @@
       "feature": "lighting",
       "purpose": "Управляет пулом точечных источников и прожекторов: отбирает видимые по приоритету,\nплавно меняет интенсивность, добавляет мерцание и планирует обновление теней.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 2128
       },
       "jsdoc": "",
@@ -2968,7 +2968,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: LIGHT_FLICKER. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1631
       },
       "jsdoc": "",
@@ -2996,7 +2996,7 @@
       "feature": "lighting",
       "purpose": "Значение мерцания (множитель интенсивности) для конфига f в момент t.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 1656
       },
       "jsdoc": "",
@@ -3030,7 +3030,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: createLightRig. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 2005
       },
       "jsdoc": "",
@@ -3058,7 +3058,7 @@
       "feature": "lighting",
       "purpose": "Включить на материале «живое» свечение (светящуюся текстуру).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3825
       },
       "jsdoc": "Включить на материале «живое» свечение (светящуюся текстуру).\n\nПатч компонуется с туманом/тенями/дизером и добавляет стабильный ключ кэша\nпрограмм (tfAddProgramCacheKey), поэтому материалы с разными опциями\nсвечения НЕ сливаются в одну шейдерную программу.\n\n@param {THREE.Material} material MeshStandard/Physical/Lambert/Phong/Toon.\n@param {object} [options]\n@param {THREE.Texture} [options.map] Текстура свечения (свой сэмплер,\n  НЕ material.emissiveMap — штатная карта three продолжает работать).\n@param {THREE.ColorRepresentation} [options.color=0xffffff] Цвет свечения.\n@param {number} [options.intensity=1] HDR-сила; > 1 → попадает в bloom.\n@param {[number,number]} [options.uvScale] / [options.uvOffset] Тайлинг.\n@param {[number,number]} [options.scroll] Скорость UV-скролла (uv/с).\n@param {number} [options.pulseSpeed] Гц пульсации (0 = нет).\n@param {number} [options.pulseAmount] Глубина пульсации (0..1+).\n@param {number} [options.flicker] Глубина мерцания (0..1).\n@param {number} [options.phase] Фаза (для рассинхронизации экземпляров).\n@param {'none'|'alpha'|'luma'} [options.mask] Канал маски свечения.\n@param {object|false} [options.fresnel] { power, amount, color } — ободок.\n@param {boolean} [options.instancePhase] Разная фаза на экземпляр InstancedMesh.\n@returns {THREE.Material} Тот же материал (патчится на месте).",
@@ -3087,7 +3087,7 @@
       "feature": "lighting",
       "purpose": "Обновить параметры уже пропатченного материала (без рекомпиляции, если не меняются define'ы: map/fresnel/instancePhase задаются один раз).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3894
       },
       "jsdoc": "Обновить параметры уже пропатченного материала (без рекомпиляции, если не\nменяются define'ы: map/fresnel/instancePhase задаются один раз).",
@@ -3116,7 +3116,7 @@
       "feature": "lighting",
       "purpose": "EmissiveManager — время и транзиенты свечения. Держит общее время (TF_EMISSIVE_TIME) и список материалов; умеет вспышки (flash) и плавную смену силы (setIntensity с tween). Регистрируется как система Engine (update(dt)).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3925
       },
       "jsdoc": "",
@@ -3315,7 +3315,7 @@
       "feature": "lighting",
       "purpose": "Строка GLSL: TF_EMISSIVE_GLSL. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3719
       },
       "jsdoc": "",
@@ -3330,7 +3330,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: TF_EMISSIVE_TIME. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3717
       },
       "jsdoc": "",
@@ -3348,7 +3348,7 @@
       "feature": "lighting",
       "purpose": "@param {string} [kind='glow'] Один из EMISSIVE_TEXTURE_KINDS.\n@param {number} [size=256]\n@param {{color?:THREE.ColorRepresentation, seed?:number, scale?:number,\n  alphaMask?:boolean}} [options]\n@returns {THREE.DataTexture}",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4044
       },
       "jsdoc": "@param {string} [kind='glow'] Один из EMISSIVE_TEXTURE_KINDS.\n@param {number} [size=256]\n@param {{color?:THREE.ColorRepresentation, seed?:number, scale?:number,\n  alphaMask?:boolean}} [options]\n@returns {THREE.DataTexture}",
@@ -3382,7 +3382,7 @@
       "feature": "lighting",
       "purpose": "Удобный конструктор «светящегося» материала: MeshStandardMaterial с\nустановленным emissive-патчем.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4156
       },
       "jsdoc": "Удобный конструктор «светящегося» материала: MeshStandardMaterial с\nустановленным emissive-патчем.\n\n@param {object} [options] См. installEmissivePatch + { roughness, metalness,\n  color, emissive, emissiveIntensity, side, transparent }.\n@returns {THREE.MeshStandardMaterial}",
@@ -3410,7 +3410,7 @@
       "feature": "lighting",
       "purpose": "Данные/помощник: EMISSIVE_TEXTURE_KINDS. Дневной цикл, солнце/луна, локальные источники, бюджет теней и анимированное свечение.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4035
       },
       "jsdoc": "",
@@ -3425,7 +3425,7 @@
       "feature": "weather",
       "purpose": "FogManager — система Engine (update(dt)). Связи (всё опционально, null = не трогать): scene.fog — near/far/color (совместимость + fallback непропатченных) camera — адаптивный far (adaptiveFar) sunCycle — автопогода (время/закат) + живой sunDirection baseColor — «горизонт» от SunCycle (база финального цвета) sky / skyRadius — follow+scale купола под camera.far skyUniforms — uSkyFogAmt (скай-туман; цвет — общий tfFogColor) waterLevel — подводный оверлей (камера ниже → exp2 муть) Поток кадра: погода-цель (пресет ИЛИ auto по SunCycle) → экспоненциальное сглаживание → подводный бленд → commit…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4324
       },
       "jsdoc": "",
@@ -3587,7 +3587,7 @@
       "feature": "weather",
       "purpose": "installFogPatch — единый туман в стандартных материалах three.js. Ставится ПОСЛЕ installSunShadowPatch (или до — порядок не важен: патчи компонируются, участки шейдера не пересекаются). material.fog должен быть true (define USE_FOG ставит рендерер при scene.fog !== null && material.fog). Кэш программ: базовый customProgramCacheKey() = onBeforeCompile.toString(), поэтому пропатченные и…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4240
       },
       "jsdoc": "",
@@ -3616,7 +3616,7 @@
       "feature": "weather",
       "purpose": "Строка GLSL: TF_FOG_GLSL. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4171
       },
       "jsdoc": "",
@@ -3631,7 +3631,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: FOG_PRESETS. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4289
       },
       "jsdoc": "",
@@ -3652,7 +3652,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: FOG_PRESET_ORDER. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4319
       },
       "jsdoc": "",
@@ -3667,7 +3667,7 @@
       "feature": "weather",
       "purpose": "ParticleManager — система Engine (fixedUpdate: симуляция CPU-пулов; update: время/центр/качество/упаковка). Владеет атласом, общими униформами (uTime/uCenter/uWind — одни объекты на все поля), гравитацией и ветром (ветер пишет WeatherManager — влияет и на GPU-поля, и на CPU-частицы). Адаптивное качество: FPS-EMA от engine.stats; тиры low/medium/high переключаются с гистерезисом (< 34 вниз, > 56 вверх) и кулдауном 3 с — бюджеты GPU-полей масштабируются множителем, буферы НЕ пересоздаются. Режим 'auto' или фиксированный (клавиша B в игре).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5458
       },
       "jsdoc": "",
@@ -3856,7 +3856,7 @@
       "feature": "weather",
       "purpose": "ParticleField — GPU-поле со статическими seed-атрибутами. Менеджер обновляет время, мировую позицию камеры и интегралы перемещения; standalone-поле делает это через `update(dt, camera)`. `configure`, `setIntensity`, `setBudget`, `setBox` сохраняют материал и буферы. Изменение размера бокса перераспределяет частицы; погода использует фиксированный объём.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5026
       },
       "jsdoc": "",
@@ -3994,7 +3994,7 @@
       "feature": "weather",
       "purpose": "ParticleSystem — CPU-пул частиц (один draw call на систему). Память: один Float32Array со stride TF_PSTRIDE (27 float на частицу) — SoA- доступ в симуляции, swap-remove при смерти (copyWithin 108 байт), живой префикс [0, live) всегда плотный. Атрибуты упакованы в три vec4 на инстанс (позиция+размер / цвет+альфа / поворот+тайл+растяжение) и загружаются updateRanges ТОЛЬКО на длину живого префикса. Эмиттеры: непрерывные (rate + аккумулятор в fixedUpdate, с защитой от «пулемёта» после лагов) и разовые burst(cfg, count). Конфиг спавна — обычный объект (создаётся один раз на эмиттер/пресет, НЕ в…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5173
       },
       "jsdoc": "",
@@ -4126,7 +4126,7 @@
       "feature": "weather",
       "purpose": "WeatherManager — режимы clear/rain/snow/storm, плавные переходы, общий ветер для GPU- и CPU-частиц. Интенсивность управляет плотностью осадков; прозрачность настраивается отдельно. Дождь — ориентированные по скорости тонкие следы, снег — спрайты с разбросом размера, скорости, вращением и дрейфом. Под водой осадки и эмиттер брызг отключаются. Регистрируйте погоду перед ParticleManager: `engine.addSystem(weather, -1)`.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5648
       },
       "jsdoc": "",
@@ -4282,7 +4282,7 @@
       "feature": "weather",
       "purpose": "Генерирует процедурный атлас спрайтов частиц 2×2 (`DataTexture`, RGBA): мягкие круги, вспышки/кольца, звезда с гало, снежинка — для `createParticleMaterial` и `ParticleSystem`.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4682
       },
       "jsdoc": "",
@@ -4306,7 +4306,7 @@
       "feature": "weather",
       "purpose": "createParticleMaterial — фабрика материалов частиц. mode: 'gpu-sprite' | 'gpu-streak' | 'cpu'; additive — аддитивный блендинг. fogUniforms — ССЫЛКИ на uniform-объекты FogManager (live, без копий). shared — общие униформы ParticleManager (uTime/uCenter/uWind): одна запись на кадр видна всем полям сразу.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4950
       },
       "jsdoc": "",
@@ -4330,7 +4330,7 @@
       "feature": "weather",
       "purpose": "InstancedBufferGeometry — в бандл класс не вошёл, но WebGLRenderer и WebGLBindingStates работают с ним по контракту: - geometry.isInstancedBufferGeometry → renderInstances(start, count, min(instanceCount, _maxInstanceCount)); - _maxInstanceCount рендерер сам выставляет из первого инстанс-атрибута (meshPerAttribute * count) и удаляет при dispose геометрии.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4663
       },
       "jsdoc": "",
@@ -4373,7 +4373,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_TILE_PAD. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4678
       },
       "jsdoc": "",
@@ -4388,7 +4388,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_TILE_SCALE. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4679
       },
       "jsdoc": "",
@@ -4403,7 +4403,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_TILE_PAD_UV. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4680
       },
       "jsdoc": "",
@@ -4418,7 +4418,7 @@
       "feature": "weather",
       "purpose": "Строка GLSL: TF_PARTICLES_GLSL_COMMON_VERT. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4755
       },
       "jsdoc": "",
@@ -4433,7 +4433,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_PARTICLES_SPRITE_VERT. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4815
       },
       "jsdoc": "",
@@ -4448,7 +4448,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_PARTICLES_STREAK_VERT. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4836
       },
       "jsdoc": "",
@@ -4463,7 +4463,7 @@
       "feature": "weather",
       "purpose": "Строка GLSL: TF_PARTICLES_CPU_VERT. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4864
       },
       "jsdoc": "",
@@ -4478,7 +4478,7 @@
       "feature": "weather",
       "purpose": "Строка GLSL: TF_PARTICLES_FRAG. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 4895
       },
       "jsdoc": "",
@@ -4493,7 +4493,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_PSTRIDE. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5151
       },
       "jsdoc": "",
@@ -4508,7 +4508,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_POS. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4523,7 +4523,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_VEL. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4538,7 +4538,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_AGE. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4553,7 +4553,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_INVLIFE. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4568,7 +4568,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_SIZE0. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4583,7 +4583,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_SIZE1. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4598,7 +4598,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_ROT0. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4613,7 +4613,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_ROTV. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4628,7 +4628,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_C0. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4643,7 +4643,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_C1. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4658,7 +4658,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_ALPHA. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4673,7 +4673,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_FADEIN. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4688,7 +4688,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_DRAG. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4703,7 +4703,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_GSCALE. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4718,7 +4718,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_TILE. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4733,7 +4733,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_STRETCH. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4748,7 +4748,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_WINDF. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4763,7 +4763,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_TURBA. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4778,7 +4778,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_P_TURBF. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5152
       },
       "jsdoc": "",
@@ -4793,7 +4793,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_QUALITY_MUL. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5436
       },
       "jsdoc": "",
@@ -4813,7 +4813,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_QUALITY_ORDER. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5437
       },
       "jsdoc": "",
@@ -4828,7 +4828,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: TF_QUALITY_TIERS. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5438
       },
       "jsdoc": "",
@@ -4843,7 +4843,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: WEATHER_MODES. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5630
       },
       "jsdoc": "",
@@ -4864,7 +4864,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: WEATHER_ORDER. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 5636
       },
       "jsdoc": "",
@@ -4879,7 +4879,7 @@
       "feature": "weather",
       "purpose": "Данные/помощник: defaultFogUniforms. Меняет видимость, осадки, ветер и молнии; GPU-поле для массовых частиц, CPU-система для эмиттеров/залпов.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 7971
       },
       "jsdoc": "",
@@ -4894,7 +4894,7 @@
       "feature": "terrain",
       "purpose": "createPRNG — детерминированный 32-битный генератор (mulberry32-подобный). Тот же алгоритм, что был в оригинале — seed-миры воспроизводимы.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6039
       },
       "jsdoc": "",
@@ -4922,7 +4922,7 @@
       "feature": "terrain",
       "purpose": "SimplexNoise — 2D симплекс-шум (таблица перестановок из seed).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6058
       },
       "jsdoc": "",
@@ -4976,7 +4976,7 @@
       "feature": "terrain",
       "purpose": "fbm — фрактальный шум (сумма октав с нормировкой).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6112
       },
       "jsdoc": "",
@@ -5015,7 +5015,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: SIMPLEX_GRAD3. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6050
       },
       "jsdoc": "",
@@ -5030,7 +5030,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: SIMPLEX_F2. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6055
       },
       "jsdoc": "",
@@ -5045,7 +5045,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: SIMPLEX_G2. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6056
       },
       "jsdoc": "",
@@ -5060,7 +5060,7 @@
       "feature": "terrain",
       "purpose": "Terrain — процедурный высотный ландшафт: height(x,z), normal(), buildChunkGeometry(), scatter() (деревья/камни/трава). ИСПРАВЛЕНО/УЛУЧШЕНО: - height() больше НЕ создаёт замыкания и объекты-опции на каждый вызов (это горячий путь: физика дёргает его 5 раз на тело на шаг) — меньше GC; - buildChunkGeometry() теперь пишет АНАЛИТИЧЕСКИЕ нормали в атрибут normal (раньше они считались и выбрасывались, а затем computeVertexNormals() пересчитывал худшие — были швы на стыках чанков и двойная работа); - индекс чанка Uint16, когда вершин < 65536 (экономия памяти/пропускной способности), Uint32 — только…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6132
       },
       "jsdoc": "",
@@ -5315,7 +5315,7 @@
       "feature": "terrain",
       "purpose": "Сеточный кэш высот для физики (v3.0, T2). Источник — функция `height(x, z)`; значения сэмплируются лениво в узлах сетки `cellSize` и интерполируются билинейно. `refreshRegion()` перечитывает кэш в мировом прямоугольнике после правок террейна, `clear()` сбрасывает кэш целиком. Используется как коллайдер: `PhysicsWorld.setHeightfieldGrid(collider)`.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6721
       },
       "jsdoc": "Сеточный кэш высот для физики. Источник задаётся функцией height(x,z),\nrefreshRegion() перечитывает кэш в прямоугольнике (после правок террейна),\nheight() интерполирует значения билинейно. По умолчанию cellSize = 8.",
@@ -5431,7 +5431,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TERRAIN_SAND. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6126
       },
       "jsdoc": "",
@@ -5446,7 +5446,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TERRAIN_SNOW. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6127
       },
       "jsdoc": "",
@@ -5461,7 +5461,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TERRAIN_ROCK. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6128
       },
       "jsdoc": "",
@@ -5476,7 +5476,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TERRAIN_GRASS_A. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6129
       },
       "jsdoc": "",
@@ -5491,7 +5491,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TERRAIN_GRASS_B. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6130
       },
       "jsdoc": "",
@@ -5506,7 +5506,7 @@
       "feature": "physics",
       "purpose": "Тело для `PhysicsWorld`: форма `sphere` | `box` (AABB), масса, линейная/угловая скорость, restitution/friction, режим сна. Обычно создаётся через `physics.addBody(options)`.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6579
       },
       "jsdoc": "",
@@ -5575,7 +5575,7 @@
       "feature": "physics",
       "purpose": "Пространственный хеш (равномерная сетка) для broadphase.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6623
       },
       "jsdoc": "",
@@ -5655,7 +5655,7 @@
       "feature": "physics",
       "purpose": "Лёгкий физический мир без внешних зависимостей: интеграция, коллизии sphere/box, broadphase (перебор → пространственный хеш при hashThreshold), итеративный импульсный решатель, сны тел, heightfield-рельеф, raycast. Шаг — `step(dt)` (подключайте к `Engine` как систему: `engine.addSystem({ fixedUpdate: h => physics.step(h) })`).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 6830
       },
       "jsdoc": "",
@@ -5865,7 +5865,7 @@
       "feature": "gameplay",
       "purpose": "Клавиатура, мышь и геймпад с общими привязками действий.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 7290
       },
       "jsdoc": "",
@@ -6167,7 +6167,7 @@
       "feature": "gameplay",
       "purpose": "AudioManager — WebAudio: процедурные тоны (playTone) и сэмплы (play). ИСПРАВЛЕНО/УЛУЧШЕНО: - supported-флаг вместо мёртвого выражения в конструкторе; - loadBuffer/play больше не падают, если AudioContext недоступен; - узлы (osc/gain/panner) отключаются по onended — не копятся в графе.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 7623
       },
       "jsdoc": "",
@@ -6382,7 +6382,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_FS_VERT. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 7973
       },
       "jsdoc": "",
@@ -6397,7 +6397,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_AO_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 7980
       },
       "jsdoc": "",
@@ -6412,7 +6412,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_AO_BLUR_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8077
       },
       "jsdoc": "",
@@ -6427,7 +6427,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_COMPOSITE_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8126
       },
       "jsdoc": "",
@@ -6442,7 +6442,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_DEBUG_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8174
       },
       "jsdoc": "",
@@ -6457,7 +6457,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_FXAA_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8220
       },
       "jsdoc": "",
@@ -6472,7 +6472,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_NORMAL_VERT. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8488
       },
       "jsdoc": "",
@@ -6487,7 +6487,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_NORMAL_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8512
       },
       "jsdoc": "",
@@ -6502,7 +6502,7 @@
       "feature": "render",
       "purpose": "Постпроцессинг поверх `renderer`: SSAO, TAA + motion vectors, god-rays, bloom, FXAA, финальный composite. `post.attach(engine)` выбирает пайплайн для автоматического рендера, переводит туман в `linear` и устанавливает `renderer.info.autoReset = false`. Пользовательский `engine.renderOverride` имеет приоритет и не меняется при подключении или отключении пайплайна.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8525
       },
       "jsdoc": "",
@@ -6792,7 +6792,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_VELOCITY_VERT. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8255
       },
       "jsdoc": "",
@@ -6807,7 +6807,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_VELOCITY_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8279
       },
       "jsdoc": "",
@@ -6822,7 +6822,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_TAA_RESOLVE_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8286
       },
       "jsdoc": "",
@@ -6837,7 +6837,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_TAA_BLIT_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8357
       },
       "jsdoc": "",
@@ -6852,7 +6852,7 @@
       "feature": "render",
       "purpose": "Данные/помощник: TF_VELOCITY_LAYER. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8474
       },
       "jsdoc": "",
@@ -6867,7 +6867,7 @@
       "feature": "render",
       "purpose": "Halton(i, base) — низко-дискрепансная последовательность для джиттера.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8476
       },
       "jsdoc": "",
@@ -6896,7 +6896,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_RAYS_BRIGHT_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8377
       },
       "jsdoc": "",
@@ -6911,7 +6911,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_RAYS_BLUR_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8391
       },
       "jsdoc": "",
@@ -6926,7 +6926,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_FINAL_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8441
       },
       "jsdoc": "",
@@ -6941,7 +6941,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_BLOOM_BRIGHT_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8412
       },
       "jsdoc": "",
@@ -6956,7 +6956,7 @@
       "feature": "render",
       "purpose": "Строка GLSL: TF_BLOOM_BLUR_FRAG. SSAO, TAA, FXAA, bloom, god-rays и цветокоррекция на общей сцене.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 8428
       },
       "jsdoc": "",
@@ -6971,7 +6971,7 @@
       "feature": "core",
       "purpose": "Строка GLSL: TF_DITHER_PARS_GLSL. Уменьшает число draw calls и видимых объектов; ускоряет поиск пересечения луча с мешем.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 9711
       },
       "jsdoc": "",
@@ -6986,7 +6986,7 @@
       "feature": "core",
       "purpose": "Строка GLSL: TF_DITHER_MAIN_GLSL. Уменьшает число draw calls и видимых объектов; ускоряет поиск пересечения луча с мешем.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 9717
       },
       "jsdoc": "",
@@ -7001,7 +7001,7 @@
       "feature": "core",
       "purpose": "Патчит материал dither-LOD: униформа `uDitherFade` + IGN-шум по `gl_FragCoord` — пиксели отбрасываются при fade < 1 (плавное растворение между уровнями `LODGroup` без щелчков геометрии).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 9722
       },
       "jsdoc": "",
@@ -7034,7 +7034,7 @@
       "feature": "core",
       "purpose": "Данные/помощник: LODGroup. Уменьшает число draw calls и видимых объектов; ускоряет поиск пересечения луча с мешем.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 9751
       },
       "jsdoc": "",
@@ -7144,7 +7144,7 @@
       "feature": "core",
       "purpose": "Мировая bounding-сфера объекта.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 9960
       },
       "jsdoc": "Мировая bounding-сфера объекта.\n\nПриоритет источника: `object.boundingSphere` у InstancedMesh/CullGroup\n(«живая» сфера батчера) → `geometry.boundingSphere` → union сфер детей\n(рекурсивно, для Group без геометрии) → `Box3.setFromObject()`.\n\n@param {THREE.Object3D} object - Объект (мировые матрицы должны быть свежими).\n@param {THREE.Sphere} out - Куда писать результат.\n@param {number} [depth=0] - Внутреннее: уровень рекурсии (индекс скретча).\n@returns {THREE.Sphere|null} `out`, либо `null`, если границ нет вовсе.",
@@ -7178,7 +7178,7 @@
       "feature": "core",
       "purpose": "BVH по сферам: медианные сплиты по длинной оси центроидов, плоские массивы.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 9989
       },
       "jsdoc": "",
@@ -7252,7 +7252,7 @@
       "feature": "core",
       "purpose": "Frustum-куллинг объектов сцены через `CullBVH`: у добавленных объектов считаются мировые bounding-сферы, невидимые отключаются до рендера. Работает батчами за кадр.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 10110
       },
       "jsdoc": "",
@@ -7372,7 +7372,7 @@
       "feature": "core",
       "purpose": "Софтверный Hi-Z окклюзионный куллинг (CPU, без GPU-запросов, классика GPU Gems ch.29): сетка глубин ~128×72; окклюдеры (крупные непрозрачные AABB) консервативно растеризуются в сетку, окклюды (bounding-сферы) отбрасываются, если полностью перекрыты.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 10253
       },
       "jsdoc": "",
@@ -7550,7 +7550,7 @@
       "feature": "core",
       "purpose": "BVH по треугольникам BufferGeometry для быстрых локальных raycast. Геометрия обязательна; position не должен быть interleaved. raycastMesh переводит мировой луч в локальную систему меша и результат обратно.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 10509
       },
       "jsdoc": "",
@@ -7639,7 +7639,7 @@
       "feature": "core",
       "purpose": "Возвращает hit {distance, point(мир), normal(мир), faceIndex, u, v} или null.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 10779
       },
       "jsdoc": "",
@@ -7687,7 +7687,7 @@
       "feature": "core",
       "purpose": "Объект функций для **неподвижных** мешей. Исходные matrixWorld должны быть\nобновлены до вызова; вершины результата находятся в мировых координатах,\nпоэтому parent должен иметь единичную трансформацию. Внешние материалы\nпереиспользуются, исходные geometry не освобождаются автоматически.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 10801
       },
       "jsdoc": "",
@@ -7749,7 +7749,7 @@
       "feature": "terrain",
       "purpose": "без аргумента — модульные константы TERRAIN_* (прежнее поведение).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 10975
       },
       "jsdoc": "",
@@ -7773,7 +7773,7 @@
       "feature": "terrain",
       "purpose": "Потоковая подгрузка чанков террейна вокруг камеры (focus): пул Web Worker’ов собирает геометрию (`buildTerrainWorkerSource`), LOD-кольца, бюджет времени на кадр, таймаут зависшего воркера с деградацией в синхронный режим.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11048
       },
       "jsdoc": "",
@@ -7930,7 +7930,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TERRAIN_TEXTURE_KINDS. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11481
       },
       "jsdoc": "",
@@ -7945,7 +7945,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TF_TERRAIN_TEX_STYLE. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11483
       },
       "jsdoc": "",
@@ -7968,7 +7968,7 @@
       "feature": "terrain",
       "purpose": "Процедурная цветовая карта terрейна (тайлящаяся).\n@param {string} [kind='grass'] Один из TERRAIN_TEXTURE_KINDS.\n@param {number} [size=256]\n@param {{seed?:number, mode?:'detail'|'albedo', contrast?:number, anisotropy?:number}} [options]\n  mode 'detail' (по умолчанию) — яркость вокруг 1.0: карта УМНОЖАЕТСЯ на\n  vertexColors террейна (палитра Terrain остаётся ведущей);\n  mode 'albedo' — полноцветная текстура (для материалов без vertexColors).\n@returns {THREE.DataTexture}",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11705
       },
       "jsdoc": "Процедурная цветовая карта terрейна (тайлящаяся).\n@param {string} [kind='grass'] Один из TERRAIN_TEXTURE_KINDS.\n@param {number} [size=256]\n@param {{seed?:number, mode?:'detail'|'albedo', contrast?:number, anisotropy?:number}} [options]\n  mode 'detail' (по умолчанию) — яркость вокруг 1.0: карта УМНОЖАЕТСЯ на\n  vertexColors террейна (палитра Terrain остаётся ведущей);\n  mode 'albedo' — полноцветная текстура (для материалов без vertexColors).\n@returns {THREE.DataTexture}",
@@ -8002,7 +8002,7 @@
       "feature": "terrain",
       "purpose": "Процедурная normal-карта террейна (из того же поля высот, что и цвет — микрорельеф согласован с яркостью). @returns {THREE.DataTexture}",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11747
       },
       "jsdoc": "Процедурная normal-карта террейна (из того же поля высот, что и цвет —\nмикрорельеф согласован с яркостью).\n@returns {THREE.DataTexture}",
@@ -8036,7 +8036,7 @@
       "feature": "terrain",
       "purpose": "Комплект «цвет + нормаль» из ОДНОГО прохода генерации (дешевле пары отдельных вызовов: поля высот/зерна считаются один раз). @returns {{map:THREE.DataTexture, normalMap:THREE.DataTexture, height:Float32Array}}",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11762
       },
       "jsdoc": "Комплект «цвет + нормаль» из ОДНОГО прохода генерации (дешевле пары\nотдельных вызовов: поля высот/зерна считаются один раз).\n@returns {{map:THREE.DataTexture, normalMap:THREE.DataTexture, height:Float32Array}}",
@@ -8070,7 +8070,7 @@
       "feature": "terrain",
       "purpose": "Сплат-карта чанка террейна (v3.0, T3): `DataTexture` RGBA с весами покрытий `[grass, rock, sand, dirt]` (сумма нормирована к 1). Распределение — по высоте и наклону (песок у воды, камень на склонах/высоте) с шумовыми пятнами земли. Раскопки: `| terrain.getEditDelta(x,z)| > eps` форсирует `dirt` (голая почва). Используется в `createTerrainMaterial({ splatmap })` / `installTerrainDetailPatch(material, { splatmap })`.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11815
       },
       "jsdoc": "Сплат-карта чанка террейна: RGBA-веса покрытий [grass, rock, sand, dirt].\nКаждый тексель — сумма четырёх весов, нормированная к 1 (8-битные каналы).\n\nРаскопки: |terrain.getEditDelta(x,z)| > eps форсирует dirt (голая почва).\nРаспределение по высоте (песок у воды, камень на склонах/высоте) и шуму.\n\n@param {Terrain} terrain\n@param {number} [chunkX=0]\n@param {number} [chunkZ=0]\n@param {number} [size=128] сторона текстуры (>= 8)\n@param {{chunkSize?:number, seed?:number, eps?:number, anisotropy?:number,\n  sandEdge?:number, slopeRock?:number, waterLevel?:number, amplitude?:number}} [opts]\n@returns {THREE.DataTexture}",
@@ -8114,7 +8114,7 @@
       "feature": "terrain",
       "purpose": "height: Float32Array size*size в [0,1]; strength — глубина микрорельефа.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11654
       },
       "jsdoc": "",
@@ -8148,7 +8148,7 @@
       "feature": "terrain",
       "purpose": "Строка GLSL: TF_TERRAIN_DETAIL_GLSL. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 11950
       },
       "jsdoc": "",
@@ -8163,7 +8163,7 @@
       "feature": "terrain",
       "purpose": "Строка GLSL: TF_TERRAIN_DETAIL_VERT. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12049
       },
       "jsdoc": "",
@@ -8178,7 +8178,7 @@
       "feature": "terrain",
       "purpose": "Строка GLSL: TF_TERRAIN_SPLAT_GLSL. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12003
       },
       "jsdoc": "",
@@ -8193,7 +8193,7 @@
       "feature": "terrain",
       "purpose": "Строка GLSL: TF_TERRAIN_DETAIL_COLOR. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12062
       },
       "jsdoc": "",
@@ -8208,7 +8208,7 @@
       "feature": "terrain",
       "purpose": "Строка GLSL: TF_TERRAIN_DETAIL_ROUGH. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12069
       },
       "jsdoc": "",
@@ -8223,7 +8223,7 @@
       "feature": "terrain",
       "purpose": "Строка GLSL: TF_TERRAIN_DETAIL_NORMAL. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12073
       },
       "jsdoc": "",
@@ -8238,7 +8238,7 @@
       "feature": "terrain",
       "purpose": "Живые униформы detail-патча. options.textures = {grass:{map,normalMap}, ...}; пропущенные слоты — нейтральные заглушки (белая карта / плоская нормаль). Параметры бленда: из options.terrain (waterLevel/amplitude) ИЛИ options.blend ({sandEdge, slopeRock, snowStart, snowEnd}) + options.yOffset (сдвиг мира).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12206
       },
       "jsdoc": "Живые униформы detail-патча. options.textures = {grass:{map,normalMap}, ...};\nпропущенные слоты — нейтральные заглушки (белая карта / плоская нормаль).\nПараметры бленда: из options.terrain (waterLevel/amplitude) ИЛИ options.blend\n({sandEdge, slopeRock, snowStart, snowEnd}) + options.yOffset (сдвиг мира).",
@@ -8262,7 +8262,7 @@
       "feature": "terrain",
       "purpose": "Патч детализации для MeshStandard/PhysicalMaterial (и других материалов с\nчанками map/roughness/normal — проверяется наличие тегов, иначе warning).\noptions.splatmap (DataTexture или {texture,...}) добавляет splat-слой:\nвеса [grass, rock, sand, dirt] смешиваются с процедурными, dirt форсируется\nраскопками (createTerrainSplatmap).\n@param {THREE.Material} material\n@param {object} [options] те же поля, что у createTerrainDetailUniforms.\n@returns {THREE.Material} тот же материал (патчуется на месте).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12289
       },
       "jsdoc": "Патч детализации для MeshStandard/PhysicalMaterial (и других материалов с\nчанками map/roughness/normal — проверяется наличие тегов, иначе warning).\noptions.splatmap (DataTexture или {texture,...}) добавляет splat-слой:\nвеса [grass, rock, sand, dirt] смешиваются с процедурными, dirt форсируется\nраскопками (createTerrainSplatmap).\n@param {THREE.Material} material\n@param {object} [options] те же поля, что у createTerrainDetailUniforms.\n@returns {THREE.Material} тот же материал (патчуется на месте).",
@@ -8291,7 +8291,7 @@
       "feature": "terrain",
       "purpose": "Готовый материал террейна: MeshStandardMaterial (vertexColors) + патч\nдетализации + (опционально) туман и CSM-тени.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12432
       },
       "jsdoc": "Готовый материал террейна: MeshStandardMaterial (vertexColors) + патч\nдетализации + (опционально) туман и CSM-тени.\n\n@param {object} [options]\n@param {Terrain} [options.terrain] источник параметров бленда (waterLevel, amplitude).\n@param {number} [options.yOffset=0] вертикальный сдвиг чанков (мировой Y).\n@param {object|false} [options.textures] {grass,rock,snow,sand} → {map, normalMap};\n  undefined/true — сгенерировать процедурно; false — материал БЕЗ detail-патча.\n@param {number|false} [options.detail=0.75] сила детали (0..1); false — без патча.\n@param {number} [options.normalStrength=1] сила микрорельефа нормали.\n@param {number} [options.texWorldSize=6] мировых единиц на тайл текстуры.\n@param {number} [options.roughMix=0.85] доля per-layer roughness.\n@param {number[]} [options.rough] [grass, rock, snow, sand].\n@param {number} [options.textureSize=256] размер генерируемых текстур.\n@param {number} [options.textureSeed=1337] seed генератора текстур.\n@param {'detail'|'albedo'} [options.textureMode='detail']\n@param {number} [options.textureNormalStrength=2.2] normalStrength генерируемых текстур (R3).\n@param {number} [options.textureContrast] контраст генерируемых текстур (R3).\n@param {number} [options.textureAnisotropy] анизотропия генерируемых текстур (R3).\n@param {FogManager|null} [options.fog] установить installFogPatch.\n@param {boolean} [options.sunShadow=true] установить installSunShadowPatch (CSM).\n@param {object} [options.blend] {sandEdge, slopeRock, snowStart, snowEnd} —\n  ручные пороги бленда (иначе из terrain).\n@param {THREE.DataTexture|{texture:THREE.DataTexture, chunkSize?:number,\n  strength?:number, tiling?:number, dirtStrength?:number}} [options.splatmap]\n  RGBA-карта [grass, rock, sand, dirt] из createTerrainSplatmap.\n@param {boolean|{enabled?:boolean, strength?:number, scale?:number,\n  dir?:THREE.Vector3|number[], uniforms?:object, cloudLayer?:object}} [options.cloudShadows]\n  тени облаков на террейне (шаг 4.4). true или {enabled:true,...}; при\n  enabled материал получает define TF_CLOUD_SHADOWS и uniforms\n  uCloudShadowDir/uCloudShadowStrength/uCloudShadowScale. uWindOff/\n  uCloudParams/uCloudParams2 переиспользуются из options.cloudLayer\n  (обычно CloudLayer) — иначе берутся нейтральные дефолты облаков.\n@param {object} [options.cloudLayer] CloudLayer (или {uniforms}) — источник\n  живых униформ облаков для теней.\nПлюс стандартные поля MeshStandardMaterial: color, roughness, metalness,\nside, flatShading, dithering, vertexColors.\n@returns {THREE.MeshStandardMaterial} material.tfTerrain — API рантайм-правок.",
@@ -8319,7 +8319,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TF_SWAY_TIME. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12567
       },
       "jsdoc": "",
@@ -8337,7 +8337,7 @@
       "feature": "terrain",
       "purpose": "Строка GLSL: TF_SWAY_GLSL. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12569
       },
       "jsdoc": "",
@@ -8352,7 +8352,7 @@
       "feature": "terrain",
       "purpose": "Строка GLSL: TF_SWAY_VERT. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12574
       },
       "jsdoc": "",
@@ -8367,7 +8367,7 @@
       "feature": "terrain",
       "purpose": "Патч «ветра» для любого материала с #include <begin_vertex> (Lambert/Standard/Physical). timeUniform — общий {value} clock.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12592
       },
       "jsdoc": "Патч «ветра» для любого материала с #include <begin_vertex>\n(Lambert/Standard/Physical). timeUniform — общий {value} clock.",
@@ -8396,7 +8396,7 @@
       "feature": "models",
       "purpose": "Ёлка: ствол-цилиндр + ярусы конусов (вершинные цвета, ~60 треуг.).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12670
       },
       "jsdoc": "Ёлка: ствол-цилиндр + ярусы конусов (вершинные цвета, ~60 треуг.).",
@@ -8420,7 +8420,7 @@
       "feature": "models",
       "purpose": "Валун: икосаэдр с гранёным шумовым displacement'ом (плоские фасеты).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12719
       },
       "jsdoc": "Валун: замкнутый икосаэдр с шумовым displacement'ом (плоские фасеты).",
@@ -8448,7 +8448,7 @@
       "feature": "models",
       "purpose": "Куст: несколько смятых икосаэдров-«комков» с вариацией зелени.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12745
       },
       "jsdoc": "Куст: несколько смятых икосаэдров-«комков» с вариацией зелени.",
@@ -8472,7 +8472,7 @@
       "feature": "models",
       "purpose": "Пучок травы: изогнутые «лезвия» с градиентом корень→кончик (DoubleSide).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12768
       },
       "jsdoc": "Пучок травы: изогнутые «лезвия» с градиентом корень→кончик (DoubleSide).",
@@ -8496,7 +8496,7 @@
       "feature": "models",
       "purpose": "Стилизованный меч: 4-гранный клинок с остриём, перекрестье, рукоять, навершие.\nНачало координат — перекрестье (точка хвата); клинок направлен +Y.\nДля «воткнутых» гигантских мечей в scatterProps используйте baseRotation.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12841
       },
       "jsdoc": "Стилизованный меч: 4-гранный клинок с остриём, перекрестье, рукоять, навершие.\nНачало координат — перекрестье (точка хвата); клинок направлен +Y.\nДля «воткнутых» гигантских мечей в scatterProps используйте baseRotation.",
@@ -8524,7 +8524,7 @@
       "feature": "models",
       "purpose": "Низполи-кулак (перчатка): ладонь, блок пальцев, большой палец, манжета.\nОриентация: пальцы -Z, тыльная сторона +Z (под хват вертикальной рукояти).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12894
       },
       "jsdoc": "Низполи-кулак (перчатка): ладонь, блок пальцев, большой палец, манжета.\nОриентация: пальцы -Z, тыльная сторона +Z (под хват вертикальной рукояти).",
@@ -8552,7 +8552,7 @@
       "feature": "models",
       "purpose": "Низполи-цветок: стебель (2 перекрещённых квада, как у травы), головка\nиз petal-квадов и сердцевина. Вершинные цвета — под vertexColors деталей;\nкачание совместимо с installSwayPatch (маска по position.y).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12935
       },
       "jsdoc": "Низполи-цветок: стебель (2 перекрещённых квада, как у травы), головка\nиз petal-квадов и сердцевина. Вершинные цвета — под vertexColors деталей;\nкачание совместимо с installSwayPatch (маска по position.y).",
@@ -8576,7 +8576,7 @@
       "feature": "models",
       "purpose": "Детерминированный (по `seed`) инстанс-разброс пропсов с чанками для frustum culling:",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 3610
       },
       "jsdoc": "Детерминированное инстанс-рассеивание пропсов (мечи, камни, декор):\nслучайные позиции в круге/rect с маской плотности, наклон/масштаб/yaw,\nчанки InstancedMesh для frustum culling.\n@returns {{group: THREE.Group, meshes: THREE.InstancedMesh[], count: number, dispose: Function}}",
@@ -8604,7 +8604,7 @@
       "feature": "models",
       "purpose": "Создаёт `THREE.Group` по рецепту — чистым данным, без ручного `Mesh`/`Material`.\nОдин объект задаётся через `type` и `geometry`; составная модель — через непустой\n`parts`; готовые сложные модели — через `preset`. Именованный узел доступен через\n`model.getObjectByName(name)`. Формат целиком описывает `createModelSchema()`,\nпроверка без сборки — `validateModelRecipe(recipe)`; подробное руководство для\nагента — [MODELS.md](MODELS.md), витрина — `examples/models-gallery.html`.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14096
       },
       "jsdoc": "Создать модель или сборку по рецепту — JSON-данным, без ручного Mesh/Material.\n\nОдиночная модель: `{ type, geometry, material, color }`. Сборка: `parts` —\nдетали (примитив/процедурная геометрия либо вложенная подгруппа-«сустав» со\nсвоими `parts`). Симметрию задаёт `mirror`, повторяющиеся элементы — `repeat`\n(лестницы, заборы, спицы, зубцы). Готовые образцы — `preset` (см.\n`getModelPresets()`); формат целиком описывает `createModelSchema()`,\nпроверка без сборки — `validateModelRecipe(recipe)`.\n@param {object} [options] Рецепт модели (чистые данные; экземпляры THREE.Material и FogManager допустимы).\n@param {string} [options.name='tfModel'] Имя группы.\n@param {string} [options.preset] Имя пресета из `TF_MODEL_PRESETS`; остальные поля переопределяют его (`materials` сливается по именам).\n@param {string} [options.type='box'] Тип одиночной модели: box/sphere/cylinder/cone/torus/capsule/plane/lathe/extrude/tube или tree/rock/bush/grass/flower/sword/fist.\n@param {object} [options.geometry] Параметры типа (см. `createModelSchema().types`).\n@param {object} [options.materials] Палитра: имя → параметры MeshStandardMaterial или экземпляр; детали ссылаются через `material: 'имя'`.\n@param {THREE.Material|object|string} [options.material] Общий материал деталей без собственного (экземпляр, параметры или имя палитры).\n@param {number|string} [options.color] Быстрый цвет одиночной модели.\n@param {object} [options.components] Библиотека деталей {имя: деталь}; parts[].use ссылается на определение. Поля экземпляра заменяют поля определения целиком.\n@param {object[]} [options.parts] Детали: {name, type, geometry, material, color, parts, position, rotation, scale, mirror, repeat, castShadow, receiveShadow}.\n@param {'origin'|'base'|'center'} [options.anchor='origin'] Локальный pivot до корневой трансформации.\n@param {number[]} [options.position] [x,y,z]; rotation — Euler XYZ в радианах; scale — число или [x,y,z].\n@param {boolean} [options.castShadow=true] / receiveShadow — общие настройки; наследуются деталями и переопределяются ими.\n@param {boolean} [options.merge=false] Слить статические детали с одинаковым материалом в один меш (имена деталей теряются).\n@param {FogManager} [options.fog] Патч только для создаваемых материалов.\n@param {boolean} [options.sunShadow=false] CSM-патч только для создаваемых материалов.\n@returns {THREE.Group & {dispose: Function}} Именованные узлы доступны через getObjectByName();\nкопии mirror/repeat получают суффиксы `_mirror[_ось]` и `_1..N`.\ndispose() освобождает собственные геометрии/материалы; переданные материалы и текстуры остаются у вызывающего.",
@@ -8632,7 +8632,7 @@
       "feature": "models",
       "purpose": "Машиночитаемая схема рецептов createModel (JSON-безопасный замороженный объект):\nполя корня/детали, все типы геометрий с параметрами и дефолтами, пресеты.\n@returns {object}",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 13856
       },
       "jsdoc": "Машиночитаемая схема рецептов createModel (JSON-безопасный замороженный объект):\nполя корня/детали, все типы геометрий с параметрами и дефолтами, пресеты.\n@returns {object}",
@@ -8650,7 +8650,7 @@
       "feature": "models",
       "purpose": "Проверить рецепт createModel без создания геометрий. Строже сборщика:\nловит неизвестные поля, опечатки в параметрах, битые ссылки на палитру.\nПри recipe.preset валидируется merged-рецепт (пресет + переопределения).\n@param {object} recipe Рецепт модели.\n@returns {{ok: boolean, errors: string[]}} Все найденные ошибки с путями.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14009
       },
       "jsdoc": "Проверить рецепт createModel без создания геометрий. Строже сборщика:\nловит неизвестные поля, опечатки в параметрах, битые ссылки на палитру.\nПри recipe.preset валидируется merged-рецепт (пресет + переопределения).\n@param {object} recipe Рецепт модели.\n@returns {{ok: boolean, errors: string[]}} Все найденные ошибки с путями.",
@@ -8678,7 +8678,7 @@
       "feature": "models",
       "purpose": "Список доступных пресетов моделей.\n@returns {{name: string, description: string}[]}",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 13523
       },
       "jsdoc": "Список доступных пресетов моделей.\n@returns {{name: string, description: string}[]}",
@@ -8700,7 +8700,7 @@
       "feature": "models",
       "purpose": "Копия рецепта пресета (чистые данные) — для изучения и модификации агентом.\n@param {string} name Имя из getModelPresets()/TF_MODEL_PRESETS.\n@returns {object} Рецепт, который можно править и передавать в createModel().",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 13512
       },
       "jsdoc": "Копия рецепта пресета (чистые данные) — для изучения и модификации агентом.\n@param {string} name Имя из getModelPresets()/TF_MODEL_PRESETS.\n@returns {object} Рецепт, который можно править и передавать в createModel().",
@@ -8728,7 +8728,7 @@
       "feature": "models",
       "purpose": "Данные/помощник: TF_MODEL_PRESETS. Создаёт геометрии и составные модели из JSON-рецептов, стилизует материалы, расставляет и анимирует пропсы.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 13276
       },
       "jsdoc": "",
@@ -8743,7 +8743,7 @@
       "feature": "terrain",
       "purpose": "Материал растительности по умолчанию: Lambert + vertexColors (+ DoubleSide для травы).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 12822
       },
       "jsdoc": "Материал растительности по умолчанию: Lambert + vertexColors (+ DoubleSide для травы).",
@@ -8772,7 +8772,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TF_DETAIL_DEFAULTS. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14151
       },
       "jsdoc": "",
@@ -8794,7 +8794,7 @@
       "feature": "terrain",
       "purpose": "Данные/помощник: TF_DETAIL_TYPES. Строит потоковый мир из шума, детали и текстуры; кисть меняет рельеф, коллайдер и splat-карту.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14158
       },
       "jsdoc": "",
@@ -8809,7 +8809,7 @@
       "feature": "terrain",
       "purpose": "Растительность и камни террейна: instanced-размещение detail-типов (деревья/кусты/трава/камни — `TF_DETAIL_TYPES`) по чанкам с шумовой плотностью, culling по дистанции/фрустуму, ветер через sway-шейдер.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14168
       },
       "jsdoc": "",
@@ -8951,7 +8951,7 @@
       "feature": "water",
       "purpose": "Строка GLSL: TF_WATER_WAVES_GLSL. Рисует воду с аналитическими волнами, береговой пеной, planar-отражением и поглощением по глубине.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14578
       },
       "jsdoc": "",
@@ -8966,7 +8966,7 @@
       "feature": "water",
       "purpose": "Planar-reflection/refraction для воды (Phase 2).\nПодключается в TF_WATER_FRAG ТОЛЬКО когда reflection/refraction включены\n(иначе исходник воды остаётся байт-в-байт прежним).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14704
       },
       "jsdoc": "Planar-reflection/refraction для воды (Phase 2).\nПодключается в TF_WATER_FRAG ТОЛЬКО когда reflection/refraction включены\n(иначе исходник воды остаётся байт-в-байт прежним).",
@@ -8981,7 +8981,7 @@
       "feature": "water",
       "purpose": "Строка GLSL: TF_WATER_VERT. Рисует воду с аналитическими волнами, береговой пеной, planar-отражением и поглощением по глубине.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14608
       },
       "jsdoc": "",
@@ -8996,7 +8996,7 @@
       "feature": "water",
       "purpose": "Строка GLSL: TF_WATER_FRAG. Рисует воду с аналитическими волнами, береговой пеной, planar-отражением и поглощением по глубине.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14628
       },
       "jsdoc": "",
@@ -9011,7 +9011,7 @@
       "feature": "water",
       "purpose": "Данные/помощник: TF_WATER_DEFAULT_WAVES. Рисует воду с аналитическими волнами, береговой пеной, planar-отражением и поглощением по глубине.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14745
       },
       "jsdoc": "",
@@ -9026,7 +9026,7 @@
       "feature": "water",
       "purpose": "Shore-карта высот для береговой пены: R = (height - level)/range*0.5 + 0.5.\nПечётся из Terrain один раз (или периодически) вокруг центра мира/игрока.\n@param {Terrain} terrain\n@param {{centerX?:number, centerZ?:number, worldSize?:number, size?:number, range?:number, level?:number, yOffset?:number}} [options]\n@returns {THREE.DataTexture}",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14762
       },
       "jsdoc": "Shore-карта высот для береговой пены: R = (height - level)/range*0.5 + 0.5.\nПечётся из Terrain один раз (или периодически) вокруг центра мира/игрока.\n@param {Terrain} terrain\n@param {{centerX?:number, centerZ?:number, worldSize?:number, size?:number, range?:number, level?:number, yOffset?:number}} [options]\n@returns {THREE.DataTexture}",
@@ -9059,15 +9059,15 @@
       "feature": "water",
       "purpose": "Поверхность воды (`Mesh`): сумма четырёх синусоидальных волн в вершинном шейдере, береговая пена по shore-height текстуре (`createShoreHeightTexture`), привязка к SunCycle/FogManager; follow за камерой.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 15057
+        "file": "src/threeForge.js",
+        "line": 15121
       },
       "jsdoc": "",
-      "reference": "*extends `Mesh`; строка 10681*\n\nПоверхность воды (`Mesh`): сумма четырёх синусоидальных волн в вершинном шейдере, береговая пена по shore-height текстуре (`createShoreHeightTexture`), привязка к SunCycle/FogManager; follow за камерой.\n\n**`new WaterSurface(options = {})`**\n\n| Опция | По умолчанию | Описание |\n|---|---|---|\n| `size` | `1400` | number: размер плоскости (мировые единицы). |\n| `segments` | `96` | number: сегменты сетки (для вершинных волн). |\n| `colorDeep` | `0x0d3244` | ColorRepresentation: цвет глубокой воды. |\n| `colorShallow` | `0x2f7f92` | ColorRepresentation: цвет мелководья. |\n| `colorFoam` | `0xe8f2f4` | ColorRepresentation: цвет пены. |\n| `zenith` | `0x3f6fb5` | ColorRepresentation: цвет неба у зенита в приближённом отражении. |\n| `horizon` | `0x9fc0dd` | ColorRepresentation: цвет горизонта в приближённом отражении. |\n| `sunIntensity` | `3.0` | number: интенсивность солнечного блика до привязки SunCycle. |\n| `normalStrength` | `1.0` | number: сила возмущения нормали воды. |\n| `foamScale` | `0.8` | number: пространственная частота рисунка пены. |\n| `opacity` | `0.42` | number: непрозрачность, обычно 0..1. |\n| `specStrength` | `0.55` | number: интенсивность зеркального блика. |\n| `gloss` | `380` | number: степень блеска; больше — уже блик. |\n| `skyGlow` | `0.35` | number: вклад отражённого неба. |\n| `foamThreshold` | `0.62` | number: порог образования пены на волнах. |\n| `shoreRange` | `10` | number: диапазон высот shore-карты для береговой пены, мировые единицы. |\n| `depthWrite` | `true` | boolean: записывать глубину поверхности. |\n| `renderOrder` | `-1` | renderOrder < 0: вода рисуется РАНЬШЕ прочих прозрачных (частицы/дождь поверх воды), depthWrite=true отсекает то, что под водой. |\n| `level` | `0` | number: уровень воды (waterLevel террейна). |\n| `timeScale` | `1` | number: множитель скорости внутреннего времени анимации. |\n| `follow` | `null` | object\\| null: камера/Object3D/Vector3/{position:Vector3} — плоскость следует за ним со снапом на ячейку (волны мировые — фаза не плывёт). |\n| `vertexWaveAmp` | `1` | number: амплитуда вершинных волн (vertexWaves=false → 0) (R3). |\n| `vertexWaves` | `true` | boolean: вершинное смещение у камеры. |\n| `fog` | — | FogManager\\| null: общие униформы тумана движка. |\n| `sunDir` | — | THREE.Vector3: направление солнца (или живой объект). |\n| `waves` | — | Array: 4 волны: {direction (рад) ИЛИ dir {x,y}, length (длина волны), amplitude, speed}. Меньше 4 — дополнятся дефолтом. |\n| `sunCycle` | — | SunCycle\\| null: bindSunCycle сразу. |\n| `reflection` | `false` | v3.0 (W1): planar-отражение. `true` \\| `{ enabled=false, resolutionScale=0.5, clipBias=0.0, scene?, renderer? }` — при `enabled` создаёт `PlanarReflection`; scene/renderer включают авто-привязку. |\n| `refraction` | `false` | v3.0 (W2): depth-based преломление/поглощение. `true` \\| `{ enabled=false, strength=0.02, underwaterTint=0x1a4a55, depthTexture?, post? }` — при привязке PostPipeline создаётся отдельный depth-prepass суши (без feedback loop framebuffer). |\n\n**Методы:**\n\n| Сигнатура | Описание |\n|---|---|\n| `setWaves(list)` | list: до 4 объектов {direction: радианы либо dir: {x,y}, length, amplitude, speed}. Недостающие волны берутся из TF_WATER_DEFAULT_WAVES; возвращает this. |\n| `setLevel(y)` | y: абсолютная высота воды в мировых единицах; меняет position.y, возвращает this. |\n| `bindSunCycle(cycle)` | cycle: SunCycle; связывает waterUniforms и живые направления/цвета солнца и неба. Один waterUniforms-слот на цикл; возвращает this. |\n| `unbindSunCycle()` | Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this. |\n| `attachReflection(scene, renderer)` | v3.0 (W1): включить planar-отражение — вешает `onBeforeRender` на воду и обновляет `uReflectionMap`. Без `reflection.enabled` — warning. Возвращает `this`. |\n| `bindPostPipeline(post)` | v3.0 (W2): зарегистрировать поверхность для отдельной глубины суши `post.refractionDepthRT.depthTexture`. Дополнительный проход существует только при привязанных refraction-поверхностях. Возвращает `this`. |\n| `setDepthTexture(texture)` | v3.0 (W2): прямая привязка depth-текстуры для преломления; `null` — выключить depth-based поглощение. Возвращает `this`. |\n| `setShoreHeightTexture(texture, rect)` | texture: карта из createShoreHeightTexture; rect: {worldSize, centerX, centerZ, range?} в мировых единицах. Подключает береговую пену; возвращает this. |\n| `heightAt(x, z, t)` | Высота волн в мировой точке — JS-зеркало tfWaterH (тот же порядок ops). |\n| `isUnderwater(cameraOrY)` | cameraOrY: камера/Object3D с position.y либо числовая высота; возвращает boolean сравнения с уровнем воды. |\n| `update(dt)` | dt: секунды; обновляет время волн и следование за камерой. Для самостоятельного объекта зарегистрируйте в Engine один раз. |\n| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |",
+      "reference": "*extends `Mesh`; строка 10681*\n\nПоверхность воды (`Mesh`): сумма четырёх синусоидальных волн в вершинном шейдере, береговая пена по shore-height текстуре (`createShoreHeightTexture`), привязка к SunCycle/FogManager; follow за камерой.\n\n**`new WaterSurface(options = {})`**\n\n| Опция | По умолчанию | Описание |\n|---|---|---|\n| `size` | `1400` | number: размер плоскости (мировые единицы). |\n| `segments` | `96` | number: сегменты сетки (для вершинных волн). |\n| `colorDeep` | `0x0d3244` | ColorRepresentation: цвет глубокой воды. |\n| `colorShallow` | `0x2f7f92` | ColorRepresentation: цвет мелководья. |\n| `colorFoam` | `0xe8f2f4` | ColorRepresentation: цвет пены. |\n| `zenith` | `0x3f6fb5` | ColorRepresentation: цвет неба у зенита в приближённом отражении. |\n| `horizon` | `0x9fc0dd` | ColorRepresentation: цвет горизонта в приближённом отражении. |\n| `sunIntensity` | `3.0` | number: интенсивность солнечного блика до привязки SunCycle. |\n| `normalStrength` | `1.0` | number: сила возмущения нормали воды. |\n| `foamScale` | `0.8` | number: пространственная частота рисунка пены. |\n| `opacity` | `0.42` | number: непрозрачность, обычно 0..1. |\n| `specStrength` | `0.55` | number: интенсивность зеркального блика. |\n| `gloss` | `380` | number: степень блеска; больше — уже блик. |\n| `skyGlow` | `0.35` | number: вклад отражённого неба. |\n| `foamThreshold` | `0.62` | number: порог образования пены на волнах. |\n| `shoreRange` | `10` | number: диапазон высот shore-карты для береговой пены, мировые единицы. |\n| `depthWrite` | `true` | boolean: записывать глубину поверхности. |\n| `renderOrder` | `-1` | renderOrder < 0: вода рисуется РАНЬШЕ прочих прозрачных (частицы/дождь поверх воды), depthWrite=true отсекает то, что под водой. |\n| `level` | `0` | number: уровень воды (waterLevel террейна). |\n| `timeScale` | `1` | number: множитель скорости внутреннего времени анимации. |\n| `follow` | `null` | object\\| null: камера/Object3D/Vector3/{position:Vector3} — плоскость следует за ним со снапом на ячейку (волны мировые — фаза не плывёт). |\n| `vertexWaveAmp` | `1` | number: амплитуда вершинных волн (vertexWaves=false → 0) (R3). |\n| `vertexWaves` | `true` | boolean: вершинное смещение у камеры. |\n| `fog` | — | FogManager\\| null: общие униформы тумана движка. |\n| `sunDir` | — | THREE.Vector3: направление солнца (или живой объект). |\n| `waves` | — | Array: 4 волны: {direction (рад) ИЛИ dir {x,y}, length (длина волны), amplitude, speed}. Меньше 4 — дополнятся дефолтом. |\n| `sunCycle` | — | SunCycle\\| null: bindSunCycle сразу. |\n| `reflection` | `false` | Планарное отражение. `true` или опции `PlanarReflection` с `enabled: true`; `scene` и `renderer` включают автопривязку. |\n| `refraction` | `false` | v3.0 (W2): depth-based преломление/поглощение. `true` \\| `{ enabled=false, strength=0.02, underwaterTint=0x1a4a55, depthTexture?, post? }` — при привязке PostPipeline создаётся отдельный depth-prepass суши (без feedback loop framebuffer). |\n\n**Методы:**\n\n| Сигнатура | Описание |\n|---|---|\n| `setWaves(list)` | list: до 4 объектов {direction: радианы либо dir: {x,y}, length, amplitude, speed}. Недостающие волны берутся из TF_WATER_DEFAULT_WAVES; возвращает this. |\n| `setLevel(y)` | y: абсолютная высота воды в мировых единицах; меняет position.y, возвращает this. |\n| `bindSunCycle(cycle)` | cycle: SunCycle; связывает waterUniforms и живые направления/цвета солнца и неба. Один waterUniforms-слот на цикл; возвращает this. |\n| `unbindSunCycle()` | Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this. |\n| `attachReflection(scene, renderer)` | v3.0 (W1): включить planar-отражение — вешает `onBeforeRender` на воду и обновляет `uReflectionMap`. Без `reflection.enabled` — warning. Возвращает `this`. |\n| `bindPostPipeline(post)` | v3.0 (W2): зарегистрировать поверхность для отдельной глубины суши `post.refractionDepthRT.depthTexture`. Дополнительный проход существует только при привязанных refraction-поверхностях. Возвращает `this`. |\n| `setDepthTexture(texture)` | v3.0 (W2): прямая привязка depth-текстуры для преломления; `null` — выключить depth-based поглощение. Возвращает `this`. |\n| `setShoreHeightTexture(texture, rect)` | texture: карта из createShoreHeightTexture; rect: {worldSize, centerX, centerZ, range?} в мировых единицах. Подключает береговую пену; возвращает this. |\n| `heightAt(x, z, t)` | Высота волн в мировой точке — JS-зеркало tfWaterH (тот же порядок ops). |\n| `isUnderwater(cameraOrY)` | cameraOrY: камера/Object3D с position.y либо числовая высота; возвращает boolean сравнения с уровнем воды. |\n| `update(dt)` | dt: секунды; обновляет время волн и следование за камерой. Для самостоятельного объекта зарегистрируйте в Engine один раз. |\n| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |",
       "example": {
         "file": "examples/forge-showcase/zones/lab.js",
         "line": 88,
-        "code": "const water = scope.own(new TF.WaterSurface({ level, size: 16, segments: 24, opacity: 0.8,\n\t\tfog: ctx.fog,\n\t\treflection: { enabled: true, resolutionScale: 0.35 },\n\t\trefraction: { enabled: true, strength: 0.04, depthTexture: post.sceneRT.depthTexture },\n\t\twaves: [0, 1, 2, 3].map(i => ({ direction: i, length: 7 + i, amplitude: 0.035, speed: 0.4 }))\n\t}));"
+        "code": "const water = scope.own(new TF.WaterSurface({ level, size: 16, segments: 24, opacity: 0.8,\n\t\tfog: ctx.fog,\n\t\treflection: { enabled: true, resolutionScale: 0.35, nearDistance: 64, farUpdateEvery: 4 },\n\t\trefraction: { enabled: true, strength: 0.04, depthTexture: post.sceneRT.depthTexture },\n\t\twaves: [0, 1, 2, 3].map(i => ({ direction: i, length: 7 + i, amplitude: 0.035, speed: 0.4 }))\n\t}));"
       },
       "coverage": "direct-call",
       "methods": [
@@ -9082,7 +9082,7 @@
             }
           ],
           "jsdoc": "@param {object} [options]\n@param {number} [options.level=0] уровень воды (waterLevel террейна).\n@param {number} [options.size=1400] размер плоскости (мировые единицы).\n@param {number} [options.segments=96] сегменты сетки (для вершинных волн).\n@param {object|null} [options.follow] камера/Object3D/Vector3/{position:Vector3} —\n  плоскость следует за ним со снапом на ячейку (волны мировые — фаза не плывёт).\n@param {Array} [options.waves] 4 волны: {direction (рад) ИЛИ dir {x,y},\n  length (длина волны), amplitude, speed}. Меньше 4 — дополнятся дефолтом.\n@param {boolean} [options.vertexWaves=true] вершинное смещение у камеры.\n@param {number} [options.vertexWaveAmp=1] амплитуда вершинных волн\n  (vertexWaves=false → 0) (R3).\n@param {FogManager|null} [options.fog] общие униформы тумана движка.\n@param {SunCycle|null} [options.sunCycle] bindSunCycle сразу.\n@param {THREE.Vector3} [options.sunDir] направление солнца (или живой объект).\n@param {object|boolean} [options.reflection] { enabled=false, resolutionScale=0.5,\n  clipBias=0.0, scene?, renderer? } — PlanarReflection (по умолчанию off).\n@param {object|boolean} [options.refraction] { enabled=false, strength=0.02,\n  underwaterTint=0x1a4a55, depthTexture?, post? } — depth-based поглощение\n  из отдельного depth-prepass PostPipeline (refractionDepthRT). Внешняя\n  depthTexture не должна принадлежать текущему framebuffer рендера воды.\nЦвета: colorDeep, colorShallow, colorFoam, zenith, horizon.\nПараметры: normalStrength, foamScale, opacity, specStrength, gloss,\nskyGlow, foamThreshold, shoreRange, depthWrite, renderOrder, timeScale.",
-          "line": 15083,
+          "line": 15147,
           "kind": "constructor",
           "static": false,
           "description": "@param {object} [options]\n@param {number} [options.level=0] уровень воды (waterLevel террейна).\n@param {number} [options.size=1400] размер плоскости (мировые единицы).\n@param {number} [options.segments=96] сегменты сетки (для вершинных волн).\n@param {object|null} [options.follow] камера/Object3D/Vector3/{position:Vector3} —\n  плоскость следует за ним со снапом на ячейку (волны мировые — фаза не плывёт).\n@param {Array} [options.waves] 4 волны: {direction (рад) ИЛИ dir {x,y},\n  length (длина волны), amplitude, speed}. Меньше 4 — дополнятся дефолтом.\n@param {boolean} [options.vertexWaves=true] вершинное смещение у камеры.\n@param {number} [options.vertexWaveAmp=1] амплитуда вершинных волн\n  (vertexWaves=false → 0) (R3).\n@param {FogManager|null} [options.fog] общие униформы тумана движка.\n@param {SunCycle|null} [options.sunCycle] bindSunCycle сразу.\n@param {THREE.Vector3} [options.sunDir] направление солнца (или живой объект).\n@param {object|boolean} [options.reflection] { enabled=false, resolutionScale=0.5,\n  clipBias=0.0, scene?, renderer? } — PlanarReflection (по умолчанию off).\n@param {object|boolean} [options.refraction] { enabled=false, strength=0.02,\n  underwaterTint=0x1a4a55, depthTexture?, post? } — depth-based поглощение\n  из отдельного depth-prepass PostPipeline (refractionDepthRT). Внешняя\n  depthTexture не должна принадлежать текущему framebuffer рендера воды.\nЦвета: colorDeep, colorShallow, colorFoam, zenith, horizon.\nПараметры: normalStrength, foamScale, opacity, specStrength, gloss,\nskyGlow, foamThreshold, shoreRange, depthWrite, renderOrder, timeScale."
@@ -9103,7 +9103,7 @@
             }
           ],
           "jsdoc": "Включить planar-отражение: вешает onBeforeRender и обновляет uReflectionMap.",
-          "line": 15273,
+          "line": 15336,
           "kind": "method",
           "static": false,
           "description": "v3.0 (W1): включить planar-отражение — вешает `onBeforeRender` на воду и обновляет `uReflectionMap`. Без `reflection.enabled` — warning. Возвращает `this`."
@@ -9119,7 +9119,7 @@
             }
           ],
           "jsdoc": "Привязать безопасную глубину суши PostPipeline (отдельный depth-prepass).",
-          "line": 15284,
+          "line": 15347,
           "kind": "method",
           "static": false,
           "description": "v3.0 (W2): зарегистрировать поверхность для отдельной глубины суши `post.refractionDepthRT.depthTexture`. Дополнительный проход существует только при привязанных refraction-поверхностях. Возвращает `this`."
@@ -9135,7 +9135,7 @@
             }
           ],
           "jsdoc": "Глубина отдельного прохода; не texture текущего framebuffer. null отключает глубину.",
-          "line": 15308,
+          "line": 15371,
           "kind": "method",
           "static": false,
           "description": "v3.0 (W2): прямая привязка depth-текстуры для преломления; `null` — выключить depth-based поглощение. Возвращает `this`."
@@ -9151,7 +9151,7 @@
             }
           ],
           "jsdoc": "Волны: [{direction (радианы) | dir: {x,y}, length, amplitude, speed}] —\nдо 4 штук (недостающие — из TF_WATER_DEFAULT_WAVES).",
-          "line": 15368,
+          "line": 15431,
           "kind": "method",
           "static": false,
           "description": "list: до 4 объектов {direction: радианы либо dir: {x,y}, length, amplitude, speed}. Недостающие волны берутся из TF_WATER_DEFAULT_WAVES; возвращает this."
@@ -9167,7 +9167,7 @@
             }
           ],
           "jsdoc": "",
-          "line": 15398,
+          "line": 15461,
           "kind": "method",
           "static": false,
           "description": "y: абсолютная высота воды в мировых единицах; меняет position.y, возвращает this."
@@ -9183,7 +9183,7 @@
             }
           ],
           "jsdoc": "Подключить SunCycle: контракт waterUniforms (uSunColor/uSunIntensity/\nuTint/uShadowFade пишет сам цикл) + живые sunDirection/zenith/horizon.",
-          "line": 15410,
+          "line": 15473,
           "kind": "method",
           "static": false,
           "description": "cycle: SunCycle; связывает waterUniforms и живые направления/цвета солнца и неба. Один waterUniforms-слот на цикл; возвращает this."
@@ -9193,7 +9193,7 @@
           "signature": "unbindSunCycle()",
           "parameters": [],
           "jsdoc": "",
-          "line": 15420,
+          "line": 15483,
           "kind": "method",
           "static": false,
           "description": "Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this."
@@ -9214,7 +9214,7 @@
             }
           ],
           "jsdoc": "Береговая пена: shore-карта высот (createShoreHeightTexture) +.rect мира.",
-          "line": 15429,
+          "line": 15492,
           "kind": "method",
           "static": false,
           "description": "texture: карта из createShoreHeightTexture; rect: {worldSize, centerX, centerZ, range?} в мировых единицах. Подключает береговую пену; возвращает this."
@@ -9240,7 +9240,7 @@
             }
           ],
           "jsdoc": "Высота волн в мировой точке — JS-зеркало tfWaterH (тот же порядок ops).",
-          "line": 15442,
+          "line": 15505,
           "kind": "method",
           "static": false,
           "description": "Высота волн в мировой точке — JS-зеркало tfWaterH (тот же порядок ops)."
@@ -9256,7 +9256,7 @@
             }
           ],
           "jsdoc": "",
-          "line": 15452,
+          "line": 15515,
           "kind": "method",
           "static": false,
           "description": "cameraOrY: камера/Object3D с position.y либо числовая высота; возвращает boolean сравнения с уровнем воды."
@@ -9272,7 +9272,7 @@
             }
           ],
           "jsdoc": "Кадровый тик (система Engine): время волн + follow за камерой.",
-          "line": 15460,
+          "line": 15523,
           "kind": "method",
           "static": false,
           "description": "dt: секунды; обновляет время волн и следование за камерой. Для самостоятельного объекта зарегистрируйте в Engine один раз."
@@ -9282,7 +9282,7 @@
           "signature": "dispose()",
           "parameters": [],
           "jsdoc": "",
-          "line": 15478,
+          "line": 15541,
           "kind": "method",
           "static": false,
           "description": "Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец."
@@ -9296,11 +9296,11 @@
       "feature": "water",
       "purpose": "Зеркальная камера + выделенный `WebGLRenderTarget` (v3.0, W1) — семантика three.js Reflector, но внутри движка, без addons. `attach(water, scene, renderer)` вешает `water.onBeforeRender` и обновляет `uReflectionMap`/`uReflectionMatrix`; `render()` обычно вызывает сам хук. Используется через `WaterSurface({ reflection: { enabled: true } })` или напрямую.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
+        "file": "src/threeForge.js",
         "line": 14814
       },
       "jsdoc": "",
-      "reference": "*строка 13296*\n\nЗеркальная камера + выделенный `WebGLRenderTarget` (v3.0, W1) — семантика three.js Reflector, но внутри движка, без addons. `attach(water, scene, renderer)` вешает `water.onBeforeRender` и обновляет `uReflectionMap`/`uReflectionMatrix`; `render()` обычно вызывает сам хук. Используется через `WaterSurface({ reflection: { enabled: true } })` или напрямую.\n\n**`new PlanarReflection(options = {})`**\n\n| Опция | По умолчанию | Описание |\n|---|---|---|\n| `resolutionScale` | `0.5` | масштаб RT относительно drawing-buffer (> 0; клампится к ≤ 1) |\n| `clipBias` | `0.0` | сдвиг плоскости отсечения (число) |\n\n**Методы:**\n\n| Сигнатура | Описание |\n|---|---|\n| `attach(water, scene, renderer)` | Привязать к `WaterSurface` (Mesh), сцене и рендереру: создаёт RT, синхронизирует униформы, вешает `onBeforeRender`. Возвращает `this`. |\n| `render(camera, time)` | Отрисовать отражение в RT; `false`, если камера под водой или нет renderer. |\n| `dispose()` | Освободить RT и снять хук. |\n\n**Поля:** `enabled`, `renderTarget`, `texture`, `textureMatrix`, `resolutionScale`, `clipBias`.\n\n*Приватные (`_…`, не часть публичного контракта): `_hook`, `_unhook`, `_syncUniforms`, `_allocateTarget`*",
+      "reference": "*строка 13296*\n\nЗеркальная камера + выделенный `WebGLRenderTarget` (v3.0, W1) — семантика three.js Reflector, но внутри движка, без addons. `attach(water, scene, renderer)` вешает `water.onBeforeRender` и обновляет `uReflectionMap`/`uReflectionMatrix`; `render()` обычно вызывает сам хук. Используется через `WaterSurface({ reflection: { enabled: true } })` или напрямую.\n\n**`new PlanarReflection(options = {})`**\n\n| Опция | По умолчанию | Описание |\n|---|---|---|\n| `resolutionScale` | `0.5` | масштаб RT относительно drawing-buffer (> 0; клампится к ≤ 1) |\n| `clipBias` | `0.0` | сдвиг плоскости отсечения (число) |\n| `nearDistance` | `64` | Расстояние от камеры до центра поверхности в мировых единицах. Вблизи отражение обновляется на каждом вызове. |\n| `farUpdateEvery` | `1` | Целое ≥ 1. Вдали обновлять отражение раз в N вызовов, сохраняя текстуру вместе с её матрицей. При `1` кеширование выключено. |\n\n**Методы:**\n\n| Сигнатура | Описание |\n|---|---|\n| `attach(water, scene, renderer)` | Привязать к `WaterSurface` (Mesh), сцене и рендереру: создаёт RT, синхронизирует униформы, вешает `onBeforeRender`. Возвращает `this`. |\n| `render(camera, time)` | Возвращает `true`, если RT перерисован. Возвращает `false` при переиспользовании отражения или пропуске прохода. |\n| `dispose()` | Освободить RT и снять хук. |\n\n**Поля:** `enabled`, `renderTarget`, `texture`, `textureMatrix`, `resolutionScale`, `clipBias`, `nearDistance`, `farUpdateEvery`.\n\nПервый дальний кадр, смена камеры, заметное перемещение или поворот, изменение масштаба проекции, resize и повторное включение обходят кеш. Обычный TAA-джиттер обновление не форсирует.\n\n*Приватные (`_…`, не часть публичного контракта): `_hook`, `_unhook`, `_syncUniforms`, `_allocateTarget`*",
       "example": null,
       "coverage": "supporting-api",
       "methods": [
@@ -9317,6 +9317,32 @@
           "jsdoc": "",
           "line": 14815,
           "kind": "constructor",
+          "static": false,
+          "description": ""
+        },
+        {
+          "name": "enabled",
+          "signature": "enabled()",
+          "parameters": [],
+          "jsdoc": "",
+          "line": 14860,
+          "kind": "get",
+          "static": false,
+          "description": ""
+        },
+        {
+          "name": "enabled",
+          "signature": "enabled(value)",
+          "parameters": [
+            {
+              "source": "value",
+              "hasDefault": false,
+              "rest": false
+            }
+          ],
+          "jsdoc": "",
+          "line": 14861,
+          "kind": "set",
           "static": false,
           "description": ""
         },
@@ -9341,7 +9367,7 @@
             }
           ],
           "jsdoc": "",
-          "line": 14851,
+          "line": 14866,
           "kind": "method",
           "static": false,
           "description": "Привязать к `WaterSurface` (Mesh), сцене и рендереру: создаёт RT, синхронизирует униформы, вешает `onBeforeRender`. Возвращает `this`."
@@ -9362,17 +9388,17 @@
             }
           ],
           "jsdoc": "",
-          "line": 14934,
+          "line": 14967,
           "kind": "method",
           "static": false,
-          "description": "Отрисовать отражение в RT; `false`, если камера под водой или нет renderer."
+          "description": "Возвращает `true`, если RT перерисован. Возвращает `false` при переиспользовании отражения или пропуске прохода."
         },
         {
           "name": "dispose",
           "signature": "dispose()",
           "parameters": [],
           "jsdoc": "",
-          "line": 15040,
+          "line": 15103,
           "kind": "method",
           "static": false,
           "description": "Освободить RT и снять хук."
@@ -9386,8 +9412,8 @@
       "feature": "terrain",
       "purpose": "@param {object} [options]\nСцена/ядро: scene, camera, engine, physics (PhysicsWorld), fog (FogManager),\n  sunCycle (или lights — риг createLightRig: возьмётся lights.cycle),\n  group (своя группа; иначе создаётся и добавляется в scene), yOffset.\nРельеф: terrain — Terrain-инстанс ИЛИ объект параметров Terrain\n  (seed/scale/amplitude/octaves/ridgeMix/waterLevel/palette — читаются и из\n  плоских options).\nСтример: streamer — объект опций TerrainStreamer (chunkSize/viewDistance/\n  lodRings/workers/budgetMs/skirtCells/maxInFlight/workerTimeoutMs) ИЛИ\n  плоские поля того же имени; focus по умолчанию — camera.\nМатериал: material — Material-инстанс | false (чистый vertexColors) |\n  объект опций createTerrainMaterial; textures — false | объект опций\n  генерации {size, seed, mode, contrast} | готовые наборы {grass, rock, ...}.\nДетали: details — false | объект опций TerrainDetailManager.\nВода: water — false | объект опций WaterSurface (follow по умолчанию camera).\nautoPhysics — false отключает автопривязку heightfield (default true).\nПравки: edits — true | {enabled, cellSize}; включает system.editHeight/clearEdits.\nКоллизия: collision — 'heightfield' | {enabled, cellSize}; строит\n  TerrainHeightfield и цепляет PhysicsWorld.setHeightfieldGrid (если physics есть).\nСплат: splatmap — true | {enabled, textureSize}; создаёт RGBA-карту покрытий\n  [grass, rock, sand, dirt] и подмешивает её в материал террейна.\nПриоритеты систем Engine: priorityStreamer/priorityDetails/priorityWater.\n@returns {object} system — фасад (поля + методы, см. реализацию).",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 15522
+        "file": "src/threeForge.js",
+        "line": 15585
       },
       "jsdoc": "@param {object} [options]\nСцена/ядро: scene, camera, engine, physics (PhysicsWorld), fog (FogManager),\n  sunCycle (или lights — риг createLightRig: возьмётся lights.cycle),\n  group (своя группа; иначе создаётся и добавляется в scene), yOffset.\nРельеф: terrain — Terrain-инстанс ИЛИ объект параметров Terrain\n  (seed/scale/amplitude/octaves/ridgeMix/waterLevel/palette — читаются и из\n  плоских options).\nСтример: streamer — объект опций TerrainStreamer (chunkSize/viewDistance/\n  lodRings/workers/budgetMs/skirtCells/maxInFlight/workerTimeoutMs) ИЛИ\n  плоские поля того же имени; focus по умолчанию — camera.\nМатериал: material — Material-инстанс | false (чистый vertexColors) |\n  объект опций createTerrainMaterial; textures — false | объект опций\n  генерации {size, seed, mode, contrast} | готовые наборы {grass, rock, ...}.\nДетали: details — false | объект опций TerrainDetailManager.\nВода: water — false | объект опций WaterSurface (follow по умолчанию camera).\nautoPhysics — false отключает автопривязку heightfield (default true).\nПравки: edits — true | {enabled, cellSize}; включает system.editHeight/clearEdits.\nКоллизия: collision — 'heightfield' | {enabled, cellSize}; строит\n  TerrainHeightfield и цепляет PhysicsWorld.setHeightfieldGrid (если physics есть).\nСплат: splatmap — true | {enabled, textureSize}; создаёт RGBA-карту покрытий\n  [grass, rock, sand, dirt] и подмешивает её в материал террейна.\nПриоритеты систем Engine: priorityStreamer/priorityDetails/priorityWater.\n@returns {object} system — фасад (поля + методы, см. реализацию).",
       "reference": "*строка 10919*\n\n```\n@param {object} [options]\nСцена/ядро: scene, camera, engine, physics (PhysicsWorld), fog (FogManager),\nsunCycle (или lights — риг createLightRig: возьмётся lights.cycle),\ngroup (своя группа; иначе создаётся и добавляется в scene), yOffset.\nРельеф: terrain — Terrain-инстанс ИЛИ объект параметров Terrain\n(seed/scale/amplitude/octaves/ridgeMix/waterLevel/palette — читаются и из\nплоских options).\nСтример: streamer — объект опций TerrainStreamer (chunkSize/viewDistance/\nlodRings/workers/budgetMs/skirtCells/maxInFlight/workerTimeoutMs) ИЛИ\nплоские поля того же имени; focus по умолчанию — camera.\nМатериал: material — Material-инстанс | false (чистый vertexColors) |\nобъект опций createTerrainMaterial; textures — false | объект опций\nгенерации {size, seed, mode, contrast} | готовые наборы {grass, rock, ...}.\nДетали: details — false | объект опций TerrainDetailManager.\nВода: water — false | объект опций WaterSurface (follow по умолчанию camera).\nautoPhysics — false отключает автопривязку heightfield (default true).\nПравки (v3.0, T1): edits — true | {enabled, cellSize}; включает\nsystem.editHeight/clearEdits (правки меняют Terrain, heightfield и splatmap).\nКоллизия (v3.0, T2): collision — 'heightfield' | {enabled, cellSize};\nстроит TerrainHeightfield и цепляет PhysicsWorld.setHeightfieldGrid.\nСплат (v3.0, T3): splatmap — true | {enabled, textureSize, seed, eps,\nsandEdge, slopeRock, waterLevel, amplitude, anisotropy, strength, tiling,\ndirtStrength, jitter, soilColor}; создаёт RGBA-карту [grass, rock, sand, dirt]\nи подмешивает её в материал террейна.\nПриоритеты систем Engine: priorityStreamer/priorityDetails/priorityWater.\n@returns {object} system — фасад: group, terrain, streamer, material, details,\nwater, textures, height(x,z)/groundHeight/normal/waterHeightAt, snapToGround,\nsetFocus, bindPhysics/unbindPhysics, update, dispose.\nДоп. поля и методы при включённых опциях: editHeight/clearEdits (edits),\nheightfield/collision (collision), splatmap/splatmapTexture/refreshSplatmap (splatmap).\n```\n\n---\n\n| Сигнатура | Входы, результат и поведение |\n|---|---|\n| `refreshSplatmap(cx, cz)` | При splatmap:true пересоздаёт карту чанка (индексы, не мировые координаты). Возвращает DataTexture; предыдущая внешне удерживаемая карта остаётся ответственностью владельца. |\n| `normal(x, z, out, eps)` | x/z: мировые координаты; out: Vector3 (необязателен), eps: шаг производной. Возвращает нормаль; без out это переиспользуемый scratch. |\n| `bindPhysics(p)` | p: PhysicsWorld (по умолчанию исходный physics). Привязывает groundHeight и опциональный grid collider; возвращает фасад. |\n| `unbindPhysics()` | Снимает только принадлежащие фасаду heightfield-привязки. Возвращает фасад. |\n| `dispose()` | Снимает системы/Workers/привязки physics и освобождает собственные материалы, текстуры, воду и детали. |",
@@ -9429,7 +9455,7 @@
             }
           ],
           "jsdoc": "Кисть правки высот: меняет Terrain, heightfield и splatmap.",
-          "line": 15874,
+          "line": 15937,
           "description": "Кисть правки высот: меняет Terrain, heightfield и splatmap."
         },
         {
@@ -9437,7 +9463,7 @@
           "signature": "clearEdits()",
           "parameters": [],
           "jsdoc": "Сброс всех правок высот (базовый рельеф bit-for-bit).",
-          "line": 15876,
+          "line": 15939,
           "description": "Сброс всех правок высот (базовый рельеф bit-for-bit)."
         },
         {
@@ -9456,7 +9482,7 @@
             }
           ],
           "jsdoc": "",
-          "line": 15882,
+          "line": 15945,
           "description": "При splatmap:true пересоздаёт карту чанка (индексы, не мировые координаты). Возвращает DataTexture; предыдущая внешне удерживаемая карта остаётся ответственностью владельца."
         },
         {
@@ -9475,7 +9501,7 @@
             }
           ],
           "jsdoc": "Аналитическая высота рельефа (без yOffset).",
-          "line": 15889,
+          "line": 15952,
           "description": "Аналитическая высота рельефа (без yOffset)."
         },
         {
@@ -9494,7 +9520,7 @@
             }
           ],
           "jsdoc": "Высота ВИДИМОЙ поверхности (с yOffset).",
-          "line": 15891,
+          "line": 15954,
           "description": "Высота ВИДИМОЙ поверхности (с yOffset)."
         },
         {
@@ -9523,7 +9549,7 @@
             }
           ],
           "jsdoc": "",
-          "line": 15892,
+          "line": 15955,
           "description": "x/z: мировые координаты; out: Vector3 (необязателен), eps: шаг производной. Возвращает нормаль; без out это переиспользуемый scratch."
         },
         {
@@ -9547,7 +9573,7 @@
             }
           ],
           "jsdoc": "Высота воды с волнами (или уровень, если воды нет).",
-          "line": 15894,
+          "line": 15957,
           "description": "Высота воды с волнами (или уровень, если воды нет)."
         },
         {
@@ -9566,7 +9592,7 @@
             }
           ],
           "jsdoc": "Поставить Object3D/Vector3 на рельеф. clearance — зазор вверх.",
-          "line": 15896,
+          "line": 15959,
           "description": "Поставить Object3D/Vector3 на рельеф. clearance — зазор вверх."
         },
         {
@@ -9580,7 +9606,7 @@
             }
           ],
           "jsdoc": "Сменить фокус стримера (и колец LOD растительности).",
-          "line": 15906,
+          "line": 15969,
           "description": "Сменить фокус стримера (и колец LOD растительности)."
         },
         {
@@ -9594,7 +9620,7 @@
             }
           ],
           "jsdoc": "",
-          "line": 15911,
+          "line": 15974,
           "description": "p: PhysicsWorld (по умолчанию исходный physics). Привязывает groundHeight и опциональный grid collider; возвращает фасад."
         },
         {
@@ -9602,7 +9628,7 @@
           "signature": "unbindPhysics()",
           "parameters": [],
           "jsdoc": "",
-          "line": 15923,
+          "line": 15986,
           "description": "Снимает только принадлежащие фасаду heightfield-привязки. Возвращает фасад."
         },
         {
@@ -9616,7 +9642,7 @@
             }
           ],
           "jsdoc": "Ручной тик (когда Engine не передан — системы не зарегистрированы).",
-          "line": 15937,
+          "line": 16000,
           "description": "Ручной тик (когда Engine не передан — системы не зарегистрированы)."
         },
         {
@@ -9624,7 +9650,7 @@
           "signature": "dispose()",
           "parameters": [],
           "jsdoc": "",
-          "line": 15944,
+          "line": 16007,
           "description": "Снимает системы/Workers/привязки physics и освобождает собственные материалы, текстуры, воду и детали."
         }
       ],
@@ -9636,7 +9662,7 @@
           "rest": false
         }
       ],
-      "line": 15522
+      "line": 15585
     },
     {
       "name": "TF_SKY_VERT",
@@ -9644,8 +9670,8 @@
       "feature": "sky",
       "purpose": "Строка GLSL: TF_SKY_VERT. Солнце, фазы луны, звёзды, атмосферное рассеяние, слои облаков и плавная смена настроения.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 15967
+        "file": "src/threeForge.js",
+        "line": 16030
       },
       "jsdoc": "",
       "reference": "| `TF_SKY_VERT` | GLSL, ~1 КБ | 5.1 — SkyDome: шейдеры купола. Вершина отдаёт направление «камера → точка купола» (купол центрирован на камере — направление и есть нормализованная локальная… |",
@@ -9659,8 +9685,8 @@
       "feature": "sky",
       "purpose": "Строка GLSL: TF_SKY_FRAG. Солнце, фазы луны, звёзды, атмосферное рассеяние, слои облаков и плавная смена настроения.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 15976
+        "file": "src/threeForge.js",
+        "line": 16039
       },
       "jsdoc": "",
       "reference": "| `TF_SKY_FRAG` | GLSL, ~6 КБ | Строка GLSL для TF_SKY_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |",
@@ -9674,8 +9700,8 @@
       "feature": "sky",
       "purpose": "Preetham et al. (1999), аналитическая модель дневного света: Rayleigh + Mie\nфазовые функции и оптическая толщина с воздушной массой (зависит от высоты\nсолнца). Чанка композируется ПОВЕРХ художественного градиента TF_SKY_FRAG:\ntfAtmosScatter возвращает хроматический множитель единичной яркости, поэтому\nсолнечный диск/ореол/закат остаются на месте как фоллбэк. Ночью — vec3(1.0).\nУниформы объявляет сама: включайте чанку только в варианте TF_ATMOSPHERE.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 16163
+        "file": "src/threeForge.js",
+        "line": 16226
       },
       "jsdoc": "Preetham et al. (1999), аналитическая модель дневного света: Rayleigh + Mie\nфазовые функции и оптическая толщина с воздушной массой (зависит от высоты\nсолнца). Чанка композируется ПОВЕРХ художественного градиента TF_SKY_FRAG:\ntfAtmosScatter возвращает хроматический множитель единичной яркости, поэтому\nсолнечный диск/ореол/закат остаются на месте как фоллбэк. Ночью — vec3(1.0).\nУниформы объявляет сама: включайте чанку только в варианте TF_ATMOSPHERE.",
       "reference": "| `TF_ATMOSPHERE_GLSL` | GLSL | v3.0 (S1): Preetham-рассеяние (`tfAtmosScatter`) — Rayleigh/Mie по `uTurbidity`/`uGroundAlbedo`/`uScatterIntensity`, поверх художественного градиента; подключается только при `atmosphere.enabled`. |",
@@ -9689,8 +9715,8 @@
       "feature": "sky",
       "purpose": "SkyDome — купол неба (система Engine: update(dt); меш для сцены). Связи (всё опционально, как у WaterSurface): bindSunCycle(cycle) — контракт skyUniforms: SunCycle._apply() пишет uZenith/uHorizon/uSunColor/uSunIntensity/uNightFactor; uSunDir/uMoonDir/uZenith/uHorizon/uSunColor получают ЖИВЫЕ объекты цикла (без копий — что насчитал _compute, сразу видно); cycle.skyUniforms = uniforms; bindFog(fog) — fog.sky = купол (follow + scale 0.98·far), fog.skyRadius = radius, fog.skyUniforms = uniforms (uSkyFogAmt), tfFogColor.value → живой Color тумана; bindWeather(weather) — weather.skyUniforms =…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 16357
+        "file": "src/threeForge.js",
+        "line": 16420
       },
       "jsdoc": "",
       "reference": "*extends `Mesh`; строка 11297*\n\nSkyDome — купол неба (система Engine: update(dt); меш для сцены). Связи (всё опционально, как у WaterSurface): bindSunCycle(cycle) — контракт skyUniforms: SunCycle._apply() пишет uZenith/uHorizon/uSunColor/uSunIntensity/uNightFactor; uSunDir/uMoonDir/uZenith/uHorizon/uSunColor получают ЖИВЫЕ объекты цикла (без копий — что насчитал _compute, сразу видно); cycle.skyUniforms = uniforms; bindFog(fog) — fog.sky = купол (follow + scale 0.98·far), fog.skyRadius = radius, fog.skyUniforms = uniforms (uSkyFogAmt), tfFogColor.value → живой Color тумана; bindWeather(weather) — weather.skyUniforms =…\n\n**`new SkyDome(options = {})`**\n\n| Опция | По умолчанию | Описание |\n|---|---|---|\n| `radius` | `2400` | number: радиус купола (мировые единицы; реальный размер = 0.98·camera.far — scale ставит follow/FogManager). |\n| `segments` | `32` | number: тесселяция сферы (всё считает фрагментный шейдер по направлению — сетка нужна только гладкая). |\n| `flashColor` | `0xdfe9ff` | ColorRepresentation: цвет вспышки молнии. |\n| `sunSizeDeg` | `0.9` | number: угловой размер диска солнца, градусы. |\n| `sunHaloPower` | `18` | number: степень затухания ореола солнца. |\n| `sunHalo` | `0.42` | number: интенсивность ореола солнца. |\n| `sunHDR` | `2.6` | number: HDR-яркость солнечного диска. |\n| `moonSizeDeg` | `1.15` | number: угловой размер лунного диска, градусы. |\n| `moonHalo` | `0.09` | number: интенсивность ореола луны. |\n| `moonBrightness` | `1.35` | number: яркость диска луны. |\n| `moonMare` | `0.22` | number: контраст пятен лунных морей. |\n| `starDensity` | `0.7` | number: плотность процедурных звёзд. |\n| `starBrightness` | `1.35` | number: общая яркость звёзд. |\n| `starTwinkleSpeed` | `2.2` | number: скорость мерцания звёзд. |\n| `starTwinkle` | `0.35` | number: сила мерцания звёзд. |\n| `starRotationSpeed` | `0` | number: вращение звёзд вокруг оси X, радиан/с. Положительное значение ведёт от востока (−Z) к западу (+Z) через зенит, как SunCycle; отрицательное — обратно. Учитывает `timeScale`. |\n| `starScaleA` | `90` | number: частота основного звёздного поля. |\n| `starScaleB` | `175` | number: частота второго звёздного поля. |\n| `starBrightB` | `0.38` | number: яркость второго звёздного поля. |\n| `starColorMix` | `0.55` | number: сила цветового разнообразия звёзд. |\n| `gradientStart` | `-0.05` | number: начало перехода горизонт–зенит по компоненте направления Y. |\n| `gradientEnd` | `0.55` | number: конец перехода горизонт–зенит по компоненте направления Y. |\n| `sunsetGlow` | `0.9` | number: интенсивность базового сумеречного свечения. |\n| `sunset` | `{ enabled: false }` | Опциональные HDR-полосы заката: `{enabled, width=0.035, bandHeight=0.22, horizonColor=0xffdf32, horizonIntensity=3, bandColor=0xff160b, bandIntensity=1.4, zenithColor=0x343b62, strength=1, elevation=-0.02, range=0.12, azimuthPower=1}`. Высоты/окно солнца заданы через sin угла, не градусы. Пример и туман — [LIGHTING.md](LIGHTING.md). |\n| `belowDarken` | `0.32` | number: затемнение неба ниже горизонта. |\n| `horizonVeil` | `1` | v2.9 (H1): сила горизонтальной вуали — сведения неба к цвету тумана у горизонта (непрерывность тумана на силуэте); применяется при `bindFog()`, `0` — вуаль выключена. |\n| `veilHeight` | `0.3` | v2.9 (H1): высота полосы вуали по `dir.y` (0.3 ≈ 17° над горизонтом). |\n| `renderOrder` | `10` | number: порядок в opaque-очереди: после геометрии — купол дорисовывает только «пустые» пиксели (без overdraw). Солнце: sunSizeDeg (0.9), sunHaloPower (18), sunHalo (0.42), sunHDR (2.6). Луна: moonSizeDeg (1.15), moonHalo (0.09), moonBrightness (1.35), moonMare (0.22). Звёзды: starDensity (0.7), starBrightness (1.35), starTwinkleSpeed (2.2), starTwinkle (0.35), starScaleA (90), starScaleB (175), starBrightB (0.38), starColorMix (0.55). Небо: gradientStart (-0.05), gradientEnd (0.55), sunsetGlow (0.9), belowDarken (0.32), flashColor (0xdfe9ff). Вуаль горизонта (H1, v2.9): horizonVeil (1) — сила сведения неба к цвету тумана у горизонта (применяется bindFog), veilHeight (0.3) — высота полосы по dir.y; непрерывность затуманенного террейна на силуэте. Атмосфера (шаг 4.2): atmosphere { enabled=false, turbidity=3.0, groundAlbedo=0x4d4b45, scatterIntensity=1.0 } — Preetham-рассеяние поверх градиента (при off шейдер/униформы не меняются). Фаза луны (шаг 4.2): moonPhase { enabled=false } — терминатор по SunCycle.moonPhaseAngle (при off луна как раньше). Закат: sunset { enabled=false, width=0.035, bandHeight=0.22, horizonColor=0xffdf32, horizonIntensity=3, bandColor=0xff160b, bandIntensity=1.4, zenithColor=0x343b62, strength=1, elevation=-0.02, range=0.12, azimuthPower=1 }. Width/bandHeight — sin угловой высоты над горизонтом; elevation/range — окно солнца. Цвета линейные после Color; HDR применяется до tone mapping. directionality=1: 0 окрашивает весь небосвод, 1 только к солнцу; cloudAmbient=0.24 / cloudLight=1: яркость ядра / кромок облаков. |\n| `timeScale` | `1` | number: множитель времени (мерцание звёзд). |\n| `follow` | `null` | THREE.PerspectiveCamera\\| object\\| null: камера — купол следует за ней (позиция) и масштабируется под 0.98·far (autoScale). |\n| `autoScale` | `true` | boolean: масштабировать под camera.far. |\n| `sunCycle` | — | SunCycle\\| null: bindSunCycle сразу. |\n| `fog` | — | FogManager\\| null: bindFog сразу (общий tfFogColor). |\n| `weather` | — | WeatherManager\\| null: bindWeather сразу (uFlash). |\n| `atmosphere` | `{ enabled: false }` | v3.0 (S1): Preetham-рассеяние поверх градиента. `{ enabled, turbidity=3.0, groundAlbedo=0x4d4b45, scatterIntensity=1.0 }`; при off шейдер/униформы не меняются. |\n| `moonPhase` | `{ enabled: false }` | v3.0 (S2): терминатор луны по `SunCycle.moonPhaseAngle`. `{ enabled }`; при off луна рисуется как раньше. |\n\n**Методы:**\n\n| Сигнатура | Описание |\n|---|---|\n| `bindSunCycle(cycle)` | cycle: SunCycle; связывает skyUniforms и живые направления солнца/луны, цвета и интенсивности. Возвращает this. |\n| `unbindSunCycle()` | Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this. |\n| `bindFog(fog)` | fog: FogManager; связывает цвет и силу тумана, следование за камерой и масштаб купола по дальней плоскости. Возвращает this. |\n| `unbindFog()` | Снимает связь с FogManager и восстанавливает прежнюю привязку. Возвращает this. |\n| `bindWeather(weather)` | weather: WeatherManager; назначает weather.skyUniforms для вспышек молнии. Возвращает this. |\n| `unbindWeather()` | Снимает связь с WeatherManager. Возвращает this. |\n| `update(dt)` | dt: секунды; обновляет время мерцания и следование за камерой. Фасад createSkySystem регистрирует обновление сам. |\n| `getState()` | Возвращает снимок текущего состояния для UI/отладки; изменение снимка не является API настройки. |\n| `dispose()` | Отвязывает контракты, освобождает геометрию и материал. Дочерние CloudLayer освобождаются отдельно либо через createSkySystem.dispose(). |\n\n#### GLSL-чанки (шейдерный код)\n\n| Имя | Значение / состав | Описание |\n|---|---|---|\n| `TF_SKY_VERT` | GLSL, ~1 КБ | 5.1 — SkyDome: шейдеры купола. Вершина отдаёт направление «камера → точка купола» (купол центрирован на камере — направление и есть нормализованная локальная… |\n| `TF_SKY_FRAG` | GLSL, ~6 КБ | Строка GLSL для TF_SKY_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |\n| `TF_ATMOSPHERE_GLSL` | GLSL | v3.0 (S1): Preetham-рассеяние (`tfAtmosScatter`) — Rayleigh/Mie по `uTurbidity`/`uGroundAlbedo`/`uScatterIntensity`, поверх художественного градиента; подключается только при `atmosphere.enabled`. |\n\n*5.2 процедурные облака*",
@@ -9708,7 +9734,7 @@
             }
           ],
           "jsdoc": "@param {object} [options]\n@param {number} [options.radius=2400] радиус купола (мировые единицы;\n  реальный размер = 0.98·camera.far — scale ставит follow/FogManager).\n@param {number} [options.segments=32] тесселяция сферы (всё считает\n  фрагментный шейдер по направлению — сетка нужна только гладкая).\n@param {THREE.PerspectiveCamera|object|null} [options.follow] камера —\n  купол следует за ней (позиция) и масштабируется под 0.98·far (autoScale).\n@param {boolean} [options.autoScale=true] масштабировать под camera.far.\n@param {SunCycle|null} [options.sunCycle] bindSunCycle сразу.\n@param {FogManager|null} [options.fog] bindFog сразу (общий tfFogColor).\n@param {WeatherManager|null} [options.weather] bindWeather сразу (uFlash).\n@param {number} [options.timeScale=1] множитель времени (мерцание звёзд).\n@param {number} [options.renderOrder=10] порядок в opaque-очереди: после\n  геометрии — купол дорисовывает только «пустые» пиксели (без overdraw).\nСолнце: sunSizeDeg (0.9), sunHaloPower (18), sunHalo (0.42), sunHDR (2.6).\nЛуна: moonSizeDeg (1.15), moonHalo (0.09), moonBrightness (1.35), moonMare (0.22).\nЗвёзды: starDensity (0.7), starBrightness (1.35), starTwinkleSpeed (2.2),\n  starTwinkle (0.35), starScaleA (90), starScaleB (175), starBrightB (0.38),\n  starColorMix (0.55), starRotationSpeed (0, радиан/с; положительная скорость — от -Z к +Z через зенит).\nНебо: gradientStart (-0.05), gradientEnd (0.55), sunsetGlow (0.9),\n  belowDarken (0.32), flashColor (0xdfe9ff).\nВуаль горизонта (H1, v2.9): horizonVeil (1) — сила сведения неба к цвету\n  тумана у горизонта (применяется bindFog), veilHeight (0.3) — высота\n  полосы по dir.y; непрерывность затуманенного террейна на силуэте.\nАтмосфера (шаг 4.2): atmosphere { enabled=false, turbidity=3.0,\n  groundAlbedo=0x4d4b45, scatterIntensity=1.0 } — Preetham-рассеяние\n  поверх градиента (при off шейдер/униформы не меняются).\nФаза луны (шаг 4.2): moonPhase { enabled=false } — терминатор по\n  SunCycle.moonPhaseAngle (при off луна как раньше).\nЗакат: sunset { enabled=false, width=0.035, bandHeight=0.22,\n  horizonColor=0xffdf32, horizonIntensity=3, bandColor=0xff160b,\n  bandIntensity=1.4, zenithColor=0x343b62, strength=1,\n  elevation=-0.02, range=0.12, azimuthPower=1 }. Width/bandHeight —\n  sin угловой высоты над горизонтом; elevation/range — окно солнца.\n  Цвета линейные после Color; HDR применяется до tone mapping.\n  directionality=1: 0 окрашивает весь небосвод, 1 только к солнцу;\n  cloudAmbient=0.24 / cloudLight=1: яркость ядра / кромок облаков.",
-          "line": 16397,
+          "line": 16460,
           "kind": "constructor",
           "static": false,
           "description": "@param {object} [options]\n@param {number} [options.radius=2400] радиус купола (мировые единицы;\n  реальный размер = 0.98·camera.far — scale ставит follow/FogManager).\n@param {number} [options.segments=32] тесселяция сферы (всё считает\n  фрагментный шейдер по направлению — сетка нужна только гладкая).\n@param {THREE.PerspectiveCamera|object|null} [options.follow] камера —\n  купол следует за ней (позиция) и масштабируется под 0.98·far (autoScale).\n@param {boolean} [options.autoScale=true] масштабировать под camera.far.\n@param {SunCycle|null} [options.sunCycle] bindSunCycle сразу.\n@param {FogManager|null} [options.fog] bindFog сразу (общий tfFogColor).\n@param {WeatherManager|null} [options.weather] bindWeather сразу (uFlash).\n@param {number} [options.timeScale=1] множитель времени (мерцание звёзд).\n@param {number} [options.renderOrder=10] порядок в opaque-очереди: после\n  геометрии — купол дорисовывает только «пустые» пиксели (без overdraw).\nСолнце: sunSizeDeg (0.9), sunHaloPower (18), sunHalo (0.42), sunHDR (2.6).\nЛуна: moonSizeDeg (1.15), moonHalo (0.09), moonBrightness (1.35), moonMare (0.22).\nЗвёзды: starDensity (0.7), starBrightness (1.35), starTwinkleSpeed (2.2),\n  starTwinkle (0.35), starScaleA (90), starScaleB (175), starBrightB (0.38),\n  starColorMix (0.55), starRotationSpeed (0, радиан/с; положительная скорость — от -Z к +Z через зенит).\nНебо: gradientStart (-0.05), gradientEnd (0.55), sunsetGlow (0.9),\n  belowDarken (0.32), flashColor (0xdfe9ff).\nВуаль горизонта (H1, v2.9): horizonVeil (1) — сила сведения неба к цвету\n  тумана у горизонта (применяется bindFog), veilHeight (0.3) — высота\n  полосы по dir.y; непрерывность затуманенного террейна на силуэте.\nАтмосфера (шаг 4.2): atmosphere { enabled=false, turbidity=3.0,\n  groundAlbedo=0x4d4b45, scatterIntensity=1.0 } — Preetham-рассеяние\n  поверх градиента (при off шейдер/униформы не меняются).\nФаза луны (шаг 4.2): moonPhase { enabled=false } — терминатор по\n  SunCycle.moonPhaseAngle (при off луна как раньше).\nЗакат: sunset { enabled=false, width=0.035, bandHeight=0.22,\n  horizonColor=0xffdf32, horizonIntensity=3, bandColor=0xff160b,\n  bandIntensity=1.4, zenithColor=0x343b62, strength=1,\n  elevation=-0.02, range=0.12, azimuthPower=1 }. Width/bandHeight —\n  sin угловой высоты над горизонтом; elevation/range — окно солнца.\n  Цвета линейные после Color; HDR применяется до tone mapping.\n  directionality=1: 0 окрашивает весь небосвод, 1 только к солнцу;\n  cloudAmbient=0.24 / cloudLight=1: яркость ядра / кромок облаков."
@@ -9724,7 +9750,7 @@
             }
           ],
           "jsdoc": "Живая палитра заката; повторная настройка не перекомпилирует шейдер.",
-          "line": 16536,
+          "line": 16599,
           "kind": "method",
           "static": false,
           "description": "Живая палитра заката; повторная настройка не перекомпилирует шейдер."
@@ -9740,7 +9766,7 @@
             }
           ],
           "jsdoc": "Привязать SunCycle: контракт skyUniforms (uZenith/uHorizon/uSunColor/\nuSunIntensity/uNightFactor пишет _apply) + ЖИВЫЕ sunDirection/moonDirection/\nzenithColor/horizonColor/sunColor в .value униформ (без копий).",
-          "line": 16562,
+          "line": 16625,
           "kind": "method",
           "static": false,
           "description": "cycle: SunCycle; связывает skyUniforms и живые направления солнца/луны, цвета и интенсивности. Возвращает this."
@@ -9750,7 +9776,7 @@
           "signature": "unbindSunCycle()",
           "parameters": [],
           "jsdoc": "",
-          "line": 16583,
+          "line": 16646,
           "kind": "method",
           "static": false,
           "description": "Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this."
@@ -9766,7 +9792,7 @@
             }
           ],
           "jsdoc": "Привязать FogManager: fog.sky (follow + scale 0.98·far из _commit),\nfog.skyRadius, fog.skyUniforms (uSkyFogAmt) и общий цвет тумана —\n.value подменяется на живой Color менеджера (FogManager мутирует его\nна месте, обёртка общая с CloudLayer — одна запись видна всем).",
-          "line": 16608,
+          "line": 16671,
           "kind": "method",
           "static": false,
           "description": "`1"
@@ -9776,7 +9802,7 @@
           "signature": "unbindFog()",
           "parameters": [],
           "jsdoc": "",
-          "line": 16627,
+          "line": 16690,
           "kind": "method",
           "static": false,
           "description": "Снимает связь с FogManager и восстанавливает прежнюю привязку. Возвращает this."
@@ -9792,7 +9818,7 @@
             }
           ],
           "jsdoc": "Привязать WeatherManager: weather.skyUniforms = uniforms (контракт uFlash).",
-          "line": 16645,
+          "line": 16708,
           "kind": "method",
           "static": false,
           "description": "weather: WeatherManager; назначает weather.skyUniforms для вспышек молнии. Возвращает this."
@@ -9802,7 +9828,7 @@
           "signature": "unbindWeather()",
           "parameters": [],
           "jsdoc": "",
-          "line": 16655,
+          "line": 16718,
           "kind": "method",
           "static": false,
           "description": "Снимает связь с WeatherManager. Возвращает this."
@@ -9818,7 +9844,7 @@
             }
           ],
           "jsdoc": "Кадровый тик (система Engine): время (мерцание) + follow за камерой.",
-          "line": 16666,
+          "line": 16729,
           "kind": "method",
           "static": false,
           "description": "dt: секунды; обновляет время мерцания и следование за камерой. Фасад createSkySystem регистрирует обновление сам."
@@ -9828,7 +9854,7 @@
           "signature": "getState()",
           "parameters": [],
           "jsdoc": "",
-          "line": 16688,
+          "line": 16751,
           "kind": "method",
           "static": false,
           "description": "Возвращает снимок текущего состояния для UI/отладки; изменение снимка не является API настройки."
@@ -9838,7 +9864,7 @@
           "signature": "dispose()",
           "parameters": [],
           "jsdoc": "Освобождение: отвязка всех контрактов + геометрия/материал.\nВНИМАНИЕ: детей (CloudLayer) не уничтожает — dispose() облаков отдельный\n(или через createSkySystem.dispose(), который разбирает всё сам).",
-          "line": 16710,
+          "line": 16773,
           "kind": "method",
           "static": false,
           "description": "Отвязывает контракты, освобождает геометрию и материал. Дочерние CloudLayer освобождаются отдельно либо через createSkySystem.dispose()."
@@ -9852,8 +9878,8 @@
       "feature": "sky",
       "purpose": "Данные/помощник: TF_CLOUD_WRAP. Солнце, фазы луны, звёзды, атмосферное рассеяние, слои облаков и плавная смена настроения.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 16720
+        "file": "src/threeForge.js",
+        "line": 16783
       },
       "jsdoc": "",
       "reference": "| `TF_CLOUD_WRAP` | `128` | Период решётки шума = модуль дрейфа ветра (shader/CPU — одно число!) |",
@@ -9867,8 +9893,8 @@
       "feature": "sky",
       "purpose": "Строка GLSL: TF_CLOUD_VERT. Солнце, фазы луны, звёзды, атмосферное рассеяние, слои облаков и плавная смена настроения.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 16722
+        "file": "src/threeForge.js",
+        "line": 16785
       },
       "jsdoc": "",
       "reference": "| `TF_CLOUD_VERT` | GLSL, ~1 КБ | Строка GLSL для TF_CLOUD_VERT. Используется соответствующим материалом/проходом; не функция JavaScript. |",
@@ -9882,8 +9908,8 @@
       "feature": "sky",
       "purpose": "Строка GLSL: TF_CLOUD_FRAG. Солнце, фазы луны, звёзды, атмосферное рассеяние, слои облаков и плавная смена настроения.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 16830
+        "file": "src/threeForge.js",
+        "line": 16893
       },
       "jsdoc": "",
       "reference": "| `TF_CLOUD_FRAG` | GLSL, ~6 КБ | Строка GLSL для TF_CLOUD_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |",
@@ -9897,8 +9923,8 @@
       "feature": "sky",
       "purpose": "Общая чанка плотности облаков: периодный шум + FBM + доменное искажение +\nпокрытие → маска. Объявляет свои униформы (uWindOff/uCloudParams/\nuCloudParams2) — включайте чанку один раз на шейдер и НЕ дублируйте их.\nТеррейн (шаг 4.4) переиспользует tfCloudDensity для теней облаков.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 16737
+        "file": "src/threeForge.js",
+        "line": 16800
       },
       "jsdoc": "Общая чанка плотности облаков: периодный шум + FBM + доменное искажение +\nпокрытие → маска. Объявляет свои униформы (uWindOff/uCloudParams/\nuCloudParams2) — включайте чанку один раз на шейдер и НЕ дублируйте их.\nТеррейн (шаг 4.4) переиспользует tfCloudDensity для теней облаков.",
       "reference": "| `TF_CLOUD_DENSITY_GLSL` | GLSL | v3.0 (S3): общая чанка плотности (периодный шум + FBM + доменное искажение + покрытие). Террейн переиспользует `tfCloudDensity` для теней облаков; включать один раз на шейдер (объявляет `uWindOff`/`uCloudParams`/`uCloudParams2`). |",
@@ -9912,8 +9938,8 @@
       "feature": "sky",
       "purpose": "CloudLayer — слой процедурных облаков (система Engine: update(dt)). Два режима: автономный — options.follow (камера): сам следует за камерой и масштабируется под 0.98·far; bindSunCycle/bindFog/bindWeather работают как у SkyDome (тот же контракт униформ); в составе — attachTo(skyDome) (делает createSkySystem): облака — ребёнок купола, follow/scale наследуются, униформы SunCycle/Fog/ Weather — ОБЩИЕ {value}-объекты с куполом (одна запись — оба материала видят; uTime тикает купол). Погода: bindWeather(weather) — coverage/darken/ветер следуют rain/snow/ storm и windSpeed/windAngle WeatherManager…",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 17099
+        "file": "src/threeForge.js",
+        "line": 17162
       },
       "jsdoc": "",
       "reference": "*extends `Mesh`; строка 11705*\n\nCloudLayer — слой процедурных облаков (система Engine: update(dt)). Два режима: автономный — options.follow (камера): сам следует за камерой и масштабируется под 0.98·far; bindSunCycle/bindFog/bindWeather работают как у SkyDome (тот же контракт униформ); в составе — attachTo(skyDome) (делает createSkySystem): облака — ребёнок купола, follow/scale наследуются, униформы SunCycle/Fog/ Weather — ОБЩИЕ {value}-объекты с куполом (одна запись — оба материала видят; uTime тикает купол). Погода: bindWeather(weather) — coverage/darken/ветер следуют rain/snow/ storm и windSpeed/windAngle WeatherManager…\n\n**`new CloudLayer(options = {})`**\n\n| Опция | По умолчанию | Описание |\n|---|---|---|\n| `radius` | `2364` | number: радиус сферы (≈ 0.985·радиус купола). |\n| `style` | `'procedural'` | `'lowpoly'` включает объёмные облака с плоскими треугольными гранями в одном mesh. |\n| `lowpoly` | `{count: 48, seed: 1, size: 0.055, altitude: 0.22}` | Число облаков (0..512), seed, размер (0.005..0.15) и высота (0.08..0.5) в долях `radius`. Геометрия создаётся один раз. |\n| `segments` | `32` | number: тесселяция. |\n| `coverage` | `0.42` | number: базовое покрытие 0..1 (погода добавляет сверху: дождь +0.42, гроза +0.64, снег +0.30). |\n| `softness` | `0.24` | number: мягкость края (порог smoothstep). |\n| `opacity` | `0.92` | number: общая непрозрачность (lowpoly: 1). |\n| `scale` | `0.9` | number: пространственная частота шума (больше = мельче облака). |\n| `height` | `1` | number: высота «облачного листа» (угловая проекция: меньше = облака «выше» и мельче у зенита). |\n| `warp` | `0.65` | number: сила доменного искажения. |\n| `lightStep` | `0.4` | number: шаг сэмпла к солнцу (толщина). |\n| `silver` | `0.55` | number: сила «серебряной каймы». |\n| `fadeStart` | `7` | number: дистанционный fade листа (начало). |\n| `fadeEnd` | `18` | number: дистанционный fade листа (конец). |\n| `horizonSoft` | `0.05` | number: начало полосы гашения у горизонта; оно же — clamp знаменателя проекции листа (полоса тянется до horizonSoft·3 + 0.02). |\n| `flashBoost` | `1.7` | number: усиление подсветки молнией. |\n| `colorBright` | `0xf4f7fb` | ColorRepresentation: освещённая сторона облаков. |\n| `brightness` | `1.3` | number: HDR-яркость освещённых облаков (>1 — bloom/god-rays подхватывают яркие кромки). |\n| `colorDark` | `0x8b98ac` | ColorRepresentation: теневая сторона облаков. |\n| `flashColor` | `0xdfe9ff` | ColorRepresentation: цвет вспышки молнии. |\n| `renderOrder` | `-5` | number: порядок в transparent-очереди: облака ДО воды (-1) и погодных полей (0) — дождь/снег видны на их фоне. |\n| `windSpeed` | `2.4` | number: дрейф без погоды (м/с). |\n| `windAngle` | `0.6` | number: направление дрейфа без погоды (рад). |\n| `windFactor` | `0.02` | number: шумовых единиц/с на м/с ветра. |\n| `coverageResponse` | `4.5` | number: время сглаживания покрытия (с). |\n| `timeScale` | `1` | number: множитель скорости внутреннего времени анимации. |\n| `follow` | `null` | object\\| null: камера (автономный режим). |\n| `autoScale` | `true` | boolean: масштабировать под camera.far. |\n| `octaves` | — | number: октавы основного FBM (define — смена значения вызывает рекомпиляцию программы). |\n| `sunCycle` | — | SunCycle\\| null: bindSunCycle сразу (автономно). |\n| `fog` | — | FogManager или null: общие uniforms тумана. |\n| `weather` | — | WeatherManager\\| null: bindWeather сразу. |\n| `castShadows` | `false` | v3.0 (S3): тени облаков на террейне. `true` \\| `{ enabled=false, strength=0.35, scale=1 }` — при enabled материал получает define `TF_CLOUD_SHADOWS` и униформы `uCloudShadowDir`/`uCloudShadowStrength`/`uCloudShadowScale`; сами облака рисуются как раньше. |\n| `streaks` | `{ enabled: false }` | `{enabled, stretch=8, detail=3, angle=0}` — вытянутые изогнутые облака. Stretch 1..100, detail 0.1..32, angle в радианах. Тени террейна при `cloudLayer` разделяют тот же домен. |\n| `sunset` | `{ enabled: false }` | Собственная палитра как у `SkyDome.sunset`; при `attachTo(sky)` наследуется активная палитра неба. `createSkySystem` связывает автоматически. |\n\nВ режиме `lowpoly` работают покрытие, непрозрачность, ветер, погода, освещение\nот `SunCycle`, закат, молнии и скай-туман. Непрозрачность по умолчанию — `1`.\nПокрытие плавно меняет размер облаков;\nнепрозрачность и исчезновение на границе используют экранный дизеринг с записью\nглубины, чтобы пересекающиеся части облаков корректно перекрывались.\nПараметры процедурного шума, `streaks` и `castShadows` в этом режиме не применяются;\nпроцедурные тени террейна `cloudShadows` следует отключить.\n\n```js\nconst sky = createSkySystem({\n  scene, camera, engine, sunCycle, fog,\n  clouds: { style: 'lowpoly', coverage: 0.6, lowpoly: { count: 48, seed: 7 } }\n});\n```\n\n**Методы:**\n\n| Сигнатура | Описание |\n|---|---|\n| `shareSkyUniforms(sky)` | sky: SkyDome; делит объекты uniforms с куполом (свет, туман, молнии и время). Облака перестают самостоятельно увеличивать uTime. |\n| `attachTo(skyDome)` | skyDome: SkyDome; вызывает shareSkyUniforms и добавляет облака в купол, наследуя его положение и масштаб. Фасад делает это автоматически. |\n| `bindSunCycle(cycle)` | cycle: SunCycle; автономная привязка живых цветов и направлений. Занимает cycle.skyUniforms только если слот свободен. |\n| `unbindSunCycle()` | Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this. |\n| `bindFog(fog)` | fog: FogManager; автономная привязка цвета/силы тумана, положения и масштаба облачного слоя без купола. |\n| `unbindFog()` | Снимает связь с FogManager и восстанавливает прежнюю привязку. Возвращает this. |\n| `bindWeatherUniforms(weather)` | weather: WeatherManager; автономная привязка weather.skyUniforms к облакам для вспышек молний без купола. |\n| `unbindWeatherUniforms()` | Отвязывает uniforms молний от WeatherManager, восстанавливая предыдущую ссылку. |\n| `bindWeather(weather)` | weather: WeatherManager; покрытие, затемнение и ветер следуют погоде. Вспышки привязываются отдельно через купол или bindWeatherUniforms. |\n| `unbindWeather()` | Снимает связь с WeatherManager. Возвращает this. |\n| `setCoverage(v)` | Ручное покрытие 0..1 (без погоды/поверх базового — погода всё равно добавит). |\n| `update(dt)` | dt: секунды; обновляет ветер, покрытие и следование за камерой. В автономном режиме также увеличивает время. |\n| `getState()` | Возвращает снимок текущего состояния для UI/отладки; изменение снимка не является API настройки. |\n| `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |\n\n#### Константы и пресеты\n\n| Имя | Значение / состав | Описание |\n|---|---|---|\n| `TF_CLOUD_WRAP` | `128` | Период решётки шума = модуль дрейфа ветра (shader/CPU — одно число!) |\n\n#### GLSL-чанки (шейдерный код)\n\n| Имя | Значение / состав | Описание |\n|---|---|---|\n| `TF_CLOUD_VERT` | GLSL, ~1 КБ | Строка GLSL для TF_CLOUD_VERT. Используется соответствующим материалом/проходом; не функция JavaScript. |\n| `TF_CLOUD_FRAG` | GLSL, ~6 КБ | Строка GLSL для TF_CLOUD_FRAG. Используется соответствующим материалом/проходом; не функция JavaScript. |\n| `TF_CLOUD_DENSITY_GLSL` | GLSL | v3.0 (S3): общая чанка плотности (периодный шум + FBM + доменное искажение + покрытие). Террейн переиспользует `tfCloudDensity` для теней облаков; включать один раз на шейдер (объявляет `uWindOff`/`uCloudParams`/`uCloudParams2`). |\n\n*5.3 фасад*",
@@ -9935,7 +9961,7 @@
             }
           ],
           "jsdoc": "@param {object} [options]\n@param {'procedural'|'lowpoly'} [options.style='procedural'] вид облаков.\n@param {object} [options.lowpoly] `{count=48, seed=1, size=0.055,\n  altitude=0.22}` — число облаков, seed, размер и высота в долях radius.\n  Lowpoly использует coverage/opacity/ветер/палитру/погоду; шумовые\n  параметры, streaks и процедурные тени castShadows не применяются.\n@param {number} [options.radius=2364] радиус сферы (≈ 0.985·радиус купола).\n@param {number} [options.segments=32] тесселяция.\n@param {number} [options.coverage=0.42] базовое покрытие 0..1 (погода\n  добавляет сверху: дождь +0.42, гроза +0.64, снег +0.30).\n@param {number} [options.softness=0.24] мягкость края (порог smoothstep).\n@param {number} [options.opacity=0.92] общая непрозрачность (lowpoly: 1).\n@param {number} [options.scale=0.9] пространственная частота шума\n  (больше = мельче облака).\n@param {number} [options.height=1] высота «облачного листа» (угловая\n  проекция: меньше = облака «выше» и мельче у зенита).\n@param {number} [options.warp=0.65] сила доменного искажения.\n@param {number} [options.lightStep=0.4] шаг сэмпла к солнцу (толщина).\n@param {number} [options.silver=0.55] сила «серебряной каймы».\n@param {number} [options.fadeStart=7] дистанционный fade листа (начало).\n@param {number} [options.fadeEnd=18] дистанционный fade листа (конец).\n@param {number} [options.horizonSoft=0.05] начало полосы гашения у\n  горизонта; оно же — clamp знаменателя проекции листа (полоса тянется\n  до horizonSoft·3 + 0.02).\n@param {number} [options.flashBoost=1.7] усиление подсветки молнией.\n@param {number} [options.brightness=1.3] HDR-яркость освещённых облаков\n  (>1 — bloom/god-rays подхватывают яркие кромки).\n@param {THREE.ColorRepresentation} [options.colorBright=0xf4f7fb]\n@param {THREE.ColorRepresentation} [options.colorDark=0x8b98ac]\n@param {number} [options.windSpeed=2.4] дрейф без погоды (м/с).\n@param {number} [options.windAngle=0.6] направление дрейфа без погоды (рад).\n@param {number} [options.windFactor=0.02] шумовых единиц/с на м/с ветра.\n@param {number} [options.altitude=0] высота облачного слоя, м; 0 — прежняя угловая проекция.\n@param {number} [options.thickness=0] оптическая толщина слоя 0..1.\n@param {number} [options.windMultiplier=1] множитель ветра, включая погоду.\n@param {number} [options.windDirectionOffset=0] отклонение ветра слоя, радианы.\n@param {number} [options.seed] независимый начальный сдвиг облачного поля.\n@param {number} [options.coverageResponse=4.5] время сглаживания покрытия (с).\n@param {number} [options.octaves=5] октавы основного FBM (define —\n  смена значения вызывает рекомпиляцию программы).\n@param {object} [options.streaks] `{enabled=false, stretch=8, detail=3,\n  angle=0}` — анизотропия облаков (угол в радианах). Тени террейна\n  через cloudLayer используют тот же домен и живые uniforms.\n@param {object} [options.sunset] независимая сумеречная палитра — как\n  SkyDome.sunset. attachTo(sky) наследует палитру активного заката неба.\n@param {object|boolean} [options.castShadows] тени облаков (по умолчанию\n  выключены). Объект: `{ enabled=false, strength=0.35, scale=1 }` —\n  сила затенения и масштаб проекции листа. При enabled материал получает\n  define TF_CLOUD_SHADOWS и uniforms uCloudShadowDir /\n  uCloudShadowStrength / uCloudShadowScale (направление света, сила,\n  масштаб); сэмплирование теней на террейне выполняет шаг 4.4 — сами\n  облака рисуются как раньше.\n@param {number} [options.renderOrder=-5] порядок в transparent-очереди:\n  облака ДО воды (-1) и погодных полей (0) — дождь/снег видны на их фоне.\n@param {object|null} [options.follow] камера (автономный режим).\n@param {boolean} [options.autoScale=true] масштабировать под camera.far.\n@param {SunCycle|null} [options.sunCycle] bindSunCycle сразу (автономно).\n@param {WeatherManager|null} [options.weather] bindWeather сразу.",
-          "line": 17160,
+          "line": 17223,
           "kind": "constructor",
           "static": false,
           "description": "@param {object} [options]\n@param {'procedural'|'lowpoly'} [options.style='procedural'] вид облаков.\n@param {object} [options.lowpoly] `{count=48, seed=1, size=0.055,\n  altitude=0.22}` — число облаков, seed, размер и высота в долях radius.\n  Lowpoly использует coverage/opacity/ветер/палитру/погоду; шумовые\n  параметры, streaks и процедурные тени castShadows не применяются.\n@param {number} [options.radius=2364] радиус сферы (≈ 0.985·радиус купола).\n@param {number} [options.segments=32] тесселяция.\n@param {number} [options.coverage=0.42] базовое покрытие 0..1 (погода\n  добавляет сверху: дождь +0.42, гроза +0.64, снег +0.30).\n@param {number} [options.softness=0.24] мягкость края (порог smoothstep).\n@param {number} [options.opacity=0.92] общая непрозрачность (lowpoly: 1).\n@param {number} [options.scale=0.9] пространственная частота шума\n  (больше = мельче облака).\n@param {number} [options.height=1] высота «облачного листа» (угловая\n  проекция: меньше = облака «выше» и мельче у зенита).\n@param {number} [options.warp=0.65] сила доменного искажения.\n@param {number} [options.lightStep=0.4] шаг сэмпла к солнцу (толщина).\n@param {number} [options.silver=0.55] сила «серебряной каймы».\n@param {number} [options.fadeStart=7] дистанционный fade листа (начало).\n@param {number} [options.fadeEnd=18] дистанционный fade листа (конец).\n@param {number} [options.horizonSoft=0.05] начало полосы гашения у\n  горизонта; оно же — clamp знаменателя проекции листа (полоса тянется\n  до horizonSoft·3 + 0.02).\n@param {number} [options.flashBoost=1.7] усиление подсветки молнией.\n@param {number} [options.brightness=1.3] HDR-яркость освещённых облаков\n  (>1 — bloom/god-rays подхватывают яркие кромки).\n@param {THREE.ColorRepresentation} [options.colorBright=0xf4f7fb]\n@param {THREE.ColorRepresentation} [options.colorDark=0x8b98ac]\n@param {number} [options.windSpeed=2.4] дрейф без погоды (м/с).\n@param {number} [options.windAngle=0.6] направление дрейфа без погоды (рад).\n@param {number} [options.windFactor=0.02] шумовых единиц/с на м/с ветра.\n@param {number} [options.altitude=0] высота облачного слоя, м; 0 — прежняя угловая проекция.\n@param {number} [options.thickness=0] оптическая толщина слоя 0..1.\n@param {number} [options.windMultiplier=1] множитель ветра, включая погоду.\n@param {number} [options.windDirectionOffset=0] отклонение ветра слоя, радианы.\n@param {number} [options.seed] независимый начальный сдвиг облачного поля.\n@param {number} [options.coverageResponse=4.5] время сглаживания покрытия (с).\n@param {number} [options.octaves=5] октавы основного FBM (define —\n  смена значения вызывает рекомпиляцию программы).\n@param {object} [options.streaks] `{enabled=false, stretch=8, detail=3,\n  angle=0}` — анизотропия облаков (угол в радианах). Тени террейна\n  через cloudLayer используют тот же домен и живые uniforms.\n@param {object} [options.sunset] независимая сумеречная палитра — как\n  SkyDome.sunset. attachTo(sky) наследует палитру активного заката неба.\n@param {object|boolean} [options.castShadows] тени облаков (по умолчанию\n  выключены). Объект: `{ enabled=false, strength=0.35, scale=1 }` —\n  сила затенения и масштаб проекции листа. При enabled материал получает\n  define TF_CLOUD_SHADOWS и uniforms uCloudShadowDir /\n  uCloudShadowStrength / uCloudShadowScale (направление света, сила,\n  масштаб); сэмплирование теней на террейне выполняет шаг 4.4 — сами\n  облака рисуются как раньше.\n@param {number} [options.renderOrder=-5] порядок в transparent-очереди:\n  облака ДО воды (-1) и погодных полей (0) — дождь/снег видны на их фоне.\n@param {object|null} [options.follow] камера (автономный режим).\n@param {boolean} [options.autoScale=true] масштабировать под camera.far.\n@param {SunCycle|null} [options.sunCycle] bindSunCycle сразу (автономно).\n@param {WeatherManager|null} [options.weather] bindWeather сразу."
@@ -9951,7 +9977,7 @@
             }
           ],
           "jsdoc": "Разделить униформы с куполом: ОБЪЕКТЫ {value} из sky.uniforms подставляются\nв материал облаков — одна запись SunCycle/FogManager/WeatherManager видна\nобоим материалам (тот же приём, что у FogManager/частиц). uTime — общий:\nоблака перестают тикать сами (иначе двойной ход времени).",
-          "line": 17321,
+          "line": 17384,
           "kind": "method",
           "static": false,
           "description": "sky: SkyDome; делит объекты uniforms с куполом (свет, туман, молнии и время). Облака перестают самостоятельно увеличивать uTime."
@@ -9967,7 +9993,7 @@
             }
           ],
           "jsdoc": "Присоединить к куполу (делает createSkySystem): shareSkyUniforms +\nsky.add(this) — follow/scale наследуются от купола (FogManager двигает\nи масштабирует обоих одной записью).",
-          "line": 17362,
+          "line": 17425,
           "kind": "method",
           "static": false,
           "description": "`{ enabled: false }"
@@ -9983,7 +10009,7 @@
             }
           ],
           "jsdoc": "Автономная привязка SunCycle (когда купола нет): те же ЖИВЫЕ объекты,\nчто у SkyDome.bindSunCycle. cycle.skyUniforms занимается ТОЛЬКО если\nсвободен (иначе фасад уже привязал купол — конфликт записей не нужен).",
-          "line": 17376,
+          "line": 17439,
           "kind": "method",
           "static": false,
           "description": "cycle: SunCycle; автономная привязка живых цветов и направлений. Занимает cycle.skyUniforms только если слот свободен."
@@ -9993,7 +10019,7 @@
           "signature": "unbindSunCycle()",
           "parameters": [],
           "jsdoc": "",
-          "line": 17391,
+          "line": 17454,
           "kind": "method",
           "static": false,
           "description": "Снимает связь с SunCycle и восстанавливает прежние привязки, если ими ещё владеет этот объект. Возвращает this."
@@ -10009,7 +10035,7 @@
             }
           ],
           "jsdoc": "Автономная привязка FogManager (когда купола нет): fog.sky = облака\n(follow + scale 0.98·far из _commit), fog.skyRadius, fog.skyUniforms\n(uSkyFogAmt), tfFogColor.value → живой Color менеджера.",
-          "line": 17403,
+          "line": 17466,
           "kind": "method",
           "static": false,
           "description": "fog: FogManager; автономная привязка цвета/силы тумана, положения и масштаба облачного слоя без купола."
@@ -10019,7 +10045,7 @@
           "signature": "unbindFog()",
           "parameters": [],
           "jsdoc": "",
-          "line": 17420,
+          "line": 17483,
           "kind": "method",
           "static": false,
           "description": "Снимает связь с FogManager и восстанавливает прежнюю привязку. Возвращает this."
@@ -10035,7 +10061,7 @@
             }
           ],
           "jsdoc": "Автономный контракт uFlash (когда купола нет): weather.skyUniforms =\nuniforms облаков — WeatherManager._updateLightning пишет молнии сюда.",
-          "line": 17440,
+          "line": 17503,
           "kind": "method",
           "static": false,
           "description": "weather: WeatherManager; автономная привязка weather.skyUniforms к облакам для вспышек молний без купола."
@@ -10045,7 +10071,7 @@
           "signature": "unbindWeatherUniforms()",
           "parameters": [],
           "jsdoc": "",
-          "line": 17450,
+          "line": 17513,
           "kind": "method",
           "static": false,
           "description": "Отвязывает uniforms молний от WeatherManager, восстанавливая предыдущую ссылку."
@@ -10061,7 +10087,7 @@
             }
           ],
           "jsdoc": "Привязать WeatherManager: coverage/darken/ветер следуют погоде.\n(Контракт uFlash — НЕ здесь: weather.skyUniforms привязывает SkyDome/фасад.)",
-          "line": 17464,
+          "line": 17527,
           "kind": "method",
           "static": false,
           "description": "weather: WeatherManager; покрытие, затемнение и ветер следуют погоде. Вспышки привязываются отдельно через купол или bindWeatherUniforms."
@@ -10071,7 +10097,7 @@
           "signature": "unbindWeather()",
           "parameters": [],
           "jsdoc": "",
-          "line": 17469,
+          "line": 17532,
           "kind": "method",
           "static": false,
           "description": "Снимает связь с WeatherManager. Возвращает this."
@@ -10087,7 +10113,7 @@
             }
           ],
           "jsdoc": "Живая форма облаков; числовые параметры не перекомпилируют материал.",
-          "line": 17475,
+          "line": 17538,
           "kind": "method",
           "static": false,
           "description": "Живая форма облаков; числовые параметры не перекомпилируют материал."
@@ -10103,7 +10129,7 @@
             }
           ],
           "jsdoc": "Ручное покрытие 0..1; осадки закрывают просветы независимо от базы.",
-          "line": 17518,
+          "line": 17581,
           "kind": "method",
           "static": false,
           "description": "Ручное покрытие 0..1 (без погоды/поверх базового — погода всё равно добавит)."
@@ -10119,7 +10145,7 @@
             }
           ],
           "jsdoc": "Кадровый тик (система Engine): время, ветер, покрытие, follow (автономно).",
-          "line": 17524,
+          "line": 17587,
           "kind": "method",
           "static": false,
           "description": "dt: секунды; обновляет ветер, покрытие и следование за камерой. В автономном режиме также увеличивает время."
@@ -10129,7 +10155,7 @@
           "signature": "getState()",
           "parameters": [],
           "jsdoc": "",
-          "line": 17589,
+          "line": 17652,
           "kind": "method",
           "static": false,
           "description": "Возвращает снимок текущего состояния для UI/отладки; изменение снимка не является API настройки."
@@ -10139,7 +10165,7 @@
           "signature": "dispose()",
           "parameters": [],
           "jsdoc": "",
-          "line": 17608,
+          "line": 17671,
           "kind": "method",
           "static": false,
           "description": "Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец."
@@ -10153,8 +10179,8 @@
       "feature": "sky",
       "purpose": "Данные/помощник: createSkySystem. Солнце, фазы луны, звёзды, атмосферное рассеяние, слои облаков и плавная смена настроения.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 17730
+        "file": "src/threeForge.js",
+        "line": 17793
       },
       "jsdoc": "",
       "reference": "*строка 12074*\n\n```\n@param {object} [options]\nЯдро: scene, camera, engine, fog (FogManager), sunCycle (или lights — риг\ncreateLightRig: возьмётся lights.cycle), weather (WeatherManager),\npost (PostPipeline), water (WaterSurface — привязать к sunCycle, если ещё\nне привязана), group (своя группа; иначе создаётся и добавляется в scene;\nгруппа ДОЛЖНА оставаться в начале координат — купол позиционируется\nмировой позицией камеры).\nНебо: sky — false (без купола) | объект опций SkyDome (radius/segments/\nsunSizeDeg/starDensity/... — см. JSDoc SkyDome; follow по умолчанию camera).\nОблака: clouds — false (без облаков) | объект опций CloudLayer (coverage/\nsoftness/warp/octaves/... — см. JSDoc CloudLayer; radius по умолчанию\n0.985·radius купола).\npriority — приоритет системы Engine (по умолчанию 5).\nautoBind — false отключает автопривязку SunCycle/Fog/Weather/Post/Water\n(default true; объекты, явно переданные в sky/clouds-опциях, привязываются\nих конструкторами как обычно).\n@returns {object} фасад {group, sky, clouds, uniforms, update, setTime,\nsetCloudCoverage, getState, dispose}.\n```\n\n---\n\n*Документ сгенерирован из AST исходного файла (acorn) + JSDoc/баннеры оригинала;\nописания опций конструкторов извлечены из комментариев к ко v2.6.0.*\n\n| Сигнатура | Входы, результат и поведение |\n|---|---|\n| `getState()` | Возвращает {look, transition, sky, clouds, cloudLayers}; transition — прогресс 0..1. |\n| `dispose()` | Снимает tick, prepass-исключения и связи fog/weather/cycle/water; освобождает созданные купол/облака. |",
@@ -10176,7 +10202,7 @@
             }
           ],
           "jsdoc": "Ручной тик (когда Engine не передан — система не зарегистрирована).",
-          "line": 17945,
+          "line": 18008,
           "description": "Ручной тик (когда Engine не передан — система не зарегистрирована)."
         },
         {
@@ -10190,7 +10216,7 @@
             }
           ],
           "jsdoc": "Время суток — транзит в SunCycle.setTime (без цикла — no-op).",
-          "line": 17951,
+          "line": 18014,
           "description": "Время суток — транзит в SunCycle.setTime (без цикла — no-op)."
         },
         {
@@ -10204,7 +10230,7 @@
             }
           ],
           "jsdoc": "Базовое покрытие облаков 0..1 (погода добавляет сверху).",
-          "line": 17956,
+          "line": 18019,
           "description": "Базовое покрытие облаков 0..1 (погода добавляет сверху)."
         },
         {
@@ -10223,7 +10249,7 @@
             }
           ],
           "jsdoc": "Частичная настройка и переход из текущего видимого состояния.",
-          "line": 17961,
+          "line": 18024,
           "description": "Частичная настройка и переход из текущего видимого состояния."
         },
         {
@@ -10247,7 +10273,7 @@
             }
           ],
           "jsdoc": "Библиотека — только отправные точки для произвольной настройки.",
-          "line": 17976,
+          "line": 18039,
           "description": "Библиотека — только отправные точки для произвольной настройки."
         },
         {
@@ -10276,7 +10302,7 @@
             }
           ],
           "jsdoc": "Смешать две опорные атмосферы, amount в [0,1].",
-          "line": 17982,
+          "line": 18045,
           "description": "Смешать две опорные атмосферы, amount в [0,1]."
         },
         {
@@ -10284,7 +10310,7 @@
           "signature": "getAtmosphere()",
           "parameters": [],
           "jsdoc": "Копия конфигурации; цвета — независимые THREE.Color.",
-          "line": 17993,
+          "line": 18056,
           "description": "Копия конфигурации; цвета — независимые THREE.Color."
         },
         {
@@ -10292,7 +10318,7 @@
           "signature": "getState()",
           "parameters": [],
           "jsdoc": "",
-          "line": 17995,
+          "line": 18058,
           "description": "Возвращает {look, transition, sky, clouds, cloudLayers}; transition — прогресс 0..1."
         },
         {
@@ -10300,7 +10326,7 @@
           "signature": "dispose()",
           "parameters": [],
           "jsdoc": "",
-          "line": 18004,
+          "line": 18067,
           "description": "Снимает tick, prepass-исключения и связи fog/weather/cycle/water; освобождает созданные купол/облака."
         }
       ],
@@ -10312,7 +10338,7 @@
           "rest": false
         }
       ],
-      "line": 17730
+      "line": 17793
     },
     {
       "name": "SKY_LOOK_PRESETS",
@@ -10320,8 +10346,8 @@
       "feature": "sky",
       "purpose": "Художественные опорные состояния: цвета неба, облаков, света и дымки.",
       "source": {
-        "file": "src/threeforge-v2_6_0.js",
-        "line": 17647
+        "file": "src/threeForge.js",
+        "line": 17710
       },
       "jsdoc": "Художественные опорные состояния: цвета неба, облаков, света и дымки.",
       "reference": "",

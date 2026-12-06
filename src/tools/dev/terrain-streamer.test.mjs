@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { resolveObjectURL } from 'node:buffer';
 import { runInNewContext } from 'node:vm';
 import { Vector3 } from 'three';
-import { createTerrainSystem } from '../../threeforge-v2_6_0.js';
+import { createTerrainSystem } from '../../threeForge.js';
 
 // Run the actual Blob worker protocol, but deliver replies at controlled times.
 async function setup(t, { workers = 2, viewDistance = 1, lodRings = [

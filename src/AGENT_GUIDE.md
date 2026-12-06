@@ -1,6 +1,6 @@
 # ThreeForge: вход для агента
 
-Текущая версия движка — 3.0.0 (`API.json.engineVersion`). Для сложных сборок:
+Текущая версия движка — в [VERSION](VERSION) и `API.json.engineVersion`. Для сложных сборок:
 `components` + `parts[].use`, пресет `rover`, `npm run model:inspect -- --preset rover`.
 Подробности — [MODELS.md](MODELS.md).
 
@@ -84,7 +84,7 @@
 
 ```js
 import * as THREE from 'three';
-import * as TF from './threeforge-v2_6_0.js';
+import * as TF from './threeForge.js';
 // renderer, scene, camera созданы как в QUICKSTART.md.
 const engine = new TF.Engine({ renderer, scene, camera });
 const rig = TF.createLightRig({ scene, camera });

@@ -1,7 +1,7 @@
 import * as acorn from 'acorn';
 import fs from 'fs';
 
-const file = process.argv[2] || 'src/threeforge-v2_6_0.js';
+const file = process.argv[2] || 'src/threeForge.js';
 const src = fs.readFileSync(file, 'utf8');
 const comments = [];
 const ast = acorn.parse(src, { ecmaVersion: 2022, sourceType: 'module', locations: true,

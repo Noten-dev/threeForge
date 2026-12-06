@@ -19,7 +19,7 @@ try {
 	const origin = `http://127.0.0.1:${server.address().port}`;
 	await page.goto(origin + '/models-test.html');
 	const result = await page.evaluate(async () => {
-		const THREE = await import('three'), TF = await import('/src/threeforge-v2_6_0.js');
+		const THREE = await import('three'), TF = await import('/src/threeForge.js');
 		const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 		renderer.setSize(1000, 650); renderer.shadowMap.enabled = true;
 		document.body.appendChild(renderer.domElement);

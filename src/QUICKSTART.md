@@ -7,7 +7,7 @@
 поиск/переход `?api=WaterSurface`; точные сигнатуры — [API.json](API.json).
 
 **TL;DR для агента:**
-1. Один ESM-файл `threeforge-v2_6_0.js`, зависимость ровно одна — `three` **r186** (bare-import).
+1. Один ESM-файл `threeForge.js`, зависимость ровно одна — `three` **r186** (bare-import).
 2. Ядро — `Engine` (fixed-timestep цикл); всё остальное — опциональные системы, подключаемые через `engine.addSystem(system, priority)`.
 3. Контракт системы: `{ fixedUpdate?(h, engine), update?(dt, alpha, engine) }` — оба метода опциональны.
 4. Крупные сборки «одним вызовом»: `createTerrainSystem(...)` и `createSkySystem(...)` — фасады, которые сами связывают и регистрируют subsystems.
@@ -25,7 +25,7 @@
 {
   "imports": {
     "three": "https://unpkg.com/three@0.186.0/build/three.module.js",
-    "threeforge": "./threeforge-v2_6_0.js"
+    "threeforge": "./threeForge.js"
   }
 }
 </script>
@@ -42,10 +42,10 @@
 npm i three@0.186.0
 ```
 
-Положите `threeforge-v2_6_0.js` в проект (например, `src/lib/`) и импортируйте напрямую:
+Положите `threeForge.js` в проект (например, `src/lib/`) и импортируйте напрямую:
 
 ```js
-import { Engine } from './lib/threeforge-v2_6_0.js';
+import { Engine } from './lib/threeForge.js';
 ```
 
 > Требуется именно **r186**: модуль использует `THREE.Timer` (в r186 замена устаревшего `Clock`) и внутренние классы теней, которых нет в публичном экспорте более старых версий.
@@ -392,7 +392,7 @@ renderer.dispose();
 ### Пресет качества одним вызовом
 
 ```js
-import { applyShadowQuality } from './threeforge/threeforge-v2_6_0.js';
+import { applyShadowQuality } from './threeforge/threeForge.js';
 
 // на загрузке уровня (смена каскадов/тапов recompiles шейдеры — не зовите в бою):
 applyShadowQuality('ultra', { rig: lights, lights: lightManager });
@@ -405,7 +405,7 @@ applyShadowQuality('ultra', { rig: lights, lights: lightManager });
 ### Ручная настройка
 
 ```js
-import { setSunCascadeCount, setShadowQuality } from './threeforge/threeforge-v2_6_0.js';
+import { setSunCascadeCount, setShadowQuality } from './threeforge/threeForge.js';
 
 setSunCascadeCount(4);                       // 1..4 каскада (ДО первого рендера!)
 rig.sun.shadow.setSplitLambda(0.6);          // 0 = log-сплиты, 1 = uniform
@@ -451,7 +451,7 @@ lights.add(playerLamp, { shadow: true, shadowRate: 0 }); // каждый кад�
 ### Отладка
 
 ```js
-import { SunShadowHelper } from './threeforge/threeforge-v2_6_0.js';
+import { SunShadowHelper } from './threeforge/threeForge.js';
 const helper = new SunShadowHelper(rig.sun);
 scene.add(helper);
 engine.addSystem({ update: () => helper.update(camera) }, 90);

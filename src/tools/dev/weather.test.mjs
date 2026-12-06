@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ParticleManager, ParticleField, WeatherManager, createParticleMaterial } from '../../threeforge-v2_6_0.js';
+import { ParticleManager, ParticleField, WeatherManager, createParticleMaterial } from '../../threeForge.js';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
 

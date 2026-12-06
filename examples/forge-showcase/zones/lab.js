@@ -87,7 +87,7 @@ export function build(ctx) {
 	}));
 	const water = scope.own(new TF.WaterSurface({ level, size: 16, segments: 24, opacity: 0.8,
 		fog: ctx.fog,
-		reflection: { enabled: true, resolutionScale: 0.35 },
+		reflection: { enabled: true, resolutionScale: 0.35, nearDistance: 64, farUpdateEvery: 4 },
 		refraction: { enabled: true, strength: 0.04, depthTexture: post.sceneRT.depthTexture },
 		waves: [0, 1, 2, 3].map(i => ({ direction: i, length: 7 + i, amplitude: 0.035, speed: 0.4 }))
 	}));

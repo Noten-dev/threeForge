@@ -1,7 +1,7 @@
 # ThreeForge Engine — справочник API
 
 Единый **ESM-модуль** для **three.js r186** (единственный импорт — `three`, других зависимостей нет).
-Файл: `threeforge-v2_6_0.js`. Все системы **опциональны**: подключайте только то, что нужно.
+Файл: `threeForge.js`. Все системы **опциональны**: подключайте только то, что нужно.
 
 **Экспортов: 200.** Актуальные сигнатуры всех экспортов и публичных методов — в [API.json](API.json), проверка синхронизации: `npm run docs:check`. Начните с [AGENT_GUIDE.md](AGENT_GUIDE.md): входы, выходы, жизненный цикл, исполняемые примеры.
 
@@ -52,7 +52,7 @@
 {
   "imports": {
     "three": "https://unpkg.com/three@0.186.0/build/three.module.js",
-    "threeforge": "./threeforge-v2_6_0.js"
+    "threeforge": "./threeForge.js"
   }
 }
 </script>
@@ -2194,7 +2194,7 @@ side, flatShading, dithering, vertexColors.
 | `sunDir` | — | THREE.Vector3: направление солнца (или живой объект). |
 | `waves` | — | Array: 4 волны: {direction (рад) ИЛИ dir {x,y}, length (длина волны), amplitude, speed}. Меньше 4 — дополнятся дефолтом. |
 | `sunCycle` | — | SunCycle\| null: bindSunCycle сразу. |
-| `reflection` | `false` | v3.0 (W1): planar-отражение. `true` \| `{ enabled=false, resolutionScale=0.5, clipBias=0.0, scene?, renderer? }` — при `enabled` создаёт `PlanarReflection`; scene/renderer включают авто-привязку. |
+| `reflection` | `false` | Планарное отражение. `true` или опции `PlanarReflection` с `enabled: true`; `scene` и `renderer` включают автопривязку. |
 | `refraction` | `false` | v3.0 (W2): depth-based преломление/поглощение. `true` \| `{ enabled=false, strength=0.02, underwaterTint=0x1a4a55, depthTexture?, post? }` — при привязке PostPipeline создаётся отдельный depth-prepass суши (без feedback loop framebuffer). |
 
 **Методы:**
@@ -2226,16 +2226,20 @@ side, flatShading, dithering, vertexColors.
 |---|---|---|
 | `resolutionScale` | `0.5` | масштаб RT относительно drawing-buffer (> 0; клампится к ≤ 1) |
 | `clipBias` | `0.0` | сдвиг плоскости отсечения (число) |
+| `nearDistance` | `64` | Расстояние от камеры до центра поверхности в мировых единицах. Вблизи отражение обновляется на каждом вызове. |
+| `farUpdateEvery` | `1` | Целое ≥ 1. Вдали обновлять отражение раз в N вызовов, сохраняя текстуру вместе с её матрицей. При `1` кеширование выключено. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
 | `attach(water, scene, renderer)` | Привязать к `WaterSurface` (Mesh), сцене и рендереру: создаёт RT, синхронизирует униформы, вешает `onBeforeRender`. Возвращает `this`. |
-| `render(camera, time)` | Отрисовать отражение в RT; `false`, если камера под водой или нет renderer. |
+| `render(camera, time)` | Возвращает `true`, если RT перерисован. Возвращает `false` при переиспользовании отражения или пропуске прохода. |
 | `dispose()` | Освободить RT и снять хук. |
 
-**Поля:** `enabled`, `renderTarget`, `texture`, `textureMatrix`, `resolutionScale`, `clipBias`.
+**Поля:** `enabled`, `renderTarget`, `texture`, `textureMatrix`, `resolutionScale`, `clipBias`, `nearDistance`, `farUpdateEvery`.
+
+Первый дальний кадр, смена камеры, заметное перемещение или поворот, изменение масштаба проекции, resize и повторное включение обходят кеш. Обычный TAA-джиттер обновление не форсирует.
 
 *Приватные (`_…`, не часть публичного контракта): `_hook`, `_unhook`, `_syncUniforms`, `_allocateTarget`*
 

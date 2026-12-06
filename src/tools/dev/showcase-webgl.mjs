@@ -59,6 +59,37 @@ try {
 		await page.evaluate(({ name }) => { window.__showcase.show(name, true); window.__dbg.engine.frame(1 / 60); }, { name });
 		assert.equal(await page.evaluate(() => window.__currentZone), zone);
 	}
+	const reflectionPasses = await page.evaluate(() => {
+		const app = window.__showcase;
+		const { engine, renderer, ctl } = app.context;
+		const { planarReflection } = app.lab.water;
+		const render = renderer.render;
+		let passes = 0;
+		renderer.render = function (scene, camera) {
+			if (this.getRenderTarget() === planarReflection.renderTarget) passes++;
+			return render.call(this, scene, camera);
+		};
+		const frame = () => {
+			passes = 0;
+			engine.frame(1 / 60);
+			return passes;
+		};
+		try {
+			app.show('WeatherManager', true);
+			const far = [frame()];
+			ctl.yaw += 0.03; // Small camera motion must not defeat the distant cache.
+			far.push(frame(), frame(), frame(), frame());
+			app.show('WaterSurface', true);
+			const near = [frame(), frame()];
+			app.lab.actions.reflection();
+			const disabled = frame();
+			app.lab.actions.reflection();
+			return { far, near, disabled, reenabled: frame() };
+		} finally {
+			renderer.render = render;
+		}
+	});
+	assert.deepEqual(reflectionPasses, { far: [1, 0, 0, 0, 1], near: [1, 1], disabled: 0, reenabled: 1 });
 	const combinations = await page.evaluate(() => {
 		const { engine, post, weather, rig, lights, TF, renderer } = window.__showcase.context;
 		post.setTAA({ enabled: true }); post.setGodRays(true);

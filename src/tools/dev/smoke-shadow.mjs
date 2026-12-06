@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { SunLightShadow as RefSunLightShadow } from 'three/addons/lights/SunLightShadow.js';
 
-const TF = await import('../../threeforge-v2_6_0.js');
+const TF = await import('../../threeForge.js');
 
 let failures = 0;
 let checks = 0;

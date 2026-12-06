@@ -61,7 +61,7 @@ out = out.replace(/\n{3,}/g, '\n\n');
 out = out.replace(/^[ \t]+$/gm, '');
 
 const header = `/**
- * ThreeForge Engine v2.6.0 — единый ESM-модуль для three.js r186 (без внешних зависимостей).
+ * ThreeForge Engine — единый ESM-модуль для three.js r186.
  *
  * Документация:
  *   API.md       — справочник (167 экспортов: 35 классов, 37 функций, GLSL-чанки, пресеты);

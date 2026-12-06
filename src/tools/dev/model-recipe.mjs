@@ -1,7 +1,7 @@
 /** CLI для JSON-рецептов: валидация и оценка собранной модели без DOM/WebGL. */
 import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
-import { createModel, getModelPreset, validateModelRecipe } from '../../threeforge-v2_6_0.js';
+import { createModel, getModelPreset, validateModelRecipe } from '../../threeForge.js';
 
 let model;
 try {

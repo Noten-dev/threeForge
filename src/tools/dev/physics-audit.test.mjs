@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Vector3 } from 'three';
-import { PhysicsWorld, AudioManager, InputManager } from '../../threeforge-v2_6_0.js';
+import { PhysicsWorld, AudioManager, InputManager } from '../../threeForge.js';
 
 test('deep sphere-box contact preserves bounce over solver iterations', () => {
 	const world = new PhysicsWorld({ gravity: new Vector3(), iterations: 12 });
@@ -49,7 +49,7 @@ test('context menu is suppressed only within enabled input target', () => {
 });
 
 test('frame statistics use elapsed time without simulation clamp', async () => {
-	const { Engine } = await import('../../threeforge-v2_6_0.js');
+	const { Engine } = await import('../../threeForge.js');
 	const engine = new Engine();
 	engine.frame(1);
 	assert.equal(engine.stats.fps, 1);
@@ -63,7 +63,7 @@ test('frame statistics use elapsed time without simulation clamp', async () => {
 });
 
 test('input attach clears pressed state after systems and detach stops cleanup', async () => {
-	const { Engine } = await import('../../threeforge-v2_6_0.js');
+	const { Engine } = await import('../../threeForge.js');
 	const engine = new Engine();
 	const input = new InputManager();
 	input.bind('jump', 'Space').attach(engine);
@@ -82,7 +82,7 @@ test('input attach clears pressed state after systems and detach stops cleanup',
 });
 
 test('first person controller uses analog axes and look speed', async () => {
-	const { FirstPersonController } = await import('../../threeforge-v2_6_0.js');
+	const { FirstPersonController } = await import('../../threeForge.js');
 	const { PerspectiveCamera } = await import('three');
 	const values = { moveX: 0.5, moveZ: 0, lookX: 0.5, lookY: 0 };
 	const input = { enabled: true, isKeyDown: () => false, axis: name => values[name] };
@@ -100,7 +100,7 @@ test('pointer lock promise rejection is handled', async () => {
 });
 
 test('showcase keyboard axis preserves forward and backward motion', async () => {
-	const { FirstPersonController } = await import('../../threeforge-v2_6_0.js');
+	const { FirstPersonController } = await import('../../threeForge.js');
 	const { PerspectiveCamera } = await import('three');
 	const input = new InputManager();
 	input.bindAxis('moveZ', 'KeyW', 'KeyS');
@@ -116,7 +116,7 @@ test('showcase keyboard axis preserves forward and backward motion', async () =>
 });
 
 test('drag to look starts only on input element and stops on release', async () => {
-	const { FirstPersonController } = await import('../../threeforge-v2_6_0.js');
+	const { FirstPersonController } = await import('../../threeForge.js');
 	const { PerspectiveCamera } = await import('three');
 	const canvas = { contains: node => node === canvas };
 	const input = new InputManager(canvas);

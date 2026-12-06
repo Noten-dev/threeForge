@@ -48,7 +48,7 @@ const mod = stripTrailingExport(modSrc, ' module');
 const importNames = parseEntries(impM[1]).map(e => (e.local === e.exported ? e.local : `${e.local}: ${e.exported}`)).join(', ');
 
 // --------------------------------------------------------------- движок
-let engSrc = read('src/threeforge-v2_6_0.js');
+let engSrc = read('src/threeForge.js');
 if ((engSrc.match(/^import /gm) || []).length !== 1 || (engSrc.match(/^export /gm) || []).length !== 1) {
 	throw new Error('standalone: движок — ожидалось по одному import/export-блоку');
 }
@@ -66,7 +66,7 @@ const noteM = demoHtml.match(/<div id="note">([\s\S]*?)<\/div>/);
 // --------------------------------------------------------------- сборка
 const reExportAssign = reExports.map(e => `${e.exported}: __core.${e.local}`).join(', ');
 const bundle = `"use strict";
-/* ThreeForge standalone bundle: three r186 (core+module) + threeForge v2.8 + демо.
+/* ThreeForge standalone bundle: three r186 (core+module) + движок + демо.
  * Собрано tools/dev/build-standalone.mjs — не редактировать вручную. */
 const THREE = (function () {
 	const __core = (function () {
@@ -109,7 +109,7 @@ import('node:vm').then(({ runInNewContext }) => {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>threeForge v2.8 — «Поле мечей» (standalone, один файл)</title>
+<title>ThreeForge — «Поле мечей» (standalone, один файл)</title>
 <style>${styleM !== null ? styleM[1] : ''}</style>
 </head>
 <body>

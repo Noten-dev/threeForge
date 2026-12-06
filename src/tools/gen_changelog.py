@@ -3,7 +3,7 @@
 """Извлекает шапку-комментарий оригинала и конвертирует в CHANGELOG.md."""
 import re, sys
 
-src_file = sys.argv[1] if len(sys.argv) > 1 else 'src/threeforge-v2_6_0.js'
+src_file = sys.argv[1] if len(sys.argv) > 1 else 'src/threeForge.js'
 out_file = sys.argv[2] if len(sys.argv) > 2 else 'src/CHANGELOG.md'
 src = open(src_file, encoding='utf-8').read()
 

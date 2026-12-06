@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Terrain, createTerrainMaterial, createLightRig, FogManager, createSkySystem,
-	PostPipeline, Engine } from '../src/threeforge-v2_6_0.js';
+	PostPipeline, Engine } from '../src/threeForge.js';
 
 // Только существующие API движка: фотография не используется как фон/текстура.
 const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });

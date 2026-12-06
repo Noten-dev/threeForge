@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {
 	createModel, createRockGeometry, createBushGeometry,
 	createModelSchema, validateModelRecipe, getModelPresets, getModelPreset
-} from '../../threeforge-v2_6_0.js';
+} from '../../threeForge.js';
 
 // Проверка топологии по позициям, независимо от дублирования UV/нормалей.
 function closedSurface(geometry) {

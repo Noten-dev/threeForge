@@ -62,7 +62,7 @@ for (const file of zonePaths) sources.set(file, parseModule(file));
 // --- 2. Node import зон: meta + build ------------------------------------
 // Node не знает import map из HTML — маппим bare-спецификатор 'threeforge'
 // на сборку движка через resolve-хук (сами зоны не меняются).
-const engineUrl = pathToFileURL(path.join(root, 'src/threeforge-v2_6_0.js')).href;
+const engineUrl = pathToFileURL(path.join(root, 'src/threeForge.js')).href;
 const hooks = 'export async function resolve(specifier, context, nextResolve) {' +
 	' if (specifier === ' + JSON.stringify('threeforge') + ') return { url: ' +
 	JSON.stringify(engineUrl) + ', shortCircuit: true };' +

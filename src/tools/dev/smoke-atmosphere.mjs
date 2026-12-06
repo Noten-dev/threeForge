@@ -1,7 +1,7 @@
 /** Контракты закатных вариантов, общих uniforms и масштабирования тумана. */
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import * as TF from '../../threeforge-v2_6_0.js';
+import * as TF from '../../threeForge.js';
 
 const plain = new TF.SkyDome();
 assert.equal(plain.uniforms.uStarRotationSpeed.value, 0);

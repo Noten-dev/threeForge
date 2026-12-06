@@ -13,7 +13,7 @@
 
 - [x] `npm ci`, `npm run test:models` (6/6), `smoke`, `showcase` — зелёные до правок.
 
-## Фаза 1 — ядро createModel (src/threeforge-v2_6_0.js)
+## Фаза 1 — ядро createModel (src/threeForge.js)
 
 M1. **Вложенные parts** — деталь может иметь собственные `parts` (подгруппа
 `THREE.Group`): иерархия «суставов» для анимации (`getObjectByName('blades').rotation.z`).

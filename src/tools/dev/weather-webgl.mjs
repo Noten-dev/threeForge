@@ -19,7 +19,7 @@ try {
 	await page.goto(`http://127.0.0.1:${server.address().port}/weather-test.html`);
 	await page.evaluate(async () => {
 		const THREE = await import('three');
-		const TF = await import('/src/threeforge-v2_6_0.js');
+		const TF = await import('/src/threeForge.js');
 		const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 		renderer.setSize(960, 640); document.body.appendChild(renderer.domElement);
 		const scene = new THREE.Scene(); scene.background = new THREE.Color(0x273542);

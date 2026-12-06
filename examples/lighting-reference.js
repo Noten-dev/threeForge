@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PostPipeline, SunLight } from '../src/threeforge-v2_6_0.js';
+import { PostPipeline, SunLight } from '../src/threeForge.js';
 
 // Фиксированные параметры: без случайности, анимации и зависимости от DPR.
 const presets = {

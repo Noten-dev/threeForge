@@ -1,12 +1,12 @@
 /**
- * ThreeForge Engine v3.0.0 — единый ESM-модуль для three.js r186
- * (без внешних зависимостей).
+ * ThreeForge Engine — единый ESM-модуль для three.js r186.
+ * Версия: VERSION. История изменений: CHANGELOG.md.
  *
  * v2.7 (SH1..SH9): конфигурируемые каскады CSM 1–4 (setSunCascadeCount, splitLambda,
  * cascadeTiles), генерируемый PCF (setShadowQuality: тапы/soft/фейд всех источников),
  * плавные ночные тени и тени луны (SunCycle/createLightRig), бюджет обновлений
  * LightManager (shadowBudget/shadowRate), пресеты (applyShadowQuality), SunShadowHelper.
- * Дефолты = поведение v2.6. Имена файлов/прежних экспортов не менялись.
+ * Дефолты = поведение v2.6. Имена прежних экспортов не менялись.
  *
  * v2.8 (GK1..GK10): Gameplay Kit — FirstPersonController, ViewModel,
  * scatterProps, FloatingProps, Hud, stylized-материалы
@@ -14821,9 +14821,18 @@ const PlanarReflection = class {
 		if (!Number.isFinite(clipBias)) {
 			throw new Error('PlanarReflection: clipBias должен быть числом');
 		}
+		const nearDistance = options.nearDistance ?? 64;
+		const farUpdateEvery = options.farUpdateEvery ?? 1;
+		if (!Number.isFinite(nearDistance) || nearDistance <= 0 ||
+			!Number.isInteger(farUpdateEvery) || farUpdateEvery < 1) {
+			throw new Error('PlanarReflection: nearDistance должен быть > 0, farUpdateEvery — целым ≥ 1');
+		}
 		this.resolutionScale = Math.min(1, resolutionScale);
 		this.clipBias = clipBias;
-		this.enabled = true;
+		this.nearDistance = nearDistance;
+		this.farUpdateEvery = farUpdateEvery;
+		this._enabled = true;
+		this._far = null;
 		this.renderTarget = null;
 		this.texture = null;
 		this.textureMatrix = new Matrix4();
@@ -14848,6 +14857,12 @@ const PlanarReflection = class {
 		this._size = new Vector2();
 	}
 
+	get enabled() { return this._enabled; }
+	set enabled(value) {
+		this._enabled = value;
+		if (value === false && this._far !== null) this._far.camera = null;
+	}
+
 	attach(water, scene, renderer) {
 		if (water === undefined || water === null || water.isMesh !== true) {
 			throw new Error('PlanarReflection.attach — нужен WaterSurface (Mesh)');
@@ -14863,6 +14878,7 @@ const PlanarReflection = class {
 			this._renderer = null;
 			return this;
 		}
+		this._far = null;
 		if (this._water !== null) this._unhook();
 		this._water = water;
 		this._scene = scene;
@@ -14926,9 +14942,26 @@ const PlanarReflection = class {
 			this.renderTarget.texture.minFilter = LinearFilter;
 			this.renderTarget.texture.magFilter = LinearFilter;
 			this.texture = this.renderTarget.texture;
+			return true;
 		} else if (this.renderTarget.width !== width || this.renderTarget.height !== height) {
 			this.renderTarget.setSize(width, height);
+			return true;
 		}
+		return false;
+	}
+
+	_canReuseFar(cache, camera, every, nearDistanceSq) {
+		if (cache.remaining === 0 || cache.every !== every || cache.camera !== camera ||
+			cache.position.distanceToSquared(this._cameraWorldPosition) > nearDistanceSq / 16 ||
+			Math.abs(cache.rotation.dot(cache.nextRotation)) < Math.cos(Math.PI / 24) ||
+			!cache.surface.equals(this._water.matrixWorld)) return false;
+		const previous = cache.projection.elements;
+		const current = camera.projectionMatrix.elements;
+		for (let i = 0; i < 16; i++) {
+			// TAA moves these projection offsets on every frame.
+			if (i !== 8 && i !== 9 && previous[i] !== current[i]) return false;
+		}
+		return true;
 	}
 
 	render(camera, time) {
@@ -14963,10 +14996,32 @@ const PlanarReflection = class {
 		this._rotationMatrix.extractRotation(water.matrixWorld);
 		this._normal.set(0, 1, 0).applyMatrix4(this._rotationMatrix).normalize();
 		this._view.subVectors(this._reflectorWorldPosition, this._cameraWorldPosition);
-		if (this._view.dot(this._normal) > 0) return false; // камера под водой — отражение не нужно
+		if (this._view.dot(this._normal) > 0) {
+			if (this._far !== null) this._far.camera = null;
+			return false;
+		}
+
+		const resized = this._allocateTarget();
+		this._rotationMatrix.extractRotation(camera.matrixWorld);
+		const every = this.farUpdateEvery;
+		const nearDistanceSq = this.nearDistance * this.nearDistance;
+		let far = null;
+		if (every > 1 && this._view.lengthSq() > nearDistanceSq) {
+			far = this._far ??= {
+				camera: null, every: 0, remaining: 0, position: new Vector3(),
+				rotation: new Quaternion(), nextRotation: new Quaternion(),
+				projection: new Matrix4(), surface: new Matrix4()
+			};
+			far.nextRotation.setFromRotationMatrix(this._rotationMatrix);
+			// Reuse the texture and its projection matrix as a pair.
+			if (!resized && this._canReuseFar(far, camera, every, nearDistanceSq)) {
+				far.remaining--;
+				return false;
+			}
+		}
+		if (this._far !== null) this._far.camera = null;
 
 		this._view.reflect(this._normal).negate().add(this._reflectorWorldPosition);
-		this._rotationMatrix.extractRotation(camera.matrixWorld);
 		this._lookAtPosition.set(0, 0, -1).applyMatrix4(this._rotationMatrix).add(this._cameraWorldPosition);
 		this._target.subVectors(this._reflectorWorldPosition, this._lookAtPosition);
 		this._target.reflect(this._normal).negate().add(this._reflectorWorldPosition);
@@ -15008,7 +15063,6 @@ const PlanarReflection = class {
 			projectionMatrix.elements[14] = this._clipPlane.w;
 		}
 
-		this._allocateTarget();
 		this._syncUniforms();
 
 		const currentRenderTarget = renderer.getRenderTarget();
@@ -15034,6 +15088,15 @@ const PlanarReflection = class {
 			if (renderer.xr !== undefined && renderer.xr !== null) renderer.xr.enabled = currentXrEnabled;
 			renderer.setRenderTarget(currentRenderTarget);
 		}
+		if (far !== null) {
+			far.camera = camera;
+			far.every = every;
+			far.position.copy(this._cameraWorldPosition);
+			far.rotation.copy(far.nextRotation);
+			far.projection.copy(camera.projectionMatrix);
+			far.surface.copy(water.matrixWorld);
+			far.remaining = every - 1;
+		}
 		return true;
 	}
 
@@ -15048,6 +15111,7 @@ const PlanarReflection = class {
 			this._water.uniforms.uReflectionMap.value = null;
 		}
 		this.texture = null;
+		this._far = null;
 		this._water = null;
 		this._scene = null;
 		this._renderer = null;
@@ -15106,6 +15170,7 @@ const WaterSurface = class extends Mesh {
 		if (reflectionOn && !Number.isFinite(clipBias)) {
 			throw new Error('WaterSurface: reflection.clipBias должен быть числом');
 		}
+		const planarReflection = reflectionOn ? new PlanarReflection(reflectionOpts) : null;
 		if (reflectionInput !== undefined && reflectionInput !== null && reflectionInput !== false &&
 			reflectionInput !== true && typeof reflectionInput !== 'object') {
 			console.warn('ThreeForge: WaterSurface — reflection ожидает bool/объект, получено "' + reflectionInput + '"');
@@ -15243,9 +15308,7 @@ const WaterSurface = class extends Mesh {
 			strength: refractionStrength,
 			underwaterTint: refractionTint
 		};
-		this.planarReflection = reflectionOn
-			? new PlanarReflection({ resolutionScale: resolutionScale, clipBias: clipBias })
-			: null;
+		this.planarReflection = planarReflection;
 		this._refractionEnabled = refractionOn;
 		this._postPipeline = null;
 		this._refractionOnBeforeRender = null;

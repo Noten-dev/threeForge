@@ -131,10 +131,10 @@ kind_ru = {'class': 'класс', 'function': 'функция', 'glsl': 'GLSL', 
 out = []
 w = out.append
 
-w('# ThreeForge Engine v2.6.0 — справочник API')
+w('# ThreeForge Engine — справочник API')
 w('')
 w('Единый **ESM-модуль** для **three.js r186** (единственный импорт — `three`, других зависимостей нет).')
-w('Файл: `threeforge-v2_6_0.js`. Все системы **опциональны**: подключайте только то, что нужно.')
+w('Файл: `threeForge.js`. Все системы **опциональны**: подключайте только то, что нужно.')
 w('')
 n_class = sum(1 for e in exports if e['kind'] == 'class')
 n_fn = sum(1 for e in exports if e['kind'] == 'function')
@@ -165,7 +165,7 @@ w('<script type="importmap">')
 w('{')
 w('  "imports": {')
 w('    "three": "https://unpkg.com/three@0.186.0/build/three.module.js",')
-w('    "threeforge": "./threeforge-v2_6_0.js"')
+w('    "threeforge": "./threeForge.js"')
 w('  }')
 w('}')
 w('</script>')
