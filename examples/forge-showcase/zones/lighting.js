@@ -28,35 +28,21 @@ export const meta = {
 
 export function build(ctx) {
 	const TF = ctx.TF;
+	const scope = ctx.scope;
 	const [sx, sz] = meta.spawn;
 
 	const root = new THREE.Group();
 	root.name = 'tfLightingZone';
-	ctx.scene.add(root);
-
-	const geometries = [];
-	const materials = [];
-	const emissiveMats = [];
-	const addedLights = [];
-
-	const ownGeometry = (geometry) => {
-		geometries.push(geometry);
-		return geometry;
-	};
-	const ownMaterial = (material) => {
-		materials.push(material);
-		return material;
-	};
 	const ownEmissive = (material) => {
-		materials.push(material);
-		emissiveMats.push(material);
+		scope.own(material);
+		scope.defer(() => ctx.emissive.unregister(material));
 		ctx.emissive.register(material);
 		return material;
 	};
 
 	// ------------------------------------------------------------- materials
 	// Emissive-патч компилируется в движке; регрессии — npm run shaders.
-	const wallMat = ownMaterial(new THREE.MeshStandardMaterial({
+	const wallMat = scope.own(new THREE.MeshStandardMaterial({
 		color: 0x232833,
 		roughness: 0.88,
 		metalness: 0.06
@@ -90,12 +76,13 @@ export function build(ctx) {
 	}));
 
 	// ------------------------------------------------------------- geometry
-	const wallGeo = ownGeometry(new THREE.BoxGeometry(7, 5, 0.5));
-	const winGeo = ownGeometry(new THREE.BoxGeometry(0.9, 1.3, 0.08));
-	const poleGeo = ownGeometry(new THREE.CylinderGeometry(0.09, 0.14, 2.6, 6));
-	const flameGeo = ownGeometry(new THREE.OctahedronGeometry(0.3, 0));
-	const altarGeo = ownGeometry(new THREE.BoxGeometry(2.4, 1.1, 1.6));
-	const runeGeo = ownGeometry(new THREE.BoxGeometry(0.8, 0.5, 0.12));
+	const wallGeo = scope.own(new THREE.BoxGeometry(7, 5, 0.5));
+	const winGeo = scope.own(new THREE.BoxGeometry(0.9, 1.3, 0.08));
+	const poleGeo = scope.own(new THREE.CylinderGeometry(0.09, 0.14, 2.6, 6));
+	const flameGeo = scope.own(new THREE.OctahedronGeometry(0.3, 0));
+	const altarGeo = scope.own(new THREE.BoxGeometry(2.4, 1.1, 1.6));
+	const runeGeo = scope.own(new THREE.BoxGeometry(0.8, 0.5, 0.12));
+	scope.add(ctx.scene, root);
 
 	const WALL_RADIUS = 10;
 	const WALL_HEIGHT = 5;
@@ -168,8 +155,9 @@ export function build(ctx) {
 		flame.position.set(tx, gy + 2.75, tz);
 		root.add(flame);
 
-		const light = new TF.PointLight(0xff9a3a, 2.2, 18, 2, { castShadow: false });
+		const light = scope.own(new TF.PointLight(0xff9a3a, 2.2, 18, 2, { castShadow: false }));
 		light.position.set(tx, gy + 1.6, tz);
+		scope.defer(() => ctx.lights.remove(light));
 		ctx.lights.add(light, {
 			range: 18,
 			priority: 2,
@@ -178,7 +166,6 @@ export function build(ctx) {
 			group: 'lighting-zone'
 		});
 		ctx.lights.setFlicker(light, LIGHT_FLICKER.torch);
-		addedLights.push(light);
 	});
 
 	// ------------------------------------------------------------- spotlights
@@ -192,17 +179,17 @@ export function build(ctx) {
 		const pz = sz + spec.z;
 		const gy = ctx.ground(px, pz);
 
-		const spot = new TF.SpotLight(spec.color, spec.intensity, 42, Math.PI / 7, 0.45, 2, { castShadow: false });
+		const spot = scope.own(new TF.SpotLight(spec.color, spec.intensity, 42, Math.PI / 7, 0.45, 2, { castShadow: false }));
 		spot.position.set(px, gy + 6.5, pz);
 		spot.setCone(26, 0.55);
 		spot.aimAt(new THREE.Vector3(ax, ay + 0.8, az));
+		scope.defer(() => ctx.lights.remove(spot));
 		ctx.lights.add(spot, {
 			range: 44,
 			priority: 3,
 			shadow: false,
 			group: 'lighting-zone'
 		});
-		addedLights.push(spot);
 	}
 
 	// ------------------------------------------------------------- UI
@@ -256,62 +243,25 @@ export function build(ctx) {
 	helperLabel.appendChild(helperText);
 	body.appendChild(helperLabel);
 
-	const activeStat = ctx.registerStat(() => {
+	ctx.registerStat(() => {
 		const stats = ctx.lights.getStats();
 		const active = (Number(stats.pointActive) || 0) + (Number(stats.spotActive) || 0);
 		return 'Active lights: ' + active;
 	});
-	const budgetStat = ctx.registerStat(() => 'Shadow budget: ' + ctx.lights.shadowBudget);
+	ctx.registerStat(() => 'Shadow budget: ' + ctx.lights.shadowBudget);
 
-	const helper = new TF.SunShadowHelper(ctx.rig.sun);
+	const helper = scope.own(new TF.SunShadowHelper(ctx.rig.sun));
 	helper.visible = false;
-	ctx.scene.add(helper);
+	scope.add(ctx.scene, helper);
 
 	const helperSystem = {
 		update: () => {
 			if (helper.visible === true) helper.update(ctx.camera);
 		}
 	};
-	ctx.engine.addSystem(helperSystem, 90);
+	scope.system(helperSystem, 90);
 
 	ctx.registerToggle(helperInput, () => helper.visible === true, (on) => {
 		helper.visible = on === true;
 	});
-
-	// ------------------------------------------------------------- dispose
-	let disposed = false;
-	return {
-		dispose() {
-			if (disposed === true) return;
-			disposed = true;
-
-			ctx.engine.removeSystem(helperSystem);
-			helper.visible = false;
-			ctx.scene.remove(helper);
-			helper.dispose();
-
-			for (const light of addedLights) {
-				ctx.lights.remove(light);
-				if (typeof light.dispose === 'function') light.dispose();
-			}
-			addedLights.length = 0;
-
-			for (const material of emissiveMats) ctx.emissive.unregister(material);
-			emissiveMats.length = 0;
-
-			ctx.scene.remove(root);
-
-			for (const material of materials) material.dispose();
-			materials.length = 0;
-
-			for (const geometry of geometries) geometry.dispose();
-			geometries.length = 0;
-
-			for (const el of [activeStat, budgetStat]) {
-				if (el !== null && el !== undefined && typeof el.remove === 'function') el.remove();
-			}
-			const section = body.parentElement;
-			if (section !== null && section !== undefined && typeof section.remove === 'function') section.remove();
-		}
-	};
 }

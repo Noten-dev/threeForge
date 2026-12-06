@@ -17,22 +17,22 @@ const SPAWN_Z = meta.spawn[1];
 const DROP_HEIGHT = 9;
 
 export function build(ctx) {
-	const { scene, camera, renderer, engine, physics } = ctx;
+	const { scene, camera, renderer, physics, scope } = ctx;
 	const post = ctx.post;
 
 	// --- тела и их меши -----------------------------------------------------
-	const sphereGeometry = new THREE.SphereGeometry(0.6, 18, 12);
-	const boxGeometry = new THREE.BoxGeometry(1.6, 1.6, 1.6);
-	const sphereMaterial = new THREE.MeshStandardMaterial({
+	const sphereGeometry = scope.own(new THREE.SphereGeometry(0.6, 18, 12));
+	const boxGeometry = scope.own(new THREE.BoxGeometry(1.6, 1.6, 1.6));
+	const sphereMaterial = scope.own(new THREE.MeshStandardMaterial({
 		color: 0x59a7ff,
 		metalness: 0.25,
 		roughness: 0.45
-	});
-	const boxMaterial = new THREE.MeshStandardMaterial({
+	}));
+	const boxMaterial = scope.own(new THREE.MeshStandardMaterial({
 		color: 0xffb057,
 		metalness: 0.1,
 		roughness: 0.65
-	});
+	}));
 
 	const layout = [
 		{ shape: 'sphere', x: -2.6, z: 0.8 },
@@ -52,7 +52,7 @@ export function build(ctx) {
 		const z = SPAWN_Z + item.z;
 		const y = ctx.ground(x, z) + DROP_HEIGHT;
 		const isSphere = item.shape === 'sphere';
-		const body = physics.addBody({
+		const body = new RigidBody({
 			shape: item.shape,
 			radius: isSphere ? 0.6 : undefined,
 			halfExtents: isSphere ? undefined : new THREE.Vector3(0.8, 0.8, 0.8),
@@ -61,6 +61,8 @@ export function build(ctx) {
 			restitution: isSphere ? 0.4 : 0.2,
 			friction: 0.6
 		});
+		scope.defer(() => physics.removeBody(body));
+		physics.addBody(body);
 
 		// Боксы — AABB: синхронизируем только позицию, ориентации у тела нет.
 
@@ -71,7 +73,8 @@ export function build(ctx) {
 		mesh.position.copy(body.position);
 		mesh.castShadow = true;
 		mesh.receiveShadow = true;
-		scene.add(mesh);
+		scope.add(scene, mesh);
+		scope.defer(() => post.untrackObject(mesh));
 		post.trackObject(mesh);
 		pairs.push({ body, mesh });
 	}
@@ -84,20 +87,21 @@ export function build(ctx) {
 			}
 		}
 	};
-	engine.addSystem(syncSystem, 50);
+	scope.system(syncSystem, 50);
 
 	// --- маркер рейкаста ----------------------------------------------------
-	const markerGeometry = new THREE.SphereGeometry(0.25, 12, 8);
-	const markerMaterial = new THREE.MeshBasicMaterial({
+	const markerGeometry = scope.own(new THREE.SphereGeometry(0.25, 12, 8));
+	const markerMaterial = scope.own(new THREE.MeshBasicMaterial({
 		color: 0x8dfcff,
 		depthTest: false,
 		transparent: true,
 		opacity: 0.9
-	});
+	}));
 	const marker = new THREE.Mesh(markerGeometry, markerMaterial);
 	marker.visible = false;
 	marker.renderOrder = 999;
-	scene.add(marker);
+	scope.add(scene, marker);
+	scope.defer(() => post.untrackObject(marker));
 	post.trackObject(marker);
 
 	const rayOrigin = new THREE.Vector3();
@@ -117,7 +121,7 @@ export function build(ctx) {
 		marker.position.copy(hit.point);
 		marker.visible = true;
 	};
-	renderer.domElement.addEventListener('click', onClick);
+	scope.listen(renderer.domElement, 'click', onClick);
 
 	// --- UI -----------------------------------------------------------------
 	const section = ctx.addSection('physics', 'Физика');
@@ -143,40 +147,7 @@ export function build(ctx) {
 	hint.textContent = 'Клик по сцене — рейкаст до 100 м, маркер в точке попадания.';
 	section.appendChild(hint);
 
-	const rayStat = ctx.registerStat(() =>
+	ctx.registerStat(() =>
 		lastHitDistance >= 0 ? 'Рейкаст: ' + lastHitDistance.toFixed(1) + ' м' : 'Рейкаст: —'
 	);
-
-	// --- teardown -----------------------------------------------------------
-	let disposed = false;
-	function dispose() {
-		if (disposed === true) return;
-		disposed = true;
-
-		engine.removeSystem(syncSystem);
-		renderer.domElement.removeEventListener('click', onClick);
-
-		for (const pair of pairs) {
-			physics.removeBody(pair.body);
-			scene.remove(pair.mesh);
-			post.untrackObject(pair.mesh);
-		}
-		pairs.length = 0;
-
-		scene.remove(marker);
-		post.untrackObject(marker);
-
-		sphereGeometry.dispose();
-		boxGeometry.dispose();
-		sphereMaterial.dispose();
-		boxMaterial.dispose();
-		markerGeometry.dispose();
-		markerMaterial.dispose();
-
-		if (rayStat !== null && rayStat !== undefined && typeof rayStat.remove === 'function') rayStat.remove();
-		const sectionEl = section.parentElement;
-		if (sectionEl !== null && sectionEl !== undefined && typeof sectionEl.remove === 'function') sectionEl.remove();
-	}
-
-	return { dispose };
 }

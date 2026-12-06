@@ -31,49 +31,22 @@ export const meta = {
 };
 
 export function build(ctx) {
-	const TF = ctx.TF;
+	const { TF, scene, scope } = ctx;
 	const baseX = meta.spawn[0];
 	const baseZ = meta.spawn[1];
 
-	// Единые наборы для идемпотентного dispose: геометрии/материалы могут
-	// шариться между мешами, поэтому освобождаем каждый ресурс ровно один раз.
-	const disposedGeometries = new Set();
-	const disposedMaterials = new Set();
-
-	function disposeGeometry(geometry) {
-		if (geometry === null || geometry === undefined || disposedGeometries.has(geometry)) return;
-		disposedGeometries.add(geometry);
-		geometry.dispose();
-	}
-
-	function disposeMaterial(material) {
-		if (material === null || material === undefined || disposedMaterials.has(material)) return;
-		disposedMaterials.add(material);
-		material.dispose();
-	}
-
-	function disposeObject(root) {
-		root.traverse(obj => {
-			if (obj.geometry !== undefined && obj.geometry !== null) disposeGeometry(obj.geometry);
-			if (obj.material !== undefined && obj.material !== null) {
-				const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
-				for (const material of materials) disposeMaterial(material);
-			}
-		});
-	}
-
 	// ------------------------------------------------------------ 1. InstancedBatcher
-	const instanceGeometry = new THREE.IcosahedronGeometry(0.55, 1);
-	const instanceMaterial = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true });
-	const batcher = new TF.InstancedBatcher({
+	const instanceGeometry = scope.own(new THREE.IcosahedronGeometry(0.55, 1));
+	const instanceMaterial = scope.own(new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }));
+	const batcher = scope.own(new TF.InstancedBatcher({
 		geometry: instanceGeometry,
 		material: instanceMaterial,
-		parent: ctx.scene,
+		parent: scene,
 		pageSize: 1024,
 		useColor: true,
 		castShadow: true,
 		receiveShadow: true
-	});
+	}));
 
 	const fieldRand = TF.createPRNG(2600);
 	const fieldMatrix = new THREE.Matrix4();
@@ -98,47 +71,53 @@ export function build(ctx) {
 	}
 	batcher.flush();
 
-	const instanceStat = ctx.registerStat(() => 'Instances: ' + instanceCount);
+	ctx.registerStat(() => 'Instances: ' + instanceCount);
 
 	// ------------------------------------------------------------ 2. StaticBatcher
+	const sharedRockMaterial = scope.own(new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true }));
+	let mergedRockGeometries;
 	const rockGeo = TF.createRockGeometry();
-	const sharedRockMaterial = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true });
-	const rockRand = TF.createPRNG(912);
-	const rockItems = [];
+	try {
+		const rockRand = TF.createPRNG(912);
+		const rockItems = [];
 
-	for (let i = 0; i < 12; i++) {
-		const angle = (i / 12) * Math.PI * 2 + rockRand() * 0.35;
-		const radius = 12 + rockRand() * 40;
-		const x = baseX + Math.cos(angle) * radius;
-		const z = baseZ + Math.sin(angle) * radius;
-		const y = ctx.ground(x, z);
-		const scale = 1.6 + rockRand() * 2.8;
-		const matrix = new THREE.Matrix4().compose(
-			new THREE.Vector3(x, y, z),
-			new THREE.Quaternion().setFromEuler(new THREE.Euler(
-				rockRand() * 0.4,
-				rockRand() * Math.PI * 2,
-				rockRand() * 0.4
-			)),
-			new THREE.Vector3(scale, scale * (0.75 + rockRand() * 0.5), scale)
-		);
-		rockItems.push({
-			geometry: rockGeo,
-			matrix,
-			color: i % 2 === 0 ? 0x887766 : 0x6f6b63
-		});
+		for (let i = 0; i < 12; i++) {
+			const angle = (i / 12) * Math.PI * 2 + rockRand() * 0.35;
+			const radius = 12 + rockRand() * 40;
+			const x = baseX + Math.cos(angle) * radius;
+			const z = baseZ + Math.sin(angle) * radius;
+			const y = ctx.ground(x, z);
+			const scale = 1.6 + rockRand() * 2.8;
+			const matrix = new THREE.Matrix4().compose(
+				new THREE.Vector3(x, y, z),
+				new THREE.Quaternion().setFromEuler(new THREE.Euler(
+					rockRand() * 0.4,
+					rockRand() * Math.PI * 2,
+					rockRand() * 0.4
+				)),
+				new THREE.Vector3(scale, scale * (0.75 + rockRand() * 0.5), scale)
+			);
+			rockItems.push({
+				geometry: rockGeo,
+				matrix,
+				color: i % 2 === 0 ? 0x887766 : 0x6f6b63
+			});
+		}
+
+		mergedRockGeometries = TF.StaticBatcher.mergeGeometries(rockItems);
+		for (const geometry of mergedRockGeometries) scope.own(geometry);
+	} finally {
+		rockGeo.dispose();
 	}
 
-	const mergedRockGeometries = TF.StaticBatcher.mergeGeometries(rockItems);
 	const rockMeshes = [];
 	for (const geometry of mergedRockGeometries) {
 		const mesh = new THREE.Mesh(geometry, sharedRockMaterial);
 		mesh.castShadow = true;
 		mesh.receiveShadow = true;
-		ctx.scene.add(mesh);
+		scope.add(scene, mesh);
 		rockMeshes.push(mesh);
 	}
-	disposeGeometry(rockGeo);
 
 	// ------------------------------------------------------------ 3. LODGroup + dither
 	const lodRand = TF.createPRNG(41);
@@ -146,28 +125,28 @@ export function build(ctx) {
 
 	function makeTowerLevel(radialSegments, height, color) {
 		const group = new THREE.Group();
-		const material = new THREE.MeshStandardMaterial({
+		const material = scope.own(new THREE.MeshStandardMaterial({
 			color,
 			roughness: 0.82,
 			metalness: 0.08,
 			flatShading: true
-		});
+		}));
 
-		const bodyGeometry = new THREE.CylinderGeometry(2.0, 2.6, height, radialSegments, 1);
+		const bodyGeometry = scope.own(new THREE.CylinderGeometry(2.0, 2.6, height, radialSegments, 1));
 		const body = new THREE.Mesh(bodyGeometry, material);
 		body.position.y = height * 0.5;
 		body.castShadow = true;
 		body.receiveShadow = true;
 		group.add(body);
 
-		const roofGeometry = new THREE.ConeGeometry(2.9, 3.4, radialSegments);
+		const roofGeometry = scope.own(new THREE.ConeGeometry(2.9, 3.4, radialSegments));
 		const roof = new THREE.Mesh(roofGeometry, material);
 		roof.position.y = height + 1.7;
 		roof.castShadow = true;
 		group.add(roof);
 
 		if (radialSegments >= 12) {
-			const ringGeometry = new THREE.TorusGeometry(2.55, 0.18, 6, radialSegments);
+			const ringGeometry = scope.own(new THREE.TorusGeometry(2.55, 0.18, 6, radialSegments));
 			const ring = new THREE.Mesh(ringGeometry, material);
 			ring.rotation.x = Math.PI * 0.5;
 			ring.position.y = height * 0.62;
@@ -194,27 +173,27 @@ export function build(ctx) {
 		const mid = makeTowerLevel(8, height, new THREE.Color().setHSL(hue, 0.12, 0.55));
 		const low = makeTowerLevel(5, height, new THREE.Color().setHSL(hue, 0.1, 0.5));
 
-		const lod = new TF.LODGroup({ camera: ctx.camera, dither: true });
+		const lod = scope.own(new TF.LODGroup({ camera: ctx.camera, dither: true }));
 		lod.position.set(x, y, z);
 		lod.addLevel(high, 0);
 		lod.addLevel(mid, 40);
 		lod.addLevel(low, 120);
 		lod.computeRadius();
-		ctx.scene.add(lod);
-		ctx.engine.addSystem(lod);
+		scope.add(scene, lod);
+		scope.system(lod);
 		towers.push(lod);
 	}
 
 	// Отдельный материал + mesh: LODGroup.autoPatch уже патчит уровни своим
 	// uniform'ом, поэтому ручную демонстрацию делаем на независимом материале.
 	const ditherUniform = { value: 1 };
-	const ditherGeometry = new THREE.IcosahedronGeometry(1.15, 2);
-	const ditherMaterial = new THREE.MeshStandardMaterial({
+	const ditherGeometry = scope.own(new THREE.IcosahedronGeometry(1.15, 2));
+	const ditherMaterial = scope.own(new THREE.MeshStandardMaterial({
 		color: 0xc9a86a,
 		roughness: 0.55,
 		metalness: 0.15,
 		flatShading: true
-	});
+	}));
 	TF.installDitherLODPatch(ditherMaterial, ditherUniform);
 	const ditherDemo = new THREE.Mesh(ditherGeometry, ditherMaterial);
 	const ditherX = baseX + 9;
@@ -222,13 +201,11 @@ export function build(ctx) {
 	ditherDemo.position.set(ditherX, ctx.ground(ditherX, ditherZ) + 1.15, ditherZ);
 	ditherDemo.castShadow = true;
 	ditherDemo.receiveShadow = true;
-	ctx.scene.add(ditherDemo);
+	scope.add(scene, ditherDemo);
 
-	// ------------------------------------------------------------ 5. OcclusionCuller
-	const occl = new TF.OcclusionCuller({ camera: ctx.camera, gridWidth: 128, gridHeight: 72 });
-
-	const wallGeometry = new THREE.BoxGeometry(24, 14, 3);
-	const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x5a5f6b, roughness: 0.95 });
+	// ------------------------------------------------------------ Стена и ящики для куллинга
+	const wallGeometry = scope.own(new THREE.BoxGeometry(24, 14, 3));
+	const wallMaterial = scope.own(new THREE.MeshStandardMaterial({ color: 0x5a5f6b, roughness: 0.95 }));
 	const wallX = baseX - 15;
 	const wallZ = baseZ;
 	const wall = new THREE.Mesh(wallGeometry, wallMaterial);
@@ -236,11 +213,10 @@ export function build(ctx) {
 	wall.rotation.y = Math.PI * 0.5;
 	wall.castShadow = true;
 	wall.receiveShadow = true;
-	ctx.scene.add(wall);
-	occl.addOccluder(wall);
+	scope.add(scene, wall);
 
-	const crateGeometry = new THREE.BoxGeometry(2.2, 2.8, 2.2);
-	const crateMaterial = new THREE.MeshStandardMaterial({ color: 0x9a7a52, roughness: 0.9 });
+	const crateGeometry = scope.own(new THREE.BoxGeometry(2.2, 2.8, 2.2));
+	const crateMaterial = scope.own(new THREE.MeshStandardMaterial({ color: 0x9a7a52, roughness: 0.9 }));
 	const crates = [];
 
 	for (let i = 0; i < 5; i++) {
@@ -252,27 +228,19 @@ export function build(ctx) {
 		crate.rotation.y = (i * 0.37) % Math.PI;
 		crate.castShadow = true;
 		crate.receiveShadow = true;
-		ctx.scene.add(crate);
-		occl.addOccludee(crate);
+		scope.add(scene, crate);
 		crates.push(crate);
 	}
 
-	// ------------------------------------------------------------ 4. SceneCuller
-	const culler = new TF.SceneCuller({ camera: ctx.camera });
-	for (const lod of towers) culler.add(lod);
-	for (const mesh of rockMeshes) culler.add(mesh);
-	culler.add(wall);
-	for (const crate of crates) culler.add(crate);
-
 	// ------------------------------------------------------------ 6. CullGroup
 	const cg = new TF.CullGroup();
-	const cgPillarGeometry = new THREE.CylinderGeometry(0.45, 0.6, 4.2, 10);
-	const cgOrbGeometry = new THREE.IcosahedronGeometry(0.85, 1);
-	const cgMaterial = new THREE.MeshStandardMaterial({
+	const cgPillarGeometry = scope.own(new THREE.CylinderGeometry(0.45, 0.6, 4.2, 10));
+	const cgOrbGeometry = scope.own(new THREE.IcosahedronGeometry(0.85, 1));
+	const cgMaterial = scope.own(new THREE.MeshStandardMaterial({
 		color: 0xb8a37f,
 		roughness: 0.75,
 		flatShading: true
-	});
+	}));
 
 	for (let i = 0; i < 3; i++) {
 		const angle = (i / 3) * Math.PI * 2 + 0.5;
@@ -292,24 +260,36 @@ export function build(ctx) {
 		cg.add(orb);
 	}
 
-	ctx.scene.add(cg);
+	scope.add(scene, cg);
 	cg.computeBoundingSphere();
+
+	// ------------------------------------------------------------ 4. SceneCuller
+	const culler = scope.own(new TF.SceneCuller({ camera: ctx.camera }));
+	for (const lod of towers) culler.add(lod);
+	for (const mesh of rockMeshes) culler.add(mesh);
+	culler.add(wall);
+	for (const crate of crates) culler.add(crate);
 	culler.add(cg);
 
-	ctx.engine.addSystem(culler);
-	ctx.engine.addSystem(occl);
+	// ------------------------------------------------------------ 5. OcclusionCuller
+	const occl = scope.own(new TF.OcclusionCuller({ camera: ctx.camera, gridWidth: 128, gridHeight: 72 }));
+	occl.addOccluder(wall);
+	for (const crate of crates) occl.addOccludee(crate);
 
-	const culledStat = ctx.registerStat(() => 'Culled: ' + culler.stats.culled + '/' + culler.stats.total);
-	const occludedStat = ctx.registerStat(() => 'Occluded: ' + occl.stats.occluded);
+	scope.system(culler);
+	scope.system(occl);
+
+	ctx.registerStat(() => 'Culled: ' + culler.stats.culled + '/' + culler.stats.total);
+	ctx.registerStat(() => 'Occluded: ' + occl.stats.occluded);
 
 	// ------------------------------------------------------------ 7. MeshBVH + raycast
-	const detailGeometry = new THREE.IcosahedronGeometry(5.2, 4);
-	const detailMaterial = new THREE.MeshStandardMaterial({
+	const detailGeometry = scope.own(new THREE.IcosahedronGeometry(5.2, 4));
+	const detailMaterial = scope.own(new THREE.MeshStandardMaterial({
 		color: 0x7d8794,
 		roughness: 0.88,
 		metalness: 0.05,
 		flatShading: true
-	});
+	}));
 	const detailMesh = new THREE.Mesh(detailGeometry, detailMaterial);
 	const detailX = baseX + 12;
 	const detailZ = baseZ - 10;
@@ -317,20 +297,21 @@ export function build(ctx) {
 	detailMesh.rotation.set(0.2, 0.7, 0.1);
 	detailMesh.castShadow = true;
 	detailMesh.receiveShadow = true;
-	ctx.scene.add(detailMesh);
+	scope.add(scene, detailMesh);
 
 	const bvh = new TF.MeshBVH(detailGeometry);
 
-	const markerGeometry = new THREE.SphereGeometry(0.28, 12, 8);
-	const markerMaterial = new THREE.MeshStandardMaterial({
+	const markerGeometry = scope.own(new THREE.SphereGeometry(0.28, 12, 8));
+	const markerMaterial = scope.own(new THREE.MeshStandardMaterial({
 		color: 0xffd27a,
 		emissive: 0xffa63d,
 		emissiveIntensity: 2.4,
 		roughness: 0.35
-	});
+	}));
 	const marker = new THREE.Mesh(markerGeometry, markerMaterial);
 	marker.visible = false;
-	ctx.scene.add(marker);
+	scope.add(scene, marker);
+	scope.defer(() => ctx.post.untrackObject(marker));
 	ctx.post.trackObject(marker);
 
 	const rayOrigin = new THREE.Vector3();
@@ -345,7 +326,7 @@ export function build(ctx) {
 		marker.visible = true;
 		marker.updateMatrixWorld();
 	}
-	ctx.renderer.domElement.addEventListener('click', onCanvasClick);
+	scope.listen(ctx.renderer.domElement, 'click', onCanvasClick);
 
 	// ------------------------------------------------------------ UI зоны
 	const body = ctx.addSection(meta.id, meta.label);
@@ -387,63 +368,4 @@ export function build(ctx) {
 		() => ditherUniform.value > 0.999,
 		on => { ditherUniform.value = on ? 1 : 0.2; }
 	);
-
-	// ------------------------------------------------------------ dispose
-	let disposed = false;
-
-	return {
-		dispose() {
-			if (disposed === true) return;
-			disposed = true;
-
-			ctx.renderer.domElement.removeEventListener('click', onCanvasClick);
-			ctx.post.untrackObject(marker);
-
-			ctx.engine.removeSystem(culler);
-			ctx.engine.removeSystem(occl);
-			for (const lod of towers) ctx.engine.removeSystem(lod);
-
-			culler.dispose();
-			occl.dispose();
-
-			batcher.dispose();
-			disposeGeometry(instanceGeometry);
-			disposeMaterial(instanceMaterial);
-
-			for (const mesh of rockMeshes) {
-				ctx.scene.remove(mesh);
-				disposeGeometry(mesh.geometry);
-			}
-			disposeMaterial(sharedRockMaterial);
-
-			for (const lod of towers) {
-				disposeObject(lod);
-				lod.dispose();
-				ctx.scene.remove(lod);
-			}
-			disposeObject(ditherDemo);
-			ctx.scene.remove(ditherDemo);
-
-			ctx.scene.remove(wall);
-			disposeObject(wall);
-			for (const crate of crates) ctx.scene.remove(crate);
-			disposeGeometry(crateGeometry);
-			disposeMaterial(crateMaterial);
-
-			ctx.scene.remove(cg);
-			disposeObject(cg);
-
-			ctx.scene.remove(detailMesh);
-			disposeObject(detailMesh);
-
-			ctx.scene.remove(marker);
-			disposeObject(marker);
-
-			for (const el of [instanceStat, culledStat, occludedStat]) {
-				if (el !== null && el !== undefined && typeof el.remove === 'function') el.remove();
-			}
-			const section = body.parentElement;
-			if (section !== null && section !== undefined && typeof section.remove === 'function') section.remove();
-		}
-	};
 }

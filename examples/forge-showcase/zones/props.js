@@ -43,14 +43,17 @@ const GALLERY_CENTER = -Math.PI * 0.75;
 const GALLERY_SPREAD = Math.PI * 0.8;
 
 export function build(ctx) {
-	const TF = ctx.TF;
-	const { scene, engine, post } = ctx;
+	const { TF, scene, engine, post, scope } = ctx;
 
 	// ---------------------------------------------------------------- мечи
-	const giantGeometry = TF.createSwordGeometry();
-	const giantMat = TF.createStylizedMaterial({ color: 0x7a86a8, steps: 3, rim: 0.5 });
+	const giantGeometry = scope.own(TF.createSwordGeometry());
+	const giantMat = scope.own(TF.createStylizedMaterial({
+		color: 0x7a86a8,
+		gradientMap: scope.own(TF.createGradientMap(3)),
+		rim: 0.5
+	}));
 
-	const swords = TF.scatterProps({
+	const swords = scope.own(TF.scatterProps({
 		geometry: giantGeometry,
 		material: giantMat,
 		count: 40,
@@ -65,18 +68,19 @@ export function build(ctx) {
 		baseRotation: [Math.PI, 0, 0],
 		castShadow: true,
 		receiveShadow: true
-	});
-	scene.add(swords.group);
+	}));
+	scope.add(scene, swords.group);
 
 	// ---------------------------------------------------------------- парящие камни
-	const floating = new TF.FloatingProps();
-	const rockGeometry = TF.createRockGeometry({ radius: 1, seed: 11, detail: 1 });
-	const rockMaterial = TF.createStylizedMaterial({
+	const rockGeometry = scope.own(TF.createRockGeometry({ radius: 1, seed: 11, detail: 1 }));
+	const rockMaterial = scope.own(TF.createStylizedMaterial({
 		color: 0x6f7789,
-		steps: 3,
+		gradientMap: scope.own(TF.createGradientMap(3)),
 		rim: 0.35,
 		flatShading: true
-	});
+	}));
+	const floating = new TF.FloatingProps();
+	scope.defer(() => floating.clear());
 
 	const rockSpots = [
 		{ x: -12, z: -18, y: 9, scale: 3.2, phase: 0.0, rot: 0.008 },
@@ -86,8 +90,6 @@ export function build(ctx) {
 		{ x: -4, z: -30, y: 24, scale: 1.5, phase: 5.1, rot: 0.013 },
 		{ x: 8, z: -37, y: 12, scale: 2.1, phase: 6.2, rot: -0.007 }
 	];
-
-	const rocks = [];
 
 	for (let i = 0; i < rockSpots.length; i++) {
 		const spot = rockSpots[i];
@@ -99,7 +101,7 @@ export function build(ctx) {
 		rock.scale.setScalar(spot.scale);
 		rock.castShadow = true;
 		rock.receiveShadow = true;
-		scene.add(rock);
+		scope.add(scene, rock);
 		floating.add(rock, {
 			amp: 1.2,
 			freq: 0.02,
@@ -107,18 +109,18 @@ export function build(ctx) {
 			rotSpeed: spot.rot,
 			tilt: 0.015
 		});
-		rocks.push(rock);
+		scope.defer(() => post.untrackObject(rock));
 		post.trackObject(rock);
 	}
 
+	scope.defer(() => floating.detach());
 	floating.attach(engine);
 
 	// ---------------------------------------------------------------- галерея
 	const galleryGroup = new THREE.Group();
 	galleryGroup.name = 'props-gallery';
-	scene.add(galleryGroup);
+	scope.add(scene, galleryGroup);
 
-	const galleryModels = [];
 	const galleryDefs = [
 		{ type: 'sword', geometry: { bladeLength: 1.25, bladeWidth: 0.11 }, scale: 2.4, rotation: [Math.PI, 0, 0] },
 		{ type: 'flower', geometry: { petals: 6, headRadius: 0.18, stemHeight: 0.9, seed: 21 }, scale: 1.8 },
@@ -139,21 +141,18 @@ export function build(ctx) {
 		{ preset: 'character', scale: 1.15 }
 	];
 
+	// Суставы пресетов «живые»: вращаем лопасти мельницы (узел "blades") системой движка.
+	const spinners = [];
 	for (let i = 0; i < galleryDefs.length; i++) {
 		const angle = GALLERY_CENTER + (i / (galleryDefs.length - 1) - 0.5) * GALLERY_SPREAD;
 		const x = SPAWN_X + Math.cos(angle) * GALLERY_RADIUS;
 		const z = SPAWN_Z + Math.sin(angle) * GALLERY_RADIUS;
-		const model = TF.createModel({ ...galleryDefs[i], anchor: 'base', sunShadow: true, fog: ctx.fog });
+		// createModel.dispose() снимает модель с родителя и освобождает её собственные ресурсы.
+		const model = scope.own(TF.createModel({ ...galleryDefs[i], anchor: 'base', sunShadow: true, fog: ctx.fog }));
 		// Сначала учитываем поворот/масштаб, затем ставим модель на видимую поверхность.
 		const bounds = new THREE.Box3().setFromObject(model, true);
 		model.position.set(x, ctx.ground(x, z) - bounds.min.y, z);
 		galleryGroup.add(model);
-		galleryModels.push(model);
-	}
-
-	// Суставы пресетов «живые»: вращаем лопасти мельницы (узел "blades") системой движка.
-	const spinners = [];
-	for (const model of galleryModels) {
 		const blades = model.getObjectByName('blades');
 		if (blades !== null && blades !== undefined) spinners.push(blades);
 	}
@@ -162,7 +161,7 @@ export function build(ctx) {
 			for (const blades of spinners) blades.rotation.z += dt * 0.7;
 		}
 	};
-	if (spinners.length > 0) engine.addSystem(spinSystem);
+	if (spinners.length > 0) scope.system(spinSystem);
 
 	// ---------------------------------------------------------------- UI
 	const propsBody = ctx.addSection('props', 'Пропсы и парение');
@@ -197,48 +196,6 @@ export function build(ctx) {
 		floating.enabled = on;
 	});
 
-	const propCount = swords.count + rocks.length + galleryModels.length;
-	const statEl = ctx.registerStat(() => 'Props: ' + propCount);
-
-	// ---------------------------------------------------------------- teardown
-	let disposed = false;
-
-	return {
-		dispose() {
-			if (disposed === true) return;
-			disposed = true;
-
-			// Парящие камни: снять трекинг, анимацию и убрать из сцены.
-			for (const rock of rocks) {
-				post.untrackObject(rock);
-				scene.remove(rock);
-			}
-			rocks.length = 0;
-			floating.clear();
-			floating.detach();
-			rockGeometry.dispose();
-			rockMaterial.dispose();
-
-			// Гигантские мечи: группа + инстансы + общие геометрия/материал.
-			scene.remove(swords.group);
-			swords.dispose();
-			giantGeometry.dispose();
-			const giantGradient = giantMat.gradientMap;
-			giantMat.dispose();
-			if (giantGradient !== null && giantGradient !== undefined && typeof giantGradient.dispose === 'function') {
-				giantGradient.dispose();
-			}
-
-			// createModel освобождает принадлежащие ему геометрии и материалы.
-			engine.removeSystem(spinSystem);
-			scene.remove(galleryGroup);
-			for (const model of galleryModels) model.dispose();
-			galleryModels.length = 0;
-
-			if (statEl !== null && statEl !== undefined && typeof statEl.remove === 'function') statEl.remove();
-
-			const section = propsBody.parentElement;
-			if (section !== null && section !== undefined && typeof section.remove === 'function') section.remove();
-		}
-	};
+	const propCount = swords.count + rockSpots.length + galleryDefs.length;
+	ctx.registerStat(() => 'Props: ' + propCount);
 }

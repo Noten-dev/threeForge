@@ -18,7 +18,7 @@ const MODE_LABELS = {
 };
 
 // Слайдер зоны: строка-подпись + range + текущее значение.
-function createSlider(body, labelText, min, max, step, value, format, onInput) {
+function createSlider(scope, body, labelText, min, max, step, value, format, onInput) {
 	const caption = document.createElement('div');
 	caption.className = 'ui-slider-label';
 
@@ -43,15 +43,13 @@ function createSlider(body, labelText, min, max, step, value, format, onInput) {
 	input.setAttribute('aria-label', labelText);
 	body.appendChild(input);
 
-	const apply = (v) => {
+	scope.listen(input, 'input', () => {
+		const v = Number(input.value);
 		out.textContent = format(v);
 		onInput(v);
-	};
-	input.addEventListener('input', () => apply(Number(input.value)));
+	});
 
 	return {
-		input,
-		apply,
 		set(v) {
 			input.value = String(v);
 			out.textContent = format(v);
@@ -60,17 +58,13 @@ function createSlider(body, labelText, min, max, step, value, format, onInput) {
 }
 
 export function build(ctx) {
-	const scene = ctx.scene;
+	const scope = ctx.scope;
 	const weather = ctx.weather;
 	const particles = ctx.particles;
 	const post = ctx.post;
 	const spawnX = meta.spawn[0];
 	const spawnZ = meta.spawn[1];
 	const baseY = ctx.ground(spawnX, spawnZ);
-
-	let disposed = false;
-	const statElements = [];
-	const cleanups = [];
 
 	// ---------------------------------------------------------------- разметка
 	const weatherBody = ctx.addSection('weather-zone', 'Зона: погода и частицы');
@@ -103,26 +97,22 @@ export function build(ctx) {
 	}
 	setModeActive(weather.mode);
 
-	const onWeatherMode = (event) => {
+	scope.listen(weather, 'mode', (event) => {
 		if (event !== null && event !== undefined && typeof event.mode === 'string') {
 			setModeActive(event.mode);
 		}
-	};
-	if (typeof weather.addEventListener === 'function') {
-		weather.addEventListener('mode', onWeatherMode);
-		cleanups.push(() => weather.removeEventListener('mode', onWeatherMode));
-	}
+	});
 
 	const settings = weather.getSettings();
 	const weatherTitle = document.createElement('div');
 	weatherTitle.className = 'ui-section-title';
 	weatherTitle.textContent = 'Настройки осадков';
 	weatherBody.appendChild(weatherTitle);
-	createSlider(weatherBody, 'Сила осадков', 0, 1, 0.01, settings.intensity,
+	createSlider(scope, weatherBody, 'Сила осадков', 0, 1, 0.01, settings.intensity,
 		v => Math.round(v * 100) + '%', v => weather.configure({ intensity: v }));
-	const windSpeedSlider = createSlider(weatherBody, 'Скорость ветра', 0, 25, 0.1, settings.wind.speed ?? weather.windSpeed,
+	const windSpeedSlider = createSlider(scope, weatherBody, 'Скорость ветра', 0, 25, 0.1, settings.wind.speed ?? weather.windSpeed,
 		v => v.toFixed(1) + ' м/с', v => weather.configure({ wind: { speed: v } }));
-	const windDirectionSlider = createSlider(weatherBody, 'Направление ветра', 0, 360, 1, ((weather.windAngle * 180 / Math.PI) % 360 + 360) % 360,
+	const windDirectionSlider = createSlider(scope, weatherBody, 'Направление ветра', 0, 360, 1, ((weather.windAngle * 180 / Math.PI) % 360 + 360) % 360,
 		v => v.toFixed(0) + '°', v => weather.configure({ wind: { direction: v } }));
 	const autoWind = document.createElement('button');
 	autoWind.type = 'button'; autoWind.className = 'ui-btn'; autoWind.textContent = 'Автоветер';
@@ -133,19 +123,19 @@ export function build(ctx) {
 		windDirectionSlider.set(((weather.windAngle * 180 / Math.PI) % 360 + 360) % 360);
 	});
 	weatherBody.appendChild(autoWind);
-	createSlider(weatherBody, 'Порывы ветра', 0, 1, 0.01, settings.wind.gusts,
+	createSlider(scope, weatherBody, 'Порывы ветра', 0, 1, 0.01, settings.wind.gusts,
 		v => Math.round(v * 100) + '%', v => weather.configure({ wind: { gusts: v } }));
-	createSlider(weatherBody, 'Скорость дождя', 0, 40, 0.5, settings.rain.speed,
+	createSlider(scope, weatherBody, 'Скорость дождя', 0, 40, 0.5, settings.rain.speed,
 		v => v.toFixed(1) + ' м/с', v => weather.configure({ rain: { speed: v } }));
-	createSlider(weatherBody, 'Длина капель', 0.05, 2, 0.05, settings.rain.length,
+	createSlider(scope, weatherBody, 'Длина капель', 0.05, 2, 0.05, settings.rain.length,
 		v => v.toFixed(2) + ' м', v => weather.configure({ rain: { length: v } }));
-	createSlider(weatherBody, 'Размер снежинок', 0.02, 0.6, 0.01, settings.snow.size[1],
+	createSlider(scope, weatherBody, 'Размер снежинок', 0.02, 0.6, 0.01, settings.snow.size[1],
 		v => v.toFixed(2) + ' м', v => weather.configure({ snow: { size: [v / 3, v] } }));
-	createSlider(weatherBody, 'Скорость снега', 0, 5, 0.05, settings.snow.speed,
+	createSlider(scope, weatherBody, 'Скорость снега', 0, 5, 0.05, settings.snow.speed,
 		v => v.toFixed(2) + ' м/с', v => weather.configure({ snow: { speed: v } }));
-	createSlider(weatherBody, 'Кружение снега', 0, 3, 0.05, settings.snow.sway,
+	createSlider(scope, weatherBody, 'Кружение снега', 0, 3, 0.05, settings.snow.sway,
 		v => v.toFixed(2) + ' м', v => weather.configure({ snow: { sway: v } }));
-	createSlider(weatherBody, 'Брызги дождя', 0, 500, 10, settings.splashRate,
+	createSlider(scope, weatherBody, 'Брызги дождя', 0, 500, 10, settings.splashRate,
 		v => v.toFixed(0) + '/с', v => weather.configure({ splashRate: v }));
 
 	// ---------------------------------------------------------------- GPU-поле
@@ -164,6 +154,7 @@ export function build(ctx) {
 		budget: 18000,
 		seed: 4177
 	});
+	scope.defer(() => particles.destroyField(field));
 	field.setIntensity(0);
 
 	const fieldTitle = document.createElement('div');
@@ -171,26 +162,27 @@ export function build(ctx) {
 	fieldTitle.textContent = 'GPU-поле (ParticleField)';
 	weatherBody.appendChild(fieldTitle);
 
-	const intensitySlider = createSlider(
-		weatherBody, 'Интенсивность', 0, 1, 0.01, 0,
+	createSlider(
+		scope, weatherBody, 'Интенсивность', 0, 1, 0.01, 0,
 		v => Math.round(v * 100) + '%',
 		v => field.setIntensity(v)
 	);
 
-	const budgetSlider = createSlider(
-		weatherBody, 'Бюджет', 0, 24000, 500, 18000,
+	createSlider(
+		scope, weatherBody, 'Бюджет', 0, 24000, 500, 18000,
 		v => String(Math.round(v)),
 		v => field.setBudget(v)
 	);
 
-	const boxSlider = createSlider(
-		weatherBody, 'Бокс', 20, 200, 5, 80,
+	createSlider(
+		scope, weatherBody, 'Бокс', 20, 200, 5, 80,
 		v => v.toFixed(0) + ' м',
 		v => field.setBox(v, v * 0.75, v)
 	);
 
 	// ---------------------------------------------------------------- CPU-система
 	const sys = particles.createSystem({ capacity: 512, additive: true });
+	scope.defer(() => particles.destroySystem(sys));
 
 	const sparksPosition = new THREE.Vector3(spawnX, baseY + 4, spawnZ);
 	const emitter = sys.addEmitter({
@@ -257,27 +249,27 @@ export function build(ctx) {
 	const marker = new THREE.Group();
 	marker.position.set(spawnX, baseY, spawnZ);
 
-	const pedestalGeo = new THREE.CylinderGeometry(1.6, 2.0, 0.5, 12);
-	const pedestalMat = new THREE.MeshStandardMaterial({
+	const pedestalGeo = scope.own(new THREE.CylinderGeometry(1.6, 2.0, 0.5, 12));
+	const pedestalMat = scope.own(new THREE.MeshStandardMaterial({
 		color: 0x2a2f3a,
 		roughness: 0.9,
 		metalness: 0.1
-	});
+	}));
 	const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
 	pedestal.position.y = 0.25;
 	pedestal.receiveShadow = true;
 	marker.add(pedestal);
 
-	const ringGeo = new THREE.TorusGeometry(1.45, 0.06, 8, 36);
-	const ringMat = new THREE.MeshBasicMaterial({ color: 0xffa040 });
+	const ringGeo = scope.own(new THREE.TorusGeometry(1.45, 0.06, 8, 36));
+	const ringMat = scope.own(new THREE.MeshBasicMaterial({ color: 0xffa040 }));
 	const ring = new THREE.Mesh(ringGeo, ringMat);
 	ring.rotation.x = Math.PI * 0.5;
 	ring.position.y = 0.62;
 	marker.add(ring);
 
-	scene.add(marker);
+	scope.add(ctx.scene, marker);
+	scope.defer(() => post.untrackObject(marker));
 	post.trackObject(marker);
-	cleanups.push(() => post.untrackObject(marker));
 
 	let markerTime = 0;
 	const markerSystem = {
@@ -287,43 +279,11 @@ export function build(ctx) {
 			ring.position.y = 0.62 + Math.sin(markerTime * 1.8) * 0.08;
 		}
 	};
-	ctx.engine.addSystem(markerSystem, 45);
-	cleanups.push(() => ctx.engine.removeSystem(markerSystem));
+	scope.system(markerSystem, 45);
 
 	// ---------------------------------------------------------------- статистика
-	const weatherStat = ctx.registerStat(() => 'Погода: ' + weather.mode);
-	const windStat = ctx.registerStat(() => 'Ветер: ' + weather.windSpeed.toFixed(1) + ' м/с');
-	const fieldStat = ctx.registerStat(() => 'GPU-поле: ' + Math.round(field.intensity * 100) + '% / ' + field.geometry.instanceCount);
-	const systemStat = ctx.registerStat(() => 'CPU-частицы: ' + sys.live + ' / ' + sys.capacity);
-	statElements.push(weatherStat, windStat, fieldStat, systemStat);
-
-	// ---------------------------------------------------------------- dispose
-	return {
-		dispose() {
-			if (disposed) return;
-			disposed = true;
-
-			for (const fn of cleanups) {
-				try { fn(); } catch (err) { console.warn('[weather-zone] cleanup:', err); }
-			}
-			cleanups.length = 0;
-
-			for (const el of statElements) {
-				if (el !== null && el !== undefined && typeof el.remove === 'function') el.remove();
-			}
-			statElements.length = 0;
-
-			particles.destroySystem(sys);
-			particles.destroyField(field);
-
-			scene.remove(marker);
-			pedestalGeo.dispose();
-			pedestalMat.dispose();
-			ringGeo.dispose();
-			ringMat.dispose();
-
-			const section = weatherBody.parentElement;
-			if (section !== null && section !== undefined && typeof section.remove === 'function') section.remove();
-		}
-	};
+	ctx.registerStat(() => 'Погода: ' + weather.mode);
+	ctx.registerStat(() => 'Ветер: ' + weather.windSpeed.toFixed(1) + ' м/с');
+	ctx.registerStat(() => 'GPU-поле: ' + Math.round(field.intensity * 100) + '% / ' + field.geometry.instanceCount);
+	ctx.registerStat(() => 'CPU-частицы: ' + sys.live + ' / ' + sys.capacity);
 }

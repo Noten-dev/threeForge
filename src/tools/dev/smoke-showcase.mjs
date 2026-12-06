@@ -48,7 +48,7 @@ function parseModule(file) {
 }
 
 const sources = new Map();
-for (const name of ['features', 'api-explorer']) {
+for (const name of ['features', 'api-explorer', 'scope']) {
 	const file = path.join(root, 'examples/forge-showcase', name + '.js');
 	sources.set(file, parseModule(file));
 }

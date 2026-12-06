@@ -78,7 +78,28 @@ try {
 	await page.evaluate(() => window.__dbg.engine.frame(1 / 60));
 	await page.screenshot({ path: `${out}/mobile-api.png` });
 	assert.ok(await page.locator('#api-explorer').evaluate(el => el.getBoundingClientRect().right <= innerWidth));
-	await page.evaluate(() => { window.__dispose(); window.__dispose(); });
+	const lifecycle = await page.evaluate(async () => {
+		const { engine, renderer, camera, scene } = window.__showcase.context;
+		const registrations = engine.systems.length;
+		window.__dispose();
+		window.__dispose();
+		camera.aspect = -1;
+		window.dispatchEvent(new Event('resize'));
+		const stopped = !engine.running && engine.systems.length === 0;
+		const detached = !renderer.domElement.isConnected && scene.children.length === 0 &&
+			camera.aspect === -1 && window.__ready === false && window.__showcase === undefined &&
+			!document.querySelector('#api-explorer, #ui-panel section');
+		const { mountShowcase } = await import('/examples/forge-showcase.js');
+		const app = await mountShowcase();
+		app.context.engine.stop();
+		const remounted = window.__ready && app.zones.length === 6 &&
+			app.context.engine.systems.length === registrations &&
+			document.querySelectorAll('canvas').length === 1 &&
+			document.querySelectorAll('#api-explorer').length === 1;
+		window.__dispose();
+		return { stopped, detached, remounted };
+	});
+	assert.deepEqual(lifecycle, { stopped: true, detached: true, remounted: true });
 	assert.deepEqual(errors, []);
 	// Обычный вход без shot/api тоже должен собрать весь мир и сохранить ходьбу.
 	await page.setViewportSize({ width: 1280, height: 800 });
@@ -91,6 +112,60 @@ try {
 	assert.equal(await page.evaluate(() => window.__showcase.context.renderer.getContext().getError()), 0);
 	await page.evaluate(() => window.__dispose());
 	assert.deepEqual(errors, []);
+
+	// Fail a real zone midway through build(), after water, controls, and a system were added.
+	const fault = 'injected lab build failure';
+	const rollbackPage = await browser.newPage();
+	const rollbackErrors = [];
+	rollbackPage.on('pageerror', e => rollbackErrors.push(e.message));
+	rollbackPage.on('console', m => {
+		if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes(fault)) {
+			rollbackErrors.push(m.text());
+		}
+	});
+	await rollbackPage.route(url => url.pathname.endsWith('/zones/lab.js') && url.search === '', route => route.fulfill({
+		contentType: 'text/javascript',
+		body: `
+import { build as buildLab, meta } from './lab.js?original';
+export { meta };
+export function build(ctx) {
+	const n = ctx.engine.systems.length;
+	return buildLab({ ...ctx, registerButton(el, action) {
+		ctx.registerButton(el, action);
+		if (el.dataset.action !== 'refraction') return;
+		const group = ctx.scene.getObjectByName('api-laboratory');
+		const water = group.children.find(object => object instanceof ctx.TF.WaterSurface);
+		let released = false;
+		water.geometry.addEventListener('dispose', () => { released = true; });
+		const before = water.uniforms.uRefractionStrength.value;
+		window.verifyRollback = () => {
+			el.click();
+			return {
+				released,
+				detached: group.parent === null && !document.querySelector('[data-section="lab"]'),
+				noSystem: ctx.engine.systems.length === n,
+				noRefraction: !ctx.post._refractionSurfaces.has(water),
+				noListener: water.uniforms.uRefractionStrength.value === before
+			};
+		};
+		throw new Error(${JSON.stringify(fault)});
+	} });
+}`
+	}));
+	await rollbackPage.goto(origin + '/examples/forge-showcase.html?shot=1');
+	await rollbackPage.waitForFunction(() => window.__showcase, null, { timeout: 120000 });
+	const failedZone = await rollbackPage.evaluate(() => {
+		const app = window.__showcase;
+		app.context.engine.stop();
+		return { ...window.verifyRollback(), ready: window.__ready, zones: app.zones.length, errors: app.errors };
+	});
+	assert.deepEqual(failedZone, {
+		released: true, detached: true, noSystem: true, noRefraction: true, noListener: true,
+		ready: false, zones: 5, errors: [{ zone: 'lab', message: fault }]
+	});
+	await rollbackPage.evaluate(() => window.__dispose());
+	assert.deepEqual(rollbackErrors, []);
+	await rollbackPage.close();
 	console.log('Showcase WebGL OK:', result, `screenshots: ${out}`);
 } catch (error) {
 	console.error('Showcase browser errors:', [...new Set(errors)]);

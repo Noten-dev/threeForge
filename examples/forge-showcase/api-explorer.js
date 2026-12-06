@@ -1,17 +1,21 @@
 /** Читаемый человеком и агентом навигатор того же API.json, который проверяет CI. */
-export async function createApiExplorer({ goToZone, zoneErrors }) {
-	const response = await fetch('/src/API.json');
+export async function createApiExplorer({ scope, goToZone, zoneErrors }) {
+	const controller = new AbortController();
+	scope.defer(() => controller.abort());
+	const response = await fetch('/src/API.json', { signal: controller.signal });
 	if (!response.ok) throw new Error('API.json: HTTP ' + response.status);
 	const catalog = await response.json();
+	if (scope.disposed) return;
 	const root = document.createElement('aside');
 	root.id = 'api-explorer'; root.setAttribute('aria-label', 'Справочник API');
 	const toggle = document.createElement('button');
 	toggle.type = 'button'; toggle.id = 'api-toggle'; toggle.textContent = 'API · справочник';
 	toggle.setAttribute('aria-expanded', 'true'); toggle.setAttribute('aria-controls', root.id);
-	toggle.addEventListener('click', () => {
+	scope.listen(toggle, 'click', () => {
 		root.hidden = !root.hidden; toggle.setAttribute('aria-expanded', String(!root.hidden));
 	});
 	document.body.append(toggle, root);
+	scope.defer(() => { root.remove(); toggle.remove(); });
 	function node(tag, text, parent = root) {
 		const el = document.createElement(tag);
 		if (text !== undefined) el.textContent = text;
@@ -47,7 +51,7 @@ export async function createApiExplorer({ goToZone, zoneErrors }) {
 			const p = node('p', undefined, content); node('strong', label + ': ', p); p.append(document.createTextNode(text));
 		}
 		const go = node('button', 'Показать в сцене → ' + feature.title, content); go.type = 'button';
-		go.addEventListener('click', () => goToZone(feature.zone));
+		go.dataset.zone = feature.zone;
 		const links = node('p', undefined, content);
 		for (const [title, href] of [['Исходник примера', '/' + (entry.example?.file || feature.source)], ['Контракт и типы', '/src/API.md'], ['Руководство агента', '/src/AGENT_GUIDE.md'], ['JSON', '/src/API.json']]) {
 			const a = node('a', title, links); a.href = href; a.target = '_blank'; a.rel = 'noopener'; links.append(' · ');
@@ -68,9 +72,14 @@ export async function createApiExplorer({ goToZone, zoneErrors }) {
 		count.textContent = results.length + ' / ' + catalog.exports.length;
 		if (results.length) show(results[0].name); else content.replaceChildren();
 	}
-	search.addEventListener('input', refresh); filter.addEventListener('change', refresh);
-	list.addEventListener('change', () => show(list.value));
+	scope.listen(content, 'click', event => {
+		const button = event.target.closest('button[data-zone]');
+		if (button !== null) goToZone(button.dataset.zone);
+	});
+	scope.listen(search, 'input', refresh);
+	scope.listen(filter, 'change', refresh);
+	scope.listen(list, 'change', () => show(list.value));
 	const requested = new URLSearchParams(location.search).get('api');
 	refresh(); if (requested) show(requested);
-	return { catalog, find, show, dispose() { root.remove(); toggle.remove(); } };
+	return { catalog, find, show };
 }
