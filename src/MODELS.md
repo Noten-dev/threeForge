@@ -67,7 +67,7 @@ mill.dispose();
 | `color` | number/string | Перекрасить материал детали (создаёт отдельный экземпляр палитры) |
 | `parts` | array | **Вложенные детали** — подгруппа-«сустав»: отдельный `THREE.Group` с собственным pivot. Наследует `material`/тени. Основа иерархий и анимаций |
 | `position`, `rotation`, `scale` | `[x,y,z]` / число | Локальная трансформация (у «сустава» — точка вращения) |
-| `mirror` | `'x'\|'y'\|'z'` / массив | Зеркальные копии относительно плоскости axis=0 **родителя** (глаза, колёса, конечности). Отражение точное: winding и нормали корректны |
+| `mirror` | `'x'\|'y'\|'z'` / массив | Одна зеркальная копия на каждую уникальную ось относительно плоскости axis=0 **родителя**. Комбинации осей не создаются |
 | `repeat` | object | Копии: `line` — `{count, step, rotateStep?}`; `circle` — `{count, axis?, center?, arc?, orient?, step?}` (радиус задаётся самим `position` относительно `center`; `step` добавляет спираль; `orient: true` доворачивает копии) |
 | `castShadow`, `receiveShadow` | boolean | Переопределение наследуемого |
 
@@ -112,7 +112,7 @@ mill.dispose();
 
 ## 7. Примеры: от простого к сложному
 
-**Стол** (палитра + `mirror` по двум осям = 4 ноги):
+**Стол** (`repeat` вдоль Z и `mirror` по X дают четыре ноги):
 
 ```js
 createModel({
@@ -120,7 +120,7 @@ createModel({
   materials: { wood: { color: 0x8a6238, roughness: 0.85 } },
   parts: [
     { name: 'top', type: 'box', geometry: { width: 1.6, height: 0.08, depth: 0.9, bevel: 0.02 }, position: [0, 0.74, 0], material: 'wood' },
-    { name: 'leg', type: 'box', geometry: { width: 0.08, height: 0.7, depth: 0.08 }, position: [0.7, 0.35, 0.36], mirror: ['x', 'z'], material: 'wood' }
+    { name: 'leg', type: 'box', geometry: { width: 0.08, height: 0.7, depth: 0.08 }, position: [0.7, 0.35, 0.36], repeat: { count: 2, step: [0, 0, -0.72] }, mirror: 'x', material: 'wood' }
   ]
 });
 ```
@@ -184,6 +184,15 @@ createModel({ type: 'tube', anchor: 'base', material: { color: 0x8a8f98, metalne
 - `merge: true` уменьшает draw calls ценой имён деталей и раздельной анимации.
 - Для сотен одинаковых моделей в мире — не `createModel` в цикле, а одна
   геометрия (`create…Geometry` или merged-меш) + `scatterProps`/инстансинг.
+
+`createModel` и `validateModelRecipe` применяют одни правила. До создания
+геометрии отклоняются опечатки, пропущенные обязательные параметры (например,
+`geometry.points` у `tube`) и превышение бюджета модели: 64 уровня деталей,
+10 000 узлов и верхняя оценка в 500 000 треугольников. Узлы и треугольники
+считаются после всех `repeat`/`mirror`, в том числе при `merge: true`.
+Лимиты доступны в `createModelSchema().limits`, диапазоны детализации —
+в `createModelSchema().types`. `model:inspect` выводит фактическое число
+треугольников собранной модели, а не верхнюю оценку.
 
 ## 10. Компоненты сложных сборок (3.0)
 

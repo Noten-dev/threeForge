@@ -1,7 +1,7 @@
 /** CLI для JSON-рецептов: валидация и оценка собранной модели без DOM/WebGL. */
 import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
-import { createModel, getModelPreset, validateModelRecipe } from '../../threeForge.js';
+import { createModel, getModelPreset } from '../../threeForge.js';
 
 let model;
 try {
@@ -10,8 +10,6 @@ try {
 		throw new Error('Использование: npm run model:inspect -- recipe.json | --preset rover');
 	}
 	const recipe = args[0] === '--preset' ? getModelPreset(args[1]) : JSON.parse(await readFile(args[0], 'utf8'));
-	const check = validateModelRecipe(recipe);
-	if (!check.ok) throw new Error(check.errors.join('\n'));
 	model = createModel(recipe);
 	const geometries = new Set(), materials = new Set(), names = new Set(), duplicates = new Set();
 	let meshes = 0, triangles = 0;

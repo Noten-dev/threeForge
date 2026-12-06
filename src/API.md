@@ -581,7 +581,7 @@ scene.add(swords.group);
 | Опция | Поведение |
 |---|---|
 | `preset` | Имя из `TF_MODEL_PRESETS` (`house`, `windmill`, `well`, `cart`, `character`, `torch`, `tower`, `campfire`); остальные поля переопределяют пресет, `materials` сливается по именам |
-| `type` | Одиночная модель: `box` (по умолчанию), `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `lathe`, `extrude`, `tube`, `sword`, `fist`, `tree`, `rock`, `bush`, `grass`, `flower`. Игнорируется при `parts` |
+| `type` | Одиночная модель: `box` (по умолчанию), `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `lathe`, `extrude`, `tube`, `sword`, `fist`, `tree`, `rock`, `bush`, `grass`, `flower`. Недопустим вместе с `parts` |
 | `geometry` | Параметры типа (см. ниже и `createModelSchema().types`) |
 | `materials` | Палитра: имя → параметры `MeshStandardMaterial` или экземпляр; детали ссылаются через `material: 'имя'`. Одно имя — один экземпляр на модель |
 | `material` | Общий материал деталей без собственного: имя палитры, параметры или экземпляр |
@@ -617,8 +617,9 @@ scene.add(swords.group);
 - `extrude`: `points` — плоский контур `[[x, y], …]` (3–256, замыкается сам), `depth` (1) вдоль +Z, `bevel` (0), `bevelSegments` (2), `curveSegments` (4).
 - `tube`: `points` — `[[x, y, z], …]` (2–256), `radius` (0.05), `tubularSegments` (32), `radialSegments` (8), `closed` (false). Труба вдоль сглаженной кривой Catmull-Rom.
 
-Ошибки рецепта бросаются с путём детали (`createModel: parts[2](lid): …`) и
-освобождают уже созданные ресурсы. `model.dispose()` удаляет группу из родителя
+Ошибки рецепта бросаются с путём детали (`createModel: parts[2](lid): …`) до
+создания геометрии. Если сборка прерывается, уже созданные ресурсы освобождаются.
+`model.dispose()` удаляет группу из родителя
 и однократно освобождает созданные геометрии/материалы; внешние материалы и
 текстуры остаются у вызывающего. Копии `repeat`/`mirror` разделяют геометрию и
 материал с оригиналом. Детали остаются отдельными мешами для анимации, кроме
@@ -635,8 +636,8 @@ scene.add(swords.group);
 
 | Экспорт | Назначение |
 |---|---|
-| `createModelSchema()` | Замороженный JSON-безопасный объект: поля корня/детали, все типы геометрий с параметрами/дефолтами/диапазонами, описания пресетов |
-| `validateModelRecipe(recipe)` | `{ ok, errors: string[] }` без создания геометрий: неизвестные поля и типы, диапазоны, ссылки на палитру, `mirror`/`repeat`; при `preset` проверяется merged-рецепт. Строже сборщика |
+| `createModelSchema()` | Замороженный JSON-безопасный объект: поля корня/детали, типы и параметры геометрий, `limits` (глубина, узлы, верхняя оценка треугольников), описания пресетов |
+| `validateModelRecipe(recipe)` | `{ ok, errors: string[] }` без создания геометрий; те же правила, что у `createModel`, включая пресеты, компоненты и бюджет итоговой модели с копиями |
 | `getModelPresets()` | `[{ name, description }]` — список пресетов |
 | `getModelPreset(name)` | Копия рецепта пресета (чистые данные) для изучения и модификации |
 | `TF_MODEL_PRESETS` | Замороженная таблица рецептов пресетов |

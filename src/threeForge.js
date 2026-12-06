@@ -13011,11 +13011,10 @@ function _tfModelBox(options, path) {
 	return geo;
 }
 
-function _tfModelVec3(value, name) {
-	if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
-		throw new TypeError('createModel: ' + name + ' должен быть [x, y, z]');
-	}
-	return value;
+function _tfModelFiniteTuple(value, size) {
+	if (!Array.isArray(value) || value.length !== size) return false;
+	for (let i = 0; i < size; i++) if (!Number.isFinite(value[i])) return false;
+	return true;
 }
 
 function _tfModelPoints(value, dim, minCount, maxCount, name, nonNegativeX) {
@@ -13025,7 +13024,7 @@ function _tfModelPoints(value, dim, minCount, maxCount, name, nonNegativeX) {
 	}
 	for (let i = 0; i < value.length; i++) {
 		const p = value[i];
-		if (!Array.isArray(p) || p.length !== dim || !p.every(Number.isFinite)) {
+		if (!_tfModelFiniteTuple(p, dim)) {
 			throw new TypeError('createModel: ' + name + '[' + i + '] должен быть ' + label);
 		}
 		if (nonNegativeX === true && p[0] < 0) {
@@ -13124,65 +13123,30 @@ function _tfModelGeometry(type, options, path) {
 	throw new Error('createModel: ' + nm('неизвестный type ' + type));
 }
 
-function _tfModelAxis(value, name) {
-	if (value !== 'x' && value !== 'y' && value !== 'z') throw new Error('createModel: ' + name + ' — ось "x"|"y"|"z"');
-	return value;
-}
-
 // mirror: ось или массив осей; копия отражается относительно плоскости axis = 0 родителя.
-function _tfModelMirrorAxes(value, path) {
-	const list = [...new Set(Array.isArray(value) ? value : [value])];
-	if (list.length === 0) throw new TypeError('createModel: ' + path + ': mirror — ось или непустой массив осей');
-	for (const axis of list) _tfModelAxis(axis, path + ': mirror');
-	return list;
+function _tfModelMirrorAxes(value) {
+	return Array.isArray(value) ? [...new Set(value)] : [value];
 }
 
 // repeat: count копий детали вдоль линии (line) или по кругу/спирали (circle).
-function _tfModelRepeat(value, path) {
-	if (value === undefined || value === null) return null;
-	if (typeof value !== 'object' || Array.isArray(value)) throw new TypeError('createModel: ' + path + ': repeat должен быть объектом');
-	const at = (field) => path + ': repeat.' + field;
-	for (const key of Object.keys(value)) {
-		if (!['count', 'mode', 'step', 'rotateStep', 'axis', 'center', 'arc', 'orient'].includes(key)) {
-			throw new TypeError('createModel: ' + at(key) + ' — неизвестное поле');
-		}
-	}
-	const count = Math.floor(_tfModelNumber(value.count, 2, at('count'), 1, 1024));
-	if (count < 2) return null;
-	const mode = value.mode === undefined ? 'line' : value.mode;
-	if (mode !== 'line' && mode !== 'circle') throw new Error('createModel: ' + at('mode') + ' — "line" или "circle"');
-	const spec = {
-		count, mode,
-		step: value.step === undefined ? null : _tfModelVec3(value.step, at('step')),
-		rotateStep: value.rotateStep === undefined ? null : _tfModelVec3(value.rotateStep, at('rotateStep')),
-		axis: 'y', center: null, arc: Math.PI * 2, orient: true
+function _tfModelRepeat(value) {
+	if (value === undefined || value.count === 1) return null;
+	return {
+		count: value.count ?? 2, mode: value.mode ?? 'line',
+		step: value.step ?? null, rotateStep: value.rotateStep ?? null,
+		axis: value.axis ?? 'y', center: value.center ?? null,
+		arc: value.arc ?? Math.PI * 2, orient: value.orient ?? true
 	};
-	if (mode === 'line') {
-		if (spec.step === null) throw new TypeError('createModel: ' + at('step') + ' обязателен для mode "line"');
-	} else {
-		if (value.axis !== undefined) spec.axis = _tfModelAxis(value.axis, at('axis'));
-		if (value.center !== undefined) spec.center = _tfModelVec3(value.center, at('center'));
-		if (value.arc !== undefined) {
-			const arc = value.arc;
-			if (typeof arc !== 'number' || !Number.isFinite(arc) || arc === 0 || Math.abs(arc) > Math.PI * 8) {
-				throw new RangeError('createModel: ' + at('arc') + ' — конечное ненулевое число, |arc| ≤ 8π');
-			}
-			spec.arc = arc;
-		}
-		if (value.orient !== undefined) spec.orient = value.orient !== false;
-	}
-	return spec;
 }
 
-function _tfModelTransform(object, options, path) {
-	const prefix = path !== undefined && path !== '' ? path + ': ' : '';
-	for (const key of ['position', 'rotation', 'scale']) {
-		let value = options[key];
-		if (value === undefined) continue;
-		if (key === 'scale' && typeof value === 'number') value = [value, value, value];
-		_tfModelVec3(value, prefix + key);
-		object[key].set(value[0], value[1], value[2]);
+function _tfModelTransform(object, options) {
+	if (options.position !== undefined) object.position.fromArray(options.position);
+	if (options.rotation !== undefined) {
+		const [x, y, z] = options.rotation;
+		object.rotation.set(x, y, z);
 	}
+	if (typeof options.scale === 'number') object.scale.setScalar(options.scale);
+	else if (options.scale !== undefined) object.scale.fromArray(options.scale);
 }
 
 // Спецификации параметров типов: единый источник для схемы (createModelSchema)
@@ -13229,11 +13193,11 @@ const TF_MODEL_TYPE_SPECS = {
 		tubularSegments: { num: true, d: 32, min: 1, max: 512, int: true }, radialSegments: { num: true, d: 8, min: 3, max: 64, int: true },
 		closed: { bool: true, d: false }
 	},
-	tree: { height: { num: true, d: 3.6 }, tiers: { num: true, d: 3 }, trunkColor: { color: true }, leafColor: { color: true }, leafTipColor: { color: true } },
-	rock: { radius: { num: true, d: 0.5 }, detail: { num: true, d: 1 }, seed: { num: true, d: 7 }, color: { color: true } },
-	bush: { blobs: { num: true, d: 3 }, radius: { num: true, d: 0.34 }, seed: { num: true, d: 17 }, color: { color: true }, colorLight: { color: true } },
-	grass: { blades: { num: true, d: 7 }, height: { num: true, d: 0.55 }, spread: { num: true, d: 0.16 }, seed: { num: true, d: 3 }, colorBase: { color: true }, colorTip: { color: true } },
-	flower: { petals: { num: true, d: 5 }, headRadius: { num: true, d: 0.05 }, stemHeight: { num: true, d: 0.22 }, seed: { num: true, d: 11 }, stemColor: { color: true }, petalColor: { color: true }, centerColor: { color: true } },
+	tree: { height: { num: true, d: 3.6 }, tiers: { num: true, d: 3, min: 1, max: 64, int: true }, trunkColor: { color: true }, leafColor: { color: true }, leafTipColor: { color: true } },
+	rock: { radius: { num: true, d: 0.5 }, detail: { num: true, d: 1, min: 0, max: 16, int: true }, seed: { num: true, d: 7 }, color: { color: true } },
+	bush: { blobs: { num: true, d: 3, min: 1, max: 64, int: true }, radius: { num: true, d: 0.34 }, seed: { num: true, d: 17 }, color: { color: true }, colorLight: { color: true } },
+	grass: { blades: { num: true, d: 7, min: 1, max: 256, int: true }, height: { num: true, d: 0.55 }, spread: { num: true, d: 0.16 }, seed: { num: true, d: 3 }, colorBase: { color: true }, colorTip: { color: true } },
+	flower: { petals: { num: true, d: 5, min: 4, max: 256, int: true }, headRadius: { num: true, d: 0.05 }, stemHeight: { num: true, d: 0.22 }, seed: { num: true, d: 11 }, stemColor: { color: true }, petalColor: { color: true }, centerColor: { color: true } },
 	sword: {
 		bladeLength: { num: true, d: 1.05 }, bladeWidth: { num: true, d: 0.085 }, bladeThickness: { num: true, d: 0.022 },
 		guardWidth: { num: true, d: 0.34 }, guardHeight: { num: true, d: 0.045 }, guardDepth: { num: true, d: 0.035 },
@@ -13483,23 +13447,19 @@ function _tfModelApplyPreset(recipe) {
 	if (recipe === null || typeof recipe !== 'object' || recipe.preset === undefined) return recipe;
 	const name = recipe.preset;
 	if (typeof name !== 'string' || !Object.hasOwn(TF_MODEL_PRESETS, name)) {
-		throw new Error('createModel: неизвестный preset ' + String(name));
+		throw new Error('preset: неизвестный пресет "' + String(name) + '"');
 	}
-	const merged = structuredClone(TF_MODEL_PRESETS[name]);
-	for (const key of Object.keys(recipe)) {
-		if (key === 'preset') continue;
-		if (key === 'materials' && recipe.materials !== null && typeof recipe.materials === 'object') {
-			if (merged.materials === undefined) merged.materials = {};
-			for (const materialName of Object.keys(recipe.materials)) {
-				const override = recipe.materials[materialName];
-				const base = merged.materials[materialName];
-				merged.materials[materialName] = (override !== null && typeof override === 'object' && override.isMaterial !== true && base !== undefined)
-					? Object.assign({}, base, override)
-					: override;
-			}
-			continue;
+	const base = TF_MODEL_PRESETS[name];
+	const { preset, ...overrides } = recipe;
+	const merged = { ...base, ...overrides };
+	const materials = overrides.materials;
+	if (materials !== undefined && materials !== null && typeof materials === 'object' && !Array.isArray(materials)) {
+		merged.materials = { __proto__: null, ...base.materials };
+		for (const [name, override] of Object.entries(materials)) {
+			const entry = merged.materials[name];
+			merged.materials[name] = override !== null && typeof override === 'object' && !Array.isArray(override) && override.isMaterial !== true && entry !== undefined
+				? { ...entry, ...override } : override;
 		}
-		merged[key] = recipe[key];
 	}
 	return merged;
 }
@@ -13526,26 +13486,12 @@ function getModelPresets() {
 
 /* --- Материалы рецепта: палитра, color-шорткат, автосвойства ----------- */
 
-function _tfModelPalette(source) {
-	const palette = new Map();
-	if (source === undefined || source === null) return palette;
-	if (typeof source !== 'object' || Array.isArray(source)) throw new TypeError('createModel: materials должен быть объектом { имя: параметры }');
-	for (const key of Object.keys(source)) {
-		const entry = source[key];
-		if (entry === null || typeof entry !== 'object') {
-			throw new TypeError('createModel: materials.' + key + ' — объект параметров или THREE.Material');
-		}
-		palette.set(key, entry);
-	}
-	return palette;
-}
-
 function _tfModelNewMaterial(params, tint, auto, ctx) {
-	const material = new MeshStandardMaterial(Object.assign({
-		vertexColors: auto.vertexColors, roughness: 0.75, side: auto.side
-	}, params));
-	if (tint !== undefined) material.color.set(tint);
+	const material = new MeshStandardMaterial({
+		vertexColors: auto.vertexColors, roughness: 0.75, side: auto.side, ...params
+	});
 	ctx.materials.add(material);
+	if (tint !== undefined) material.color.set(tint);
 	if (ctx.fog) installFogPatch(material, ctx.fog);
 	if (ctx.sunShadow === true) installSunShadowPatch(material);
 	return material;
@@ -13555,44 +13501,28 @@ function _tfModelNewMaterial(params, tint, auto, ctx) {
 // Палитра разделяется между деталями; vertexColors/side учитывают геометрию
 // (ключ кэша), поэтому одна палитра корректна и для примитивов, и для
 // процедурных типов с вершинными цветами.
-function _tfModelMaterial(part, inheritedMaterial, auto, ctx, path) {
-	const spec = part.material !== undefined ? part.material : inheritedMaterial;
-	const tint = part.color;
-	if (tint !== undefined && spec !== undefined && spec !== null && spec.isMaterial === true) {
-		throw new TypeError('createModel: ' + path + ': color не применяется к материалу-экземпляру');
-	}
+function _tfModelMaterial(spec, tint, auto, ctx) {
 	if (spec === undefined || spec === null) return _tfModelNewMaterial({}, tint, auto, ctx);
 	if (spec.isMaterial === true) return spec;
-	if (typeof spec === 'string') {
-		if (!ctx.palette.has(spec)) throw new Error('createModel: ' + path + ': в materials нет палитры "' + spec + '"');
-		const entry = ctx.palette.get(spec);
-		if (entry.isMaterial === true) {
-			if (tint !== undefined) throw new TypeError('createModel: ' + path + ': color не применяется к материалу-экземпляру');
-			return entry;
-		}
-		const key = spec + '|' + (auto.vertexColors ? 'vc' : '-') + '|' + auto.side + (tint !== undefined ? '|' + tint : '');
-		const cached = ctx.paletteCache.get(key);
-		if (cached !== undefined) return cached;
-		const material = _tfModelNewMaterial(entry, tint, auto, ctx);
-		ctx.paletteCache.set(key, material);
-		return material;
-	}
-	if (typeof spec === 'object') return _tfModelNewMaterial(spec, tint, auto, ctx);
-	throw new TypeError('createModel: ' + path + ': material — имя палитры, параметры или THREE.Material');
+	if (typeof spec !== 'string') return _tfModelNewMaterial(spec, tint, auto, ctx);
+	const entry = ctx.palette[spec];
+	if (entry.isMaterial === true) return entry;
+	const key = JSON.stringify([spec, auto.vertexColors, auto.side, tint]);
+	const cached = ctx.paletteCache.get(key);
+	if (cached !== undefined) return cached;
+	const material = _tfModelNewMaterial(entry, tint, auto, ctx);
+	ctx.paletteCache.set(key, material);
+	return material;
 }
 
 /* --- Сборка деталей: иерархия, repeat, mirror ---------------------------- */
 
 function _tfModelPartPath(part, index, parentPath) {
 	const base = (parentPath !== undefined && parentPath !== '' ? parentPath + '.' : '') + 'parts[' + index + ']';
-	return part !== null && typeof part === 'object' && part.name !== undefined ? base + '(' + part.name + ')' : base;
+	return typeof part?.name === 'string' ? base + '(' + part.name + ')' : base;
 }
 
 function _tfModelBuildPart(part, path, ctx, inherited, index) {
-	if (part && part.use !== undefined) throw new Error(path + ".use: требуется библиотека components");
-	if (part === null || typeof part !== 'object' || Array.isArray(part)) {
-		throw new TypeError('createModel: ' + path + ' должен быть объектом');
-	}
 	const childDefaults = {
 		material: part.material !== undefined ? part.material : inherited.material,
 		castShadow: part.castShadow !== undefined ? part.castShadow : inherited.castShadow,
@@ -13600,12 +13530,6 @@ function _tfModelBuildPart(part, path, ctx, inherited, index) {
 	};
 	let object;
 	if (part.parts !== undefined) {
-		if (part.type !== undefined || part.geometry !== undefined) {
-			throw new TypeError('createModel: ' + path + ': type/geometry недопустимы вместе с parts');
-		}
-		if (!Array.isArray(part.parts) || part.parts.length === 0) {
-			throw new TypeError('createModel: ' + path + ': parts должен быть непустым массивом');
-		}
 		object = new Group();
 		object.name = part.name !== undefined ? part.name : 'group_' + index;
 		for (let i = 0; i < part.parts.length; i++) {
@@ -13614,7 +13538,6 @@ function _tfModelBuildPart(part, path, ctx, inherited, index) {
 		}
 	} else {
 		const type = part.type === undefined ? 'box' : part.type;
-		if (typeof type !== 'string') throw new TypeError('createModel: ' + path + ': type должен быть строкой');
 		const geometry = _tfModelGeometry(type, part.geometry !== undefined && part.geometry !== null ? part.geometry : {}, path);
 		ctx.geometries.add(geometry);
 		geometry.computeBoundingBox();
@@ -13623,16 +13546,15 @@ function _tfModelBuildPart(part, path, ctx, inherited, index) {
 			vertexColors: geometry.hasAttribute('color'),
 			side: (type === 'grass' || type === 'flower' || type === 'plane') ? DoubleSide : THREE.FrontSide
 		};
-		object = new Mesh(geometry, _tfModelMaterial(part, childDefaults.material, auto, ctx, path));
+		object = new Mesh(geometry, _tfModelMaterial(childDefaults.material, part.color, auto, ctx));
 		object.name = part.name !== undefined ? part.name : type + '_' + index;
 		object.castShadow = childDefaults.castShadow !== false;
 		object.receiveShadow = childDefaults.receiveShadow !== false;
 	}
-	_tfModelTransform(object, part, path);
-	let instances = [object];
-	const repeat = _tfModelRepeat(part.repeat, path);
-	if (repeat !== null) instances = _tfModelExpandRepeat(object, repeat);
-	if (part.mirror !== undefined) instances = _tfModelExpandMirror(instances, _tfModelMirrorAxes(part.mirror, path));
+	_tfModelTransform(object, part);
+	const repeat = _tfModelRepeat(part.repeat);
+	const instances = repeat === null ? [object] : _tfModelExpandRepeat(object, repeat);
+	if (part.mirror !== undefined) return _tfModelExpandMirror(instances, _tfModelMirrorAxes(part.mirror));
 	return instances;
 }
 
@@ -13764,6 +13686,7 @@ function _tfModelSchemaTypes() {
 				if (s.d !== undefined) p.default = s.d;
 			} else if (s.pts !== undefined) {
 				p.type = s.pts === 2 ? 'points[x,y]' : 'points[x,y,z]';
+				p.required = true;
 				p.minCount = s.minCount;
 				p.maxCount = s.maxCount;
 				if (s.nonNegativeX === true) p.nonNegativeX = true;
@@ -13775,6 +13698,10 @@ function _tfModelSchemaTypes() {
 	return types;
 }
 
+const TF_MODEL_MAX_DEPTH = 64;
+const TF_MODEL_MAX_NODES = 10000;
+const TF_MODEL_MAX_TRIANGLES = 500000;
+
 // Раскрытие библиотеки деталей до валидации/сборки. Не мутирует рецепт и runtime-материалы.
 function _tfModelResolveComponents(recipe) {
 	if (!recipe || recipe.components === undefined) return recipe;
@@ -13782,7 +13709,9 @@ function _tfModelResolveComponents(recipe) {
 	if (!library || typeof library !== 'object' || Array.isArray(library)) throw new Error('components: ожидается объект {имя: деталь}');
 	let count = 0;
 	const expand = (part, path, stack = [], depth = 0) => {
-		if (++count > 10000 || depth > 64) throw new Error(path + ': превышен лимит раскрытия компонентов (10000 узлов / 64 уровня)');
+		if (++count > TF_MODEL_MAX_NODES || depth > TF_MODEL_MAX_DEPTH) {
+			throw new Error(path + ': превышен лимит раскрытия компонентов (' + TF_MODEL_MAX_NODES + ' узлов / ' + TF_MODEL_MAX_DEPTH + ' уровня)');
+		}
 		if (!part || typeof part !== 'object' || Array.isArray(part)) throw new Error(path + ': ожидается объект детали');
 		let result = { ...part };
 		if (part.use !== undefined) {
@@ -13792,30 +13721,33 @@ function _tfModelResolveComponents(recipe) {
 			result = { ...expand(library[name], 'components.' + name, [...stack, name], depth + 1), ...part };
 			delete result.use;
 		}
-		if (result.parts !== undefined && Array.isArray(result.parts)) {
-			result.parts = result.parts.map((child, i) => expand(child, path + '.parts[' + i + ']', stack, depth + 1));
-		}
+		if (Array.isArray(part.parts)) result.parts = expandParts(part.parts, path, stack, depth + 1);
 		return result;
+	};
+	const expandParts = (parts, path, stack, depth) => {
+		if (parts.length > TF_MODEL_MAX_NODES - count) throw new Error((path ? path + '.' : '') + 'parts: превышен лимит раскрытия компонентов');
+		return parts.map((child, i) => expand(child, _tfModelPartPath(child, i, path), stack, depth));
 	};
 	// Проверяем также неиспользуемые определения: скрытых циклов в библиотеке нет.
 	const definitions = Object.fromEntries(Object.keys(library).map(name => [name, expand(library[name], 'components.' + name, [name])]));
 	const result = { ...recipe, components: definitions };
-	if (Array.isArray(recipe.parts)) result.parts = recipe.parts.map((part, i) => expand(part, 'parts[' + i + ']'));
+	if (Array.isArray(recipe.parts)) result.parts = expandParts(recipe.parts, '', [], 0);
 	return result;
 }
 
 const TF_MODEL_SCHEMA = _tfDeepFreeze({
 	version: 2,
 	usage: 'createModel(recipe) → THREE.Group. Рекомендуемый цикл агента: getModelPresets()/createModelSchema() → рецепт → validateModelRecipe(recipe) → createModel(recipe).',
+	limits: { depth: TF_MODEL_MAX_DEPTH, nodes: TF_MODEL_MAX_NODES, triangles: TF_MODEL_MAX_TRIANGLES },
 	root: {
 		components: 'object — библиотека именованных деталей; ссылки use, максимум 64 уровня / 10000 раскрытых узлов',
 		name: 'string — имя группы (по умолчанию "tfModel" или имя пресета)',
 		preset: 'string — имя пресета из TF_MODEL_PRESETS; остальные поля переопределяют его, materials сливается по именам',
-		type: 'string — тип одиночной модели (игнорируется при parts)',
+		type: 'string — тип одиночной модели (недопустим вместе с parts)',
 		geometry: 'object — параметры типа (см. types)',
 		materials: 'object — палитра: имя → параметры MeshStandardMaterial или экземпляр THREE.Material',
 		material: 'string (имя палитры) | object (параметры) | THREE.Material — общий материал деталей без собственного',
-		color: 'number|string — быстрый цвет одиночной модели (игнорируется при parts)',
+		color: 'number|string — быстрый цвет одиночной модели (недопустим вместе с parts)',
 		parts: 'array — детали сборки (см. part)',
 		anchor: '"origin"|"base"|"center" — pivot группы до корневой трансформации (по умолчанию "origin")',
 		position: '[x,y,z] — положение корня',
@@ -13878,7 +13810,7 @@ function _tfValidateValue(spec, value, at, errors) {
 		}
 		for (let i = 0; i < value.length; i++) {
 			const p = value[i];
-			if (!Array.isArray(p) || p.length !== spec.pts || !p.every(v => typeof v === 'number' && Number.isFinite(v))) {
+			if (!_tfModelFiniteTuple(p, spec.pts)) {
 				errors.push(at + '[' + i + ']: точка из ' + spec.pts + ' конечных чисел');
 				continue;
 			}
@@ -13898,14 +13830,14 @@ function _tfValidateTransforms(source, path, errors) {
 	for (const field of ['position', 'rotation']) {
 		const value = source[field];
 		if (value === undefined) continue;
-		if (!Array.isArray(value) || value.length !== 3 || !value.every(v => typeof v === 'number' && Number.isFinite(v))) {
+		if (!_tfModelFiniteTuple(value, 3)) {
 			errors.push(at(field) + ': [x, y, z] из конечных чисел');
 		}
 	}
 	const scale = source.scale;
 	if (scale !== undefined) {
 		const ok = (typeof scale === 'number' && Number.isFinite(scale))
-			|| (Array.isArray(scale) && scale.length === 3 && scale.every(v => typeof v === 'number' && Number.isFinite(v)));
+			|| _tfModelFiniteTuple(scale, 3);
 		if (!ok) errors.push(at('scale') + ': число или [x, y, z]');
 	}
 }
@@ -13923,7 +13855,44 @@ function _tfValidateMaterialSpec(spec, at, palette, errors) {
 		if (!Object.hasOwn(palette, spec)) errors.push(at + ': в materials нет палитры "' + spec + '"');
 		return;
 	}
-	if (typeof spec !== 'object') errors.push(at + ': имя палитры, параметры или THREE.Material');
+	if (typeof spec !== 'object' || Array.isArray(spec)) errors.push(at + ': имя палитры, параметры или THREE.Material');
+}
+
+function _tfValidateMaterialColor(spec, palette, at, errors) {
+	const material = typeof spec === 'string' && Object.hasOwn(palette, spec) ? palette[spec] : spec;
+	if (material?.isMaterial === true) errors.push(at + ': color не применяется к материалу-экземпляру');
+}
+
+// Верхняя оценка числа треугольников, в том числе для merge.
+function _tfModelTriangles(type, geometry, spec) {
+	const n = name => geometry[name] ?? spec[name].d;
+	switch (type) {
+		case 'box': return 12 * (n('bevel') > 0 ? 2 * n('bevelSegments') + 1 : 1) ** 2;
+		case 'sphere': return 2 * n('segments') * Math.max(2, Math.floor(n('segments') / 2));
+		case 'cylinder':
+		case 'cone': return 4 * n('segments');
+		case 'torus':
+		case 'tube': return 2 * n('radialSegments') * n('tubularSegments');
+		case 'capsule': return 2 * n('radialSegments') * (2 * n('capSegments') + 1);
+		case 'plane': return 2 * n('widthSegments') * n('heightSegments');
+		case 'lathe': return 2 * n('segments') * (geometry.points.length - 1);
+		case 'extrude': return geometry.points.length * (4 + (n('bevel') > 0 ? 4 * n('bevelSegments') : 0));
+		case 'tree': return 24 + 16 * n('tiers');
+		case 'rock': return 20 * (n('detail') + 1) ** 2;
+		case 'bush': return 80 * n('blobs');
+		case 'grass': return 6 * n('blades');
+		case 'flower': return 10 + 2 * n('petals');
+		case 'sword':
+		case 'fist': return 128;
+	}
+}
+
+function _tfCheckModelTriangles(cost, triangles, copies, path, errors) {
+	if (cost.triangles > TF_MODEL_MAX_TRIANGLES) return;
+	cost.triangles += triangles * copies;
+	if (cost.triangles > TF_MODEL_MAX_TRIANGLES) {
+		errors.push(path + ': превышен бюджет треугольников (' + TF_MODEL_MAX_TRIANGLES + ') с учётом repeat/mirror');
+	}
 }
 
 function _tfValidateTypeGeometry(type, geometry, path, errors) {
@@ -13931,20 +13900,26 @@ function _tfValidateTypeGeometry(type, geometry, path, errors) {
 	const effectiveType = type === undefined ? 'box' : type;
 	if (typeof effectiveType !== 'string' || !Object.hasOwn(TF_MODEL_TYPE_SPECS, effectiveType)) {
 		errors.push(at('type') + ': неизвестный тип "' + String(effectiveType) + '" (доступны: ' + Object.keys(TF_MODEL_TYPE_SPECS).join(', ') + ')');
-		return;
+		return 0;
 	}
-	if (geometry === undefined || geometry === null) return;
-	if (typeof geometry !== 'object' || Array.isArray(geometry)) { errors.push(at('geometry') + ': ожидается объект'); return; }
+	geometry ??= {};
+	if (typeof geometry !== 'object' || Array.isArray(geometry)) { errors.push(at('geometry') + ': ожидается объект'); return 0; }
 	const spec = TF_MODEL_TYPE_SPECS[effectiveType];
+	const previousErrors = errors.length;
 	for (const field of Object.keys(geometry)) {
-		const fieldSpec = spec[field];
-		if (fieldSpec === undefined) { errors.push(at('geometry.' + field) + ': неизвестный параметр типа "' + effectiveType + '"'); continue; }
-		_tfValidateValue(fieldSpec, geometry[field], at('geometry.' + field), errors);
+		if (!Object.hasOwn(spec, field)) { errors.push(at('geometry.' + field) + ': неизвестный параметр типа "' + effectiveType + '"'); continue; }
+		if (geometry[field] !== undefined) _tfValidateValue(spec[field], geometry[field], at('geometry.' + field), errors);
 	}
+	if (Object.hasOwn(spec, 'points') && geometry.points === undefined) errors.push(at('geometry.points') + ': обязательный параметр');
+	if (effectiveType === 'cylinder' && geometry.radiusTop === 0 && geometry.radiusBottom === 0) {
+		errors.push(at('geometry') + ': radiusTop и radiusBottom не могут быть одновременно равны 0');
+	}
+	return errors.length === previousErrors ? _tfModelTriangles(effectiveType, geometry, spec) : 0;
 }
 
 function _tfValidateRepeat(repeat, at, errors) {
-	if (repeat === null || typeof repeat !== 'object' || Array.isArray(repeat)) { errors.push(at + ': ожидается объект'); return; }
+	if (repeat === null || typeof repeat !== 'object' || Array.isArray(repeat)) { errors.push(at + ': ожидается объект'); return 1; }
+	const previousErrors = errors.length;
 	for (const key of Object.keys(repeat)) {
 		if (!TF_MODEL_REPEAT_KEYS.includes(key)) errors.push(at + '.' + key + ': неизвестное поле');
 	}
@@ -13955,11 +13930,11 @@ function _tfValidateRepeat(repeat, at, errors) {
 	for (const field of ['step', 'rotateStep', 'center']) {
 		const value = repeat[field];
 		if (value === undefined) continue;
-		if (!Array.isArray(value) || value.length !== 3 || !value.every(v => typeof v === 'number' && Number.isFinite(v))) {
+		if (!_tfModelFiniteTuple(value, 3)) {
 			errors.push(at + '.' + field + ': [x, y, z] из конечных чисел');
 		}
 	}
-	if (mode === 'line' && repeat.step === undefined) errors.push(at + '.step: обязателен для mode "line"');
+	if (mode === 'line' && Number.isInteger(count) && count > 1 && repeat.step === undefined) errors.push(at + '.step: обязателен для mode "line"');
 	if (mode === 'circle') {
 		if (repeat.axis !== undefined && !['x', 'y', 'z'].includes(repeat.axis)) errors.push(at + '.axis: "x"|"y"|"z"');
 		if (repeat.arc !== undefined && (typeof repeat.arc !== 'number' || !Number.isFinite(repeat.arc) || repeat.arc === 0 || Math.abs(repeat.arc) > Math.PI * 8)) {
@@ -13967,9 +13942,11 @@ function _tfValidateRepeat(repeat, at, errors) {
 		}
 		if (repeat.orient !== undefined && typeof repeat.orient !== 'boolean') errors.push(at + '.orient: ожидается boolean');
 	}
+	return errors.length === previousErrors ? count : 1;
 }
 
-function _tfValidatePart(part, path, palette, errors) {
+function _tfValidatePart(part, path, palette, errors, inheritedMaterial, cost, copies = 1, depth = 1) {
+	if (depth > TF_MODEL_MAX_DEPTH) { errors.push(path + ': превышен лимит глубины (' + TF_MODEL_MAX_DEPTH + ')'); return; }
 	if (part === null || typeof part !== 'object' || Array.isArray(part)) { errors.push(path + ': ожидается объект'); return; }
 	for (const key of Object.keys(part)) {
 		if (!TF_MODEL_PART_KEYS.includes(key)) errors.push(path + ': неизвестное поле "' + key + '"');
@@ -13980,46 +13957,65 @@ function _tfValidatePart(part, path, palette, errors) {
 	_tfValidateShadowFlags(part, path, errors);
 	if (part.color !== undefined) _tfValidateColor(part.color, path + '.color', errors);
 	_tfValidateMaterialSpec(part.material, path + '.material', palette, errors);
+	const material = part.material === undefined ? inheritedMaterial : part.material;
 	if (part.mirror !== undefined) {
-		const axes = Array.isArray(part.mirror) ? part.mirror : [part.mirror];
+		const axes = _tfModelMirrorAxes(part.mirror);
 		if (axes.length === 0 || axes.some(axis => !['x', 'y', 'z'].includes(axis))) {
 			errors.push(path + '.mirror: "x"|"y"|"z" или непустой массив осей');
+		} else copies *= 1 + axes.length;
+	}
+	if (part.repeat !== undefined) copies *= _tfValidateRepeat(part.repeat, path + '.repeat', errors);
+	if (cost) {
+		cost.nodes += copies;
+		if (cost.nodes > TF_MODEL_MAX_NODES) {
+			errors.push(path + ': превышен бюджет узлов (' + TF_MODEL_MAX_NODES + ') с учётом repeat/mirror');
+			return;
 		}
 	}
-	if (part.repeat !== undefined) _tfValidateRepeat(part.repeat, path + '.repeat', errors);
 	if (part.parts !== undefined) {
 		if (part.type !== undefined) errors.push(path + ': type недопустим вместе с parts');
 		if (part.geometry !== undefined) errors.push(path + ': geometry недопустимо вместе с parts');
+		if (part.color !== undefined) errors.push(path + ': color недопустим вместе с parts');
 		if (!Array.isArray(part.parts) || part.parts.length === 0) { errors.push(path + '.parts: непустой массив'); return; }
-		for (let i = 0; i < part.parts.length; i++) {
-			_tfValidatePart(part.parts[i], _tfModelPartPath(part.parts[i], i, path), palette, errors);
-		}
+		_tfValidateParts(part.parts, path, palette, errors, material, cost, copies, depth + 1);
 	} else {
-		_tfValidateTypeGeometry(part.type, part.geometry, path, errors);
+		if (part.color !== undefined) _tfValidateMaterialColor(material, palette, path + '.color', errors);
+		const triangles = _tfValidateTypeGeometry(part.type, part.geometry, path, errors);
+		if (cost) _tfCheckModelTriangles(cost, triangles, copies, path, errors);
+	}
+}
+
+function _tfValidateParts(parts, path, palette, errors, material, cost, copies, depth) {
+	if (parts.length > TF_MODEL_MAX_NODES) {
+		errors.push((path ? path + '.' : '') + 'parts: превышен бюджет узлов (' + TF_MODEL_MAX_NODES + ')');
+		return;
+	}
+	for (let i = 0; i < parts.length && (!cost || cost.nodes <= TF_MODEL_MAX_NODES); i++) {
+		const part = parts[i];
+		_tfValidatePart(part, _tfModelPartPath(part, i, path), palette, errors, material, cost, copies, depth);
 	}
 }
 
 /**
- * Проверить рецепт createModel без создания геометрий. Строже сборщика:
- * ловит неизвестные поля, опечатки в параметрах, битые ссылки на палитру.
- * При recipe.preset валидируется merged-рецепт (пресет + переопределения).
+ * Проверить рецепт createModel без создания геометрий по тем же правилам,
+ * что и при сборке, включая раскрытие пресета/компонентов и бюджет модели.
  * @param {object} recipe Рецепт модели.
- * @returns {{ok: boolean, errors: string[]}} Все найденные ошибки с путями.
+ * @returns {{ok: boolean, errors: string[]}} Результат проверки с путями ошибок.
  */
 function validateModelRecipe(recipe) {
 	const errors = [];
+	_tfPrepareModelRecipe(recipe, errors);
+	return { ok: errors.length === 0, errors };
+}
+
+function _tfPrepareModelRecipe(recipe, errors) {
 	if (recipe === null || typeof recipe !== 'object' || Array.isArray(recipe)) {
-		return { ok: false, errors: ['recipe: ожидается объект'] };
+		errors.push('recipe: ожидается объект');
+		return;
 	}
-	let effective = recipe;
-	if (recipe.preset !== undefined) {
-		if (typeof recipe.preset !== 'string' || !Object.hasOwn(TF_MODEL_PRESETS, recipe.preset)) {
-			return { ok: false, errors: ['preset: неизвестный пресет "' + String(recipe.preset) + '"'] };
-		}
-		effective = _tfModelApplyPreset(recipe);
-	}
-	try { effective = _tfModelResolveComponents(effective); }
-	catch (error) { return { ok: false, errors: [error.message] }; }
+	let effective;
+	try { effective = _tfModelResolveComponents(_tfModelApplyPreset(recipe)); }
+	catch (error) { errors.push(error.message); return; }
 	const palette = (effective.materials !== null && typeof effective.materials === 'object' && !Array.isArray(effective.materials))
 		? effective.materials
 		: {};
@@ -14037,31 +14033,28 @@ function validateModelRecipe(recipe) {
 	_tfValidateShadowFlags(effective, '', errors);
 	_tfValidateMaterialSpec(effective.material, 'material', palette, errors);
 	if (effective.materials !== undefined) {
-		if (effective.materials === null || typeof effective.materials !== 'object' || Array.isArray(effective.materials)) {
-			errors.push('materials: ожидается объект { имя: параметры }');
-		} else {
-			for (const name of Object.keys(effective.materials)) {
-				const entry = effective.materials[name];
-				if (entry === null || typeof entry !== 'object') errors.push('materials.' + name + ': объект параметров или THREE.Material');
+		if (palette !== effective.materials) errors.push('materials: ожидается объект { имя: параметры }');
+		else for (const [name, entry] of Object.entries(palette)) {
+			if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+				errors.push('materials.' + name + ': объект параметров или THREE.Material');
 			}
 		}
 	}
+	const cost = { nodes: 0, triangles: 0 };
 	if (effective.parts !== undefined) {
-		if (effective.type !== undefined) errors.push('type: игнорируется при parts — уберите одно из полей');
-		if (effective.geometry !== undefined) errors.push('geometry: игнорируется при parts — уберите одно из полей');
-		if (effective.color !== undefined) errors.push('color: игнорируется при parts — задайте цвет в деталях');
-		if (!Array.isArray(effective.parts) || effective.parts.length === 0) {
-			errors.push('parts: ожидается непустой массив');
-			return { ok: errors.length === 0, errors };
-		}
-		for (let i = 0; i < effective.parts.length; i++) {
-			_tfValidatePart(effective.parts[i], _tfModelPartPath(effective.parts[i], i, ''), palette, errors);
-		}
+		if (effective.type !== undefined) errors.push('type: недопустим вместе с parts');
+		if (effective.geometry !== undefined) errors.push('geometry: недопустимо вместе с parts');
+		if (effective.color !== undefined) errors.push('color: недопустим вместе с parts');
+		if (!Array.isArray(effective.parts) || effective.parts.length === 0) errors.push('parts: ожидается непустой массив');
+		else _tfValidateParts(effective.parts, '', palette, errors, effective.material, cost, 1, 1);
 	} else {
-		if (effective.color !== undefined) _tfValidateColor(effective.color, 'color', errors);
-		_tfValidateTypeGeometry(effective.type, effective.geometry, '', errors);
+		if (effective.color !== undefined) {
+			_tfValidateColor(effective.color, 'color', errors);
+			_tfValidateMaterialColor(effective.material, palette, 'color', errors);
+		}
+		_tfCheckModelTriangles(cost, _tfValidateTypeGeometry(effective.type, effective.geometry, '', errors), 1, 'geometry', errors);
 	}
-	return { ok: errors.length === 0, errors };
+	return effective;
 }
 
 /**
@@ -14094,11 +14087,9 @@ function validateModelRecipe(recipe) {
  * dispose() освобождает собственные геометрии/материалы; переданные материалы и текстуры остаются у вызывающего.
  */
 function createModel(options = {}) {
-	const recipe = _tfModelResolveComponents(_tfModelApplyPreset(options));
-	if (recipe.components !== undefined) {
-		const check = validateModelRecipe(recipe);
-		if (!check.ok) throw new Error('createModel: ' + check.errors.join('; '));
-	}
+	const errors = [];
+	const recipe = _tfPrepareModelRecipe(options, errors);
+	if (errors.length !== 0) throw new Error('createModel: ' + errors.join('; '));
 	const group = new Group();
 	group.name = recipe.name !== undefined ? recipe.name : 'tfModel';
 	const geometries = new Set(), materials = new Set();
@@ -14114,10 +14105,9 @@ function createModel(options = {}) {
 	};
 	try {
 		const anchor = recipe.anchor === undefined ? 'origin' : recipe.anchor;
-		if (!['origin', 'base', 'center'].includes(anchor)) throw new Error('createModel: неизвестный anchor ' + anchor);
 		const ctx = {
 			geometries, materials,
-			palette: _tfModelPalette(recipe.materials),
+			palette: recipe.materials,
 			paletteCache: new Map(),
 			fog: recipe.fog,
 			sunShadow: recipe.sunShadow
@@ -14127,7 +14117,6 @@ function createModel(options = {}) {
 		const parts = recipe.parts === undefined
 			? [{ type: recipe.type, geometry: recipe.geometry, material: recipe.material, color: recipe.color }]
 			: recipe.parts;
-		if (!Array.isArray(parts) || parts.length === 0) throw new TypeError('createModel: parts должен быть непустым массивом');
 		for (let i = 0; i < parts.length; i++) {
 			const built = _tfModelBuildPart(parts[i], _tfModelPartPath(parts[i], i, ''), ctx, rootDefaults, i);
 			for (const object of built) group.add(object);
@@ -14139,7 +14128,7 @@ function createModel(options = {}) {
 			for (const child of group.children) child.position.sub(offset);
 		}
 		if (recipe.merge === true) _tfModelMergeParts(group, geometries);
-		_tfModelTransform(group, recipe, '');
+		_tfModelTransform(group, recipe);
 		group.updateMatrixWorld(true);
 		return group;
 	} catch (error) {

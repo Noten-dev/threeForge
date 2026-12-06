@@ -107,16 +107,25 @@ test('dispose один раз освобождает собственные ре
 	external.dispose(); texture.dispose();
 });
 
-test('ошибки рецепта освобождают уже созданные ресурсы', () => {
-	let disposed = 0;
-	const original = THREE.BufferGeometry.prototype.dispose;
-	THREE.BufferGeometry.prototype.dispose = function () { disposed++; original.call(this); };
+test('некорректный рецепт отклоняется до создания геометрии, сбой сборки освобождает ресурсы', () => {
+	let created = 0, disposed = 0;
+	const computeBounds = THREE.BufferGeometry.prototype.computeBoundingBox;
+	const dispose = THREE.BufferGeometry.prototype.dispose;
+	THREE.BufferGeometry.prototype.computeBoundingBox = function () { created++; computeBounds.call(this); };
+	THREE.BufferGeometry.prototype.dispose = function () { disposed++; dispose.call(this); };
 	try {
 		assert.throws(() => createModel({ parts: [{}, { type: 'unknown' }] }), /type/);
-		assert.equal(disposed, 1);
 		assert.throws(() => createModel({ position: [NaN, 0, 0] }), /position/);
+		assert.equal(created, 0);
+		assert.throws(() => createModel({ parts: [{}, { material: {
+			get roughness() { throw new Error('material construction failed'); }
+		} }] }), /material construction failed/);
+		assert.equal(created, 2);
 		assert.equal(disposed, 2);
-	} finally { THREE.BufferGeometry.prototype.dispose = original; }
+	} finally {
+		THREE.BufferGeometry.prototype.computeBoundingBox = computeBounds;
+		THREE.BufferGeometry.prototype.dispose = dispose;
+	}
 	assert.throws(() => createModel({ parts: [] }), /parts/);
 	assert.throws(() => createModel({ anchor: 'unknown' }), /anchor/);
 	assert.throws(() => createModel({ geometry: { bevel: NaN } }), /bevel/);
@@ -153,8 +162,8 @@ test('вложенные parts: иерархия, имена, мировые т�
 	assert.equal(leaf.castShadow, true, 'деталь переопределила каскад');
 	assert.equal(model.children.length, 1);
 	model.dispose();
-	assert.throws(() => createModel({ parts: [{ name: 'g', type: 'box', parts: [{}] }] }), /type\/geometry/);
-	assert.throws(() => createModel({ parts: [{ parts: [] }] }), /непустым/);
+	assert.throws(() => createModel({ parts: [{ name: 'g', type: 'box', parts: [{}] }] }), /parts\[0\]\(g\).*type недопустим/);
+	assert.throws(() => createModel({ parts: [{ parts: [] }] }), /parts\[0\]\.parts.*непустой/);
 });
 
 test('mirror: точное отражение позиции/euler/масштаба, общие ресурсы, имена осей', () => {
@@ -423,15 +432,9 @@ test('ревизия: дефолты типов совпадают со схем
 	lathe.dispose();
 	assert.equal(createModelSchema().types.lathe.params.segments.default, 20);
 	assert.throws(() => createModel({ type: 'lathe', geometry: { points: [[0, 0], [1, 1]], segments: 999 } }), /segments/);
-
-	// Сборщик терпит чужие поля геометрии процедурных типов, валидатор — нет.
-	const ignored = createModel({ type: 'extrude', geometry: { points: [[0, 0], [1, 0], [0.5, 1]], segments: 8 } });
-	assert.ok(ignored.children[0].geometry.attributes.position.count > 0);
-	ignored.dispose();
-	const strict = validateModelRecipe({ type: 'extrude', geometry: { points: [[0, 0], [1, 0], [0.5, 1]], segments: 8 } });
-	assert.equal(strict.ok, false);
-	assert.ok(strict.errors.join('\n').includes('geometry.segments'));
-
+	const wrongGeometry = { type: 'extrude', geometry: { points: [[0, 0], [1, 0], [0.5, 1]], segments: 8 } };
+	assert.match(validateModelRecipe(wrongGeometry).errors.join(), /geometry\.segments/);
+	assert.throws(() => createModel(wrongGeometry), /geometry\.segments/);
 	// Дубли осей mirror не создают одинаковых копий.
 	const dup = createModel({ parts: [{ name: 'p', mirror: ['x', 'x'] }] });
 	assert.equal(dup.children.length, 2);
@@ -483,4 +486,62 @@ test('components: внешние материалы сохраняют иден�
 	assert.equal(model.children[0].material, material);
 	assert.equal(model.children[1].material, material);
 	model.dispose(); assert.equal(disposed, 0); material.dispose();
+});
+
+test('валидация и сборка одинаково отклоняют пропуски и несовместимые параметры', () => {
+	const external = new THREE.MeshStandardMaterial();
+	try {
+		for (const [recipe, error] of [
+			...['lathe', 'extrude', 'tube'].map(type => [{ type }, /geometry\.points/]),
+			[{ type: 'cylinder', geometry: { radiusTop: 0, radiusBottom: 0 } }, /geometry.*radiusTop.*radiusBottom/],
+			[{ position: [0, , 0] }, /position/],
+			[{ type: 'tube', geometry: { points: [[0, , 0], [1, 0, 0]] } }, /points\[0\]/],
+			[{ material: external, color: 0xff0000 }, /^color:/],
+			[{ material: external, parts: [{ parts: [{ color: 0xff0000 }] }] }, /parts\[0\]\.parts\[0\]\.color/],
+			[{ materials: { metal: external }, material: 'metal', components: { panel: {} },
+				parts: [{ use: 'panel', color: 0xff0000 }] }, /parts\[0\]\.color/],
+			[{ preset: 'house', materials: [] }, /materials/]
+		]) {
+			const check = validateModelRecipe(recipe);
+			assert.equal(check.ok, false);
+			assert.ok(check.errors.some(message => error.test(message)), check.errors.join('; '));
+			assert.throws(() => createModel(recipe), { message: 'createModel: ' + check.errors.join('; ') });
+		}
+		const model = createModel({ material: external, parts: [{ material: null, color: 0xff0000, repeat: { count: 1 } }] });
+		try {
+			assert.equal(model.children.length, 1);
+			assert.equal(model.children[0].material.color.getHex(), 0xff0000);
+		} finally { model.dispose(); }
+	} finally { external.dispose(); }
+});
+
+test('бюджет модели учитывает суммарные узлы, вложенные копии и треугольники до merge', () => {
+	const repeat = count => ({ count, step: [1, 0, 0] });
+	const plane = { type: 'plane', geometry: { widthSegments: 50, heightSegments: 5 } };
+	const nested = count => ({ merge: true, components: { plane },
+		parts: [{ repeat: repeat(count), mirror: 'x', parts: [{ use: 'plane', repeat: repeat(5) }] }] });
+	assert.equal(validateModelRecipe(nested(100)).ok, true); // 500 × 5 × 2 × 100 = 500000
+	const groups = count => Array.from({ length: 5 }, () => ({ repeat: repeat(count), parts: [{}] }));
+	assert.equal(validateModelRecipe({ parts: groups(1000) }).ok, true); // 10000 узлов включая группы
+	const nestedNode = { repeat: repeat(1024), parts: [{}] };
+	const deep = levels => {
+		let part = {};
+		for (let i = 1; i < levels; i++) part = { parts: [part] };
+		return { parts: [part] };
+	};
+	assert.equal(validateModelRecipe(deep(64)).ok, true);
+	for (const [recipe, error] of [
+		[nested(101), /бюджет треугольников/],
+		[{ parts: groups(1001) }, /бюджет узлов/],
+		[{ parts: [{ repeat: repeat(1024), parts: [nestedNode] }] }, /бюджет узлов/],
+		[deep(65), /лимит глубины/],
+		[{ type: 'tree', geometry: { tiers: 65 } }, /geometry\.tiers/],
+		[{ type: 'rock', geometry: { detail: 17 } }, /geometry\.detail/],
+		[{ type: 'bush', geometry: { blobs: 65 } }, /geometry\.blobs/],
+		[{ type: 'grass', geometry: { blades: 257 } }, /geometry\.blades/],
+		[{ type: 'flower', geometry: { petals: 257 } }, /geometry\.petals/]
+	]) {
+		assert.match(validateModelRecipe(recipe).errors.join('; '), error);
+		assert.throws(() => createModel(recipe), error);
+	}
 });
