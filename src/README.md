@@ -72,6 +72,8 @@ required status checks правила защиты `main` на GitHub. При с
 - Витрина моделей и пресетов без террейна: `examples/models-gallery.html`
   (`?shot=1` — статичный кадр для headless-скриншотов); рецепты и цикл агента —
   в [MODELS.md](MODELS.md).
+- [Первый снег](../examples/winter-walk.html) — интерактивная зимняя прогулка
+  по процедурному лесу. После `npm run serve` откройте `/examples/winter-walk.html`.
 - Smoke без браузера/WebGL: `npm run showcase` — acorn-синтаксис entry+навигатор+зон, Node-import
   зон (`meta`/`build`), запрет `terrain.heightAt` и `setSunCascadeCount`.
 - Emissive-патч зоны `lighting` исправлен: объявления находятся вне `main()`,
