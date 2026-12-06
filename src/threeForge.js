@@ -14776,13 +14776,122 @@ function _tfPrepareGLTF(gltf, clone, ownsBitmaps) {
 	};
 }
 
+function _tfCreateGLTFAnimator(scene, clips, states, onDispose) {
+	const byName = new Map(), configs = new Map(), usedClips = new Set();
+	for (const clip of clips) byName.set(clip.name, byName.has(clip.name) ? null : clip);
+	for (const [name, { clip, loop = 'repeat', speed = 1 }] of Object.entries(states)) {
+		const source = typeof clip === 'string' ? byName.get(clip) : Number.isInteger(clip) ? clips[clip] : undefined;
+		if (!source) throw new RangeError(`glTF animator: неизвестный или неоднозначный клип для ${name}: ${clip}`);
+		if (loop !== 'once' && loop !== 'repeat') throw new RangeError(`glTF animator: неизвестный режим цикла для ${name}: ${loop}`);
+		if (!Number.isFinite(speed) || speed <= 0) throw new RangeError(`glTF animator: скорость ${name} должна быть положительной`);
+		// Mixer caches actions by clip UUID. Aliases need separate actions, not duplicated keyframes.
+		const actionClip = usedClips.has(source)
+			? new THREE.AnimationClip(source.name, source.duration, source.tracks, source.blendMode)
+			: source;
+		usedClips.add(source);
+		configs.set(name, { clip: actionClip, loop, speed, action: null });
+	}
+	const mixer = new THREE.AnimationMixer(scene);
+	const active = new Map(); // Action → its starting weight in the current fade.
+	let state = null, target = null, elapsed = 0, duration = 0, disposed = false;
+
+	function stop() {
+		mixer.stopAllAction();
+		active.clear();
+		state = target = null;
+		duration = 0;
+	}
+
+	return {
+		get state() { return state; },
+		play(name, { fade = 0, restart = false } = {}) {
+			if (disposed) throw new Error('glTF animator: контроллер уже освобождён');
+			const config = configs.get(name);
+			if (!config) throw new RangeError(`glTF animator: неизвестное состояние ${name}`);
+			if (!Number.isFinite(fade) || fade < 0) throw new RangeError('glTF animator: длительность перехода должна быть неотрицательной');
+			if (state === name && !restart) return;
+
+			if (config.action === null) {
+				const once = config.loop === 'once';
+				config.action = mixer.clipAction(config.clip)
+					.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity)
+					.setEffectiveTimeScale(config.speed);
+				config.action.clampWhenFinished = once;
+			}
+			const next = config.action;
+			const wasActive = active.has(next);
+			duration = active.size > 0 ? fade : 0;
+			elapsed = 0;
+			for (const action of active.keys()) {
+				if (duration > 0) active.set(action, action.getEffectiveWeight());
+				else if (action !== next) {
+					action.stop();
+					active.delete(action);
+				}
+			}
+			if (!wasActive || restart) next.reset();
+			if (!wasActive) active.set(next, 0);
+			next.setEffectiveWeight(duration > 0 ? active.get(next) : 1).play();
+			state = name;
+			target = next;
+			mixer.update(0);
+		},
+		update(dt) {
+			if (target === null) return;
+			if (!Number.isFinite(dt) || dt < 0) throw new RangeError('glTF animator: dt должен быть неотрицательным');
+			if (duration > 0) {
+				elapsed += dt;
+				const t = Math.min(elapsed / duration, 1);
+				for (const [action, weight] of active) {
+					if (action === target) action.setEffectiveWeight(weight + (1 - weight) * t);
+					else if (t < 1) action.setEffectiveWeight(weight * (1 - t));
+					else {
+						action.stop();
+						active.delete(action);
+					}
+				}
+				if (t === 1) duration = 0;
+			}
+			mixer.update(dt);
+		},
+		stop,
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			stop();
+			mixer.uncacheRoot(scene);
+			configs.clear();
+			onDispose();
+		}
+	};
+}
+
+/**
+ * @typedef {object} GLTFAnimationState
+ * @property {string|number} clip Имя или индекс в instance.animations.
+ * @property {'repeat'|'once'} [loop='repeat'] Цикл или удержание последнего кадра.
+ * @property {number} [speed=1] Множитель скорости.
+ */
+
+/**
+ * @typedef {object} GLTFAnimator
+ * @property {string|null} state Выбранное состояние; null до play или после stop.
+ * @property {(name: string, options?: {fade?: number, restart?: boolean}) => void} play
+ * @property {(dt: number) => void} update Дельта в секундах.
+ * @property {() => void} stop
+ * @property {() => void} dispose
+ */
+
+/** @typedef {{scene: THREE.Object3D, animations: readonly THREE.AnimationClip[], createAnimator: (states: Record<string, GLTFAnimationState>) => GLTFAnimator, dispose: () => void}} GLTFInstance */
+
+/** @typedef {{instantiate: (sceneIndex?: number) => GLTFInstance, dispose: () => void}} GLTFAsset */
+
 /**
  * Кэш glTF 2.0 / GLB. Addons three загружаются только при первом load.
  * @param {object} [options]
  * @param {string|URL} [options.baseURL] База относительных URL; по умолчанию document.baseURI.
  * @param {Function} [options.configureLoader] Настройка GLTFLoader (в том числе асинхронная) перед первой загрузкой.
- * @returns {{load: Function}} load(url) → Promise<{instantiate(sceneIndex?), dispose()}>.
- * Экземпляр: {scene, animations, dispose()}. Обе ссылки освобождаются независимо.
+ * @returns {{load: (url: string|URL) => Promise<GLTFAsset>}}
  */
 function createGLTFCache({ baseURL, configureLoader } = {}) {
 	const entries = new Map();
@@ -14841,11 +14950,19 @@ function createGLTFCache({ baseURL, configureLoader } = {}) {
 					scene.traverse(node => _tfGLTFLocalResources(node, resources));
 					entry.refs++;
 					let released = false;
+					let animator = null;
 					return {
 						scene, animations: asset.clips[index],
+						createAnimator(states) {
+							if (released) throw new Error('createGLTFCache: экземпляр уже освобождён');
+							if (animator !== null) throw new Error('createGLTFCache: у экземпляра уже есть контроллер анимации');
+							animator = _tfCreateGLTFAnimator(scene, asset.clips[index], states, () => { animator = null; });
+							return animator;
+						},
 						dispose() {
 							if (released) return;
 							released = true;
+							animator?.dispose();
 							scene.removeFromParent();
 							scene.clear();
 							for (const resource of resources) resource.dispose();

@@ -31,6 +31,9 @@ jobs:
           - name: Lighting WebGL
             script: test:lighting
             chromium: true
+          - name: glTF WebGL
+            script: test:gltf:webgl
+            chromium: true
     steps:
       - uses: actions/checkout@v6
         with:

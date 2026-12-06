@@ -460,14 +460,26 @@ try {
   asset.dispose(); // экземпляр сохраняет собственную ссылку
 }
 scene.add(robot.scene);
-// Позднее: остановите свой AnimationMixer, если он создан, и вызовите
-robot.dispose();
+const animator = robot.createAnimator({
+  idle: { clip: 'Idle' },
+  walk: { clip: 'Walk' },
+  wave: { clip: 'Wave', loop: 'once' },
+});
+animator.play('idle');
+engine.addSystem(animator); // либо вызывайте animator.update(dt) сами, в секундах
+// При смене игрового состояния:
+animator.play('walk', { fade: 0.25 });
+// Позднее:
+engine.removeSystem(animator);
+robot.dispose(); // освобождает и animator
 ```
 
 Для другого положения вызовите `instantiate()` снова до `asset.dispose()` или
 возьмите новую ссылку через `cache.load()`; пока жив первый экземпляр, повторной
 загрузки не будет. Геометрии, материалы, текстуры и клипы общие. Для изменения
 материала одной копии назначьте ей свой `material.clone()` и освободите его
-самостоятельно. Для независимого проигрывания создайте по `THREE.AnimationMixer`
-на экземпляр и передайте клип из `robot.animations` в `mixer.clipAction(clip)`.
+самостоятельно. Чтобы модель отбрасывала тень, включите `castShadow` у нужных
+мешей. Если модель исчезает на границе кадра или области тени из-за статических
+границ меша, задайте границы с запасом на анимацию или отключите для него
+`frustumCulled`.
 [Полный контракт →](API.md#creategltfcacheoptions)

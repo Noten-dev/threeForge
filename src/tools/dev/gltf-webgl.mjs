@@ -9,7 +9,7 @@ function fixture() {
 		scenes: [{ name: 'alternate', nodes: [0] }, { name: 'default', nodes: [0, 3] }],
 		nodes: [{ name: 'Rig', children: [1, 2] }, { name: 'Surface', mesh: 0, skin: 0 }, {}, { name: 'Marker' }],
 		skins: [{ joints: [2] }], meshes: [], animations: [], buffers: [], bufferViews: [], accessors: [],
-		materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, extensions: { KHR_materials_unlit: {} } }],
+		materials: [{ doubleSided: true, pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, extensions: { KHR_materials_unlit: {} } }],
 		extensionsUsed: ['KHR_materials_unlit'], textures: [{ source: 0 }]
 	};
 	const parts = [];
@@ -43,6 +43,10 @@ function fixture() {
 		{ sampler: 1, target: { node: 1, path: 'weights' } },
 		{ sampler: 0, target: { node: 3, path: 'translation' } }
 	] });
+	const reverse = accessor(f([0, 0, 0, -0.75, 0, 0]), 'VEC3', 2);
+	json.animations.push({ name: 'reverse', samplers: [
+		{ input: time, output: reverse }, { input: time, output: influence }
+	], channels: json.animations[0].channels.slice(0, 2) });
 	const bin = Buffer.concat(parts);
 	return { json, bin };
 }
@@ -114,7 +118,7 @@ try {
 	glb = makeGLB(json, bin, png);
 	const result = await page.evaluate(async () => {
 		const THREE = await import('three');
-		const { createGLTFCache } = await import('/src/threeForge.js');
+		const { createGLTFCache, installSunShadowPatch, SunLight } = await import('/src/threeForge.js');
 		const cache = createGLTFCache({ baseURL: new URL('/gltf-fixture/', location.href) });
 		const [a, b] = await Promise.all([cache.load('./model.gltf#first'), cache.load('/gltf-fixture/model.gltf#second')]);
 		let invalidIndex;
@@ -151,19 +155,95 @@ try {
 		}
 		const before = await render();
 		leftMesh.skeleton.boneTexture.addEventListener('dispose', () => stats.boneTexture++);
-		const mixer = new THREE.AnimationMixer(left.scene);
-		mixer.clipAction(left.animations[0]).play();
-		mixer.update(0.5);
-		const animated = [leftMesh.skeleton.bones[0].position.x, rightMesh.skeleton.bones[0].position.x,
-			leftMesh.morphTargetInfluences[0], rightMesh.morphTargetInfluences[0]];
+		const errorsFromAPI = [];
+		function reject(fn) {
+			try { fn(); errorsFromAPI.push(null); } catch (e) { errorsFromAPI.push(e.name); }
+		}
+		const states = { move: { clip: 'move' }, back: { clip: 1 }, once: { clip: 'move', loop: 'once', speed: 2 } };
+		reject(() => left.createAnimator({ missing: { clip: 'missing' } }));
+		const animator = left.createAnimator(states);
+		reject(() => left.createAnimator(states));
+		reject(() => animator.play('missing'));
+		const pose = () => [leftMesh.skeleton.bones[0].position.x, leftMesh.morphTargetInfluences[0]];
+		animator.play('move');
+		animator.update(0.5);
+		const independent = [rightMesh.skeleton.bones[0].position.x, rightMesh.morphTargetInfluences[0]];
+		const animated = pose();
 		const after = await render();
 		const scenes = [left.scene.name, right.scene.name, left.animations[0].tracks.length, right.animations[0].tracks.length];
-		mixer.stopAllAction();
-		mixer.uncacheRoot(left.scene);
+		animator.play('back', { fade: 0.25 });
+		const blendStart = pose();
+		animator.update(0.125);
+		const blended = pose();
+		animator.play('move', { fade: 0.25 });
+		const interrupted = pose();
+		animator.update(0.125);
+		const resumed = pose();
+		animator.update(0.125);
+		const settled = pose();
+		animator.play('move');
+		animator.update(0.25);
+		const wrapped = pose();
+		animator.play('once');
+		animator.update(0.25);
+		const spedUp = pose();
+		animator.update(1);
+		animator.play('once');
+		const held = pose();
+		animator.play('once', { restart: true });
+		const restarted = pose();
+		animator.play('move', { fade: 0.5 });
+		animator.update(0.25);
+		const aliasBlend = pose();
+		animator.stop();
+		const stopped = [animator.state, ...pose()];
+
+		// Isolate the shadow pass: the caster writes no color or depth in the camera pass.
+		const sun = new SunLight(0xffffff, 2, { cascades: 2 });
+		sun.position.set(0, 0, 100);
+		sun.castShadow = true;
+		sun.shadow.mapSize.set(512, 512);
+		sun.shadow.camera.far = 10;
+		sun.shadow.bias = -0.0004;
+		const receiverMaterial = installSunShadowPatch(new THREE.MeshStandardMaterial({ roughness: 1 }));
+		const receiver = new THREE.Mesh(new THREE.PlaneGeometry(4, 2), receiverMaterial);
+		receiver.position.z = -1;
+		receiver.receiveShadow = true;
+		const ambient = new THREE.AmbientLight(0xffffff, 0.12);
+		world.add(receiver, sun, ambient);
+		leftMesh.castShadow = true;
+		leftMesh.material.colorWrite = leftMesh.material.depthWrite = false;
+		renderer.shadowMap.enabled = true;
+		renderer.shadowMap.type = THREE.PCFShadowMap;
+		camera.updateMatrixWorld();
+		async function shadowSamples() {
+			renderer.render(world, camera);
+			await renderer.readRenderTargetPixelsAsync(target, 0, 0, 128, 64, pixels);
+			return [[-1.24, -0.35], [-0.42, -0.35], [-0.625, 0.48]].map(([x, y]) => {
+				const ndc = new THREE.Vector3(x, y, -1).project(camera);
+				const i = 4 * (Math.floor((ndc.y + 1) * 32) * 128 + Math.floor((ndc.x + 1) * 64));
+				return pixels[i];
+			});
+		}
+		const shadowBefore = await shadowSamples();
+		animator.play('move');
+		animator.update(0.5);
+		const shadowAfter = await shadowSamples();
+		world.remove(receiver, sun, ambient);
+		receiver.geometry.dispose(); receiverMaterial.dispose(); sun.dispose();
+		leftMesh.material.colorWrite = leftMesh.material.depthWrite = true;
+		animator.dispose(); animator.dispose();
+		const replacement = left.createAnimator(states);
+		replacement.play('move');
+		replacement.update(0.5);
 		a.dispose(); a.dispose(); b.dispose();
 		let closedLease = false;
 		try { a.instantiate(); } catch { closedLease = true; }
 		left.dispose(); left.dispose();
+		replacement.update(1);
+		const disposedAnimation = [replacement.state, ...pose()];
+		reject(() => replacement.play('move'));
+		reject(() => left.createAnimator(states));
 		const intermediate = { ...stats, imageWidth: bitmap.width, children: world.children.length };
 		const retained = await cache.load('model.gltf');
 		const third = retained.instantiate();
@@ -182,15 +262,35 @@ try {
 		binary.dispose(); recovered.dispose();
 		const glError = renderer.getContext().getError();
 		target.dispose(); renderer.dispose();
-		return { shared, invalidIndex, animated, scenes, before, after, intermediate, final, closedLease, retainedGeometry, newGeometry, retryRejected, embedded, glError };
+		return { shared, invalidIndex, animated, independent, scenes, before, after, intermediate, final, closedLease, retainedGeometry, newGeometry, retryRejected, embedded, glError,
+			errorsFromAPI, blendStart, blended, interrupted, resumed, settled, wrapped, spedUp, held, restarted, aliasBlend, stopped, disposedAnimation, shadowBefore, shadowAfter };
 	});
 	assert.deepEqual(errors, []);
 	assert.deepEqual(result.shared, [true, true]);
 	assert.equal(result.invalidIndex, 'RangeError');
 	assert.deepEqual(result.scenes, ['alternate', 'default', 2, 3]);
-	assert.deepEqual(result.animated, [0.375, 0, 0.5, 0]);
+	assert.deepEqual(result.independent, [0, 0]);
+	assert.deepEqual(result.animated, [0.375, 0.5]);
+	assert.deepEqual(result.blendStart, result.animated);
+	assert.deepEqual(result.blended, [0.1875, 0.375]);
+	assert.deepEqual(result.interrupted, result.blended);
+	assert.deepEqual(result.resumed, [0.375, 0.625]);
+	assert.deepEqual(result.settled, [0.65625, 0.875]);
+	assert.deepEqual(result.wrapped, [0.09375, 0.125]);
+	assert.deepEqual(result.spedUp, [0.375, 0.5]);
+	assert.deepEqual(result.held, [0.75, 1]);
+	assert.deepEqual(result.restarted, [0, 0]);
+	assert.deepEqual(result.aliasBlend, [0.28125, 0.375]);
+	assert.deepEqual(result.stopped, [null, 0, 0]);
+	assert.deepEqual(result.disposedAnimation, result.stopped);
+	assert.deepEqual(result.errorsFromAPI, ['RangeError', 'Error', 'RangeError', 'Error', 'Error']);
+	const [oldShadow, boneLit, morphLit] = result.shadowBefore;
+	const [oldLit, boneShadow, morphShadow] = result.shadowAfter;
+	assert.ok(oldLit - oldShadow > 45 && boneLit - boneShadow > 45 && morphLit - morphShadow > 45,
+		JSON.stringify({ shadowBefore: result.shadowBefore, shadowAfter: result.shadowAfter }));
 	assert.ok(result.before.halves.every(count => count > 100), JSON.stringify(result));
 	assert.equal(result.after.sums[1], result.before.sums[1]);
+	assert.ok(result.after.halves[0] > result.before.halves[0] * 1.15, JSON.stringify(result));
 	assert.ok(result.after.sums[0] / result.after.halves[0] > result.before.sums[0] / result.before.halves[0] + 8, JSON.stringify(result));
 	assert.deepEqual(result.intermediate, { geometry: 0, material: 0, texture: 0, boneTexture: 1, imageWidth: 2, children: 1 });
 	assert.deepEqual(result.final, { geometry: 1, material: 1, texture: 1, boneTexture: 1, imageWidth: 0, children: 0 });
@@ -200,7 +300,7 @@ try {
 	assert.deepEqual(Object.fromEntries(requests), {
 		'/gltf-fixture/model.gltf': 2, '/gltf-fixture/mesh.bin': 2, '/gltf-fixture/albedo.png': 2, '/gltf-fixture/retry.glb': 2
 	});
-	console.log('glTF WebGL OK: external + GLB, dedup/retry, independent skin/morph, render, last-reference disposal');
+	console.log('glTF WebGL OK: import/retry, clip transitions and disposal, independent skin/morph in color and cascade shadows');
 } finally {
 	await browser?.close();
 	await new Promise(resolve => server.close(resolve));

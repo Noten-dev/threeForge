@@ -146,6 +146,8 @@ scene.add(model);
 рецепты, mirror/repeat и владение материалами — [MODELS.md](MODELS.md).
 Для готовых glTF/GLB используйте `TF.createGLTFCache()`:
 `await cache.load(url)` → `asset.instantiate()` → `scene.add(instance.scene)`.
+Для анимации: `instance.createAnimator({ walk: { clip: 'Walk' } })` →
+`animator.play('walk')` → `animator.update(dt)` перед рендером (`dt` в секундах).
 Ссылку `asset` и каждый экземпляр освобождайте отдельно. См. [контракт импорта](API.md#creategltfcacheoptions).
 
 ### Правка террейна
