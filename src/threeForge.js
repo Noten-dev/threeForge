@@ -13615,51 +13615,141 @@ function _tfModelExpandMirror(instances, axes) {
 
 /* --- merge: статическое объединение деталей по материалам ---------------- */
 
-function _tfModelFlipWinding(geometry) {
-	for (const key of Object.keys(geometry.attributes)) {
-		const attr = geometry.attributes[key];
-		const size = attr.itemSize, array = attr.array;
-		for (let i = 0; i < attr.count; i += 3) {
-			const a = (i + 1) * size, b = (i + 2) * size;
-			for (let c = 0; c < size; c++) {
-				const t = array[a + c]; array[a + c] = array[b + c]; array[b + c] = t;
+// Одни итоговые буферы на пакет, без временных копий исходных геометрий.
+function _tfModelBakeBatch(meshes) {
+	let vertices = 0, elements = 0, indexed = false;
+	for (const { geometry } of meshes) {
+		const count = geometry.attributes.position.count;
+		vertices += count;
+		elements += geometry.index?.count ?? count;
+		indexed ||= geometry.index !== null;
+	}
+	const merged = new BufferGeometry();
+	const names = Object.keys(meshes[0].geometry.attributes);
+	for (const name of names) {
+		const { array, itemSize, normalized, gpuType } = meshes[0].geometry.attributes[name];
+		const attribute = new BufferAttribute(new array.constructor(vertices * itemSize), itemSize, normalized);
+		attribute.gpuType = gpuType;
+		merged.setAttribute(name, attribute);
+	}
+	// 65535 зарезервирован в Uint16 для primitive restart.
+	const indices = indexed ? new (vertices > 65535 ? Uint32Array : Uint16Array)(elements) : null;
+	if (indices !== null) merged.setIndex(new BufferAttribute(indices, 1));
+	const { position, normal, tangent } = merged.attributes;
+	const v = new Vector3(), normalMatrix = new THREE.Matrix3();
+	let base = 0, offset = 0;
+	for (const { geometry, matrixWorld } of meshes) {
+		const count = geometry.attributes.position.count;
+		const end = base + count;
+		const mirrored = matrixWorld.determinant() < 0;
+		for (const name of names) {
+			const src = geometry.attributes[name];
+			const array = merged.attributes[name].array;
+			const size = src.itemSize;
+			array.set(src.array, base * size);
+			if (indices === null && mirrored) {
+				for (let i = (base + 1) * size; i < end * size; i += 3 * size) {
+					for (let k = i; k < i + size; k++) {
+						const t = array[k];
+						array[k] = array[k + size];
+						array[k + size] = t;
+					}
+				}
 			}
 		}
-		attr.needsUpdate = true;
+		normalMatrix.getNormalMatrix(matrixWorld);
+		for (let i = base; i < end; i++) {
+			v.fromBufferAttribute(position, i).applyMatrix4(matrixWorld);
+			position.setXYZ(i, v.x, v.y, v.z);
+			if (normal !== undefined) {
+				v.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
+				normal.setXYZ(i, v.x, v.y, v.z);
+			}
+			if (tangent !== undefined) {
+				v.fromBufferAttribute(tangent, i).transformDirection(matrixWorld);
+				tangent.setXYZ(i, v.x, v.y, v.z);
+			}
+		}
+		if (indices !== null) {
+			const source = geometry.index?.array;
+			const count = source?.length ?? end - base;
+			for (let i = 0; i < count; i += 3) {
+				const a = base + (source?.[i] ?? i);
+				const b = base + (source?.[i + 1] ?? i + 1);
+				const c = base + (source?.[i + 2] ?? i + 2);
+				indices[offset++] = a;
+				indices[offset++] = mirrored ? c : b;
+				indices[offset++] = mirrored ? b : c;
+			}
+		}
+		base = end;
 	}
+	return merged;
+}
+
+function _tfModelGeometryLayout(geometry) {
+	return JSON.stringify(Object.keys(geometry.attributes).sort().map(name => {
+		const { array, itemSize, normalized, gpuType } = geometry.attributes[name];
+		return [name, array.constructor.name, itemSize, normalized, gpuType];
+	}));
 }
 
 // Вызывается до корневой трансформации: matrixWorld детей = пространство группы.
 function _tfModelMergeParts(group, geometries) {
-	group.updateMatrixWorld(true);
-	const meshes = [];
-	group.traverse(object => { if (object.isMesh === true) meshes.push(object); });
-	if (meshes.length < 2) return;
-	const buckets = new Map();
-	for (const mesh of meshes) {
-		const key = mesh.material.uuid + (mesh.castShadow ? '|c' : '|') + (mesh.receiveShadow ? '|r' : '|');
-		let bucket = buckets.get(key);
-		if (bucket === undefined) {
-			bucket = { material: mesh.material, castShadow: mesh.castShadow, receiveShadow: mesh.receiveShadow, name: mesh.name, parts: [] };
-			buckets.set(key, bucket);
+	const byMaterial = new Map(), layouts = new Map();
+	const retained = new Set();
+	group.traverse(mesh => {
+		if (mesh.isMesh !== true) return;
+		const { material, geometry } = mesh;
+		// Такие меши сортируются относительно друг друга и окружающей сцены.
+		if (material.transparent || material.transmission > 0) {
+			retained.add(geometry);
+			return;
 		}
-		const baked = mesh.geometry.index !== null ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-		baked.applyMatrix4(mesh.matrixWorld);
-		if (mesh.matrixWorld.determinant() < 0) _tfModelFlipWinding(baked);
-		bucket.parts.push(baked);
+		let buckets = byMaterial.get(material);
+		if (buckets === undefined) byMaterial.set(material, buckets = new Map());
+		let layout = layouts.get(geometry);
+		if (layout === undefined) layouts.set(geometry, layout = _tfModelGeometryLayout(geometry));
+		const key = (mesh.castShadow ? '1' : '0') + (mesh.receiveShadow ? '1' : '0') + layout;
+		let batch = buckets.get(key);
+		if (batch === undefined) buckets.set(key, batch = []);
+		batch.push(mesh);
+	});
+
+	let updated = false;
+	for (const buckets of byMaterial.values()) for (const batch of buckets.values()) {
+		const first = batch[0];
+		if (batch.length === 1) {
+			retained.add(first.geometry);
+			continue;
+		}
+		if (!updated) {
+			group.updateMatrixWorld(true);
+			updated = true;
+		}
+		const geometry = _tfModelBakeBatch(batch);
+		geometries.add(geometry);
+		retained.add(geometry);
+		geometry.computeBoundingBox();
+		geometry.computeBoundingSphere();
+		const merged = new Mesh(geometry, first.material);
+		merged.name = first.name;
+		merged.castShadow = first.castShadow;
+		merged.receiveShadow = first.receiveShadow;
+		group.add(merged);
+		for (const mesh of batch) {
+			let node = mesh;
+			do {
+				const parent = node.parent;
+				parent.remove(node);
+				node = parent;
+			} while (node !== group && node.children.length === 0);
+		}
 	}
-	group.clear();
-	for (const bucket of buckets.values()) {
-		const merged = _tfMergeGeometries(bucket.parts);
-		for (const geo of bucket.parts) geo.dispose();
-		merged.computeBoundingBox();
-		merged.computeBoundingSphere();
-		geometries.add(merged);
-		const mesh = new Mesh(merged, bucket.material);
-		mesh.name = bucket.name;
-		mesh.castShadow = bucket.castShadow;
-		mesh.receiveShadow = bucket.receiveShadow;
-		group.add(mesh);
+	for (const geometry of geometries) {
+		if (retained.has(geometry)) continue;
+		geometries.delete(geometry);
+		geometry.dispose();
 	}
 }
 
@@ -13755,7 +13845,7 @@ const TF_MODEL_SCHEMA = _tfDeepFreeze({
 		scale: 'число или [x,y,z] — масштаб корня',
 		castShadow: 'boolean (по умолчанию true) — наследуется деталями',
 		receiveShadow: 'boolean (по умолчанию true) — наследуется деталями',
-		merge: 'boolean (по умолчанию false) — слить статические детали с одинаковым материалом в один меш; имена деталей теряются',
+		merge: 'boolean (по умолчанию false) — слить совместимые непрозрачные детали по материалу, теням и атрибутам геометрии',
 		fog: 'FogManager — патч тумана для создаваемых материалов (runtime-объект, не данные)',
 		sunShadow: 'boolean — CSM-патч для создаваемых материалов'
 	},
@@ -14079,7 +14169,7 @@ function _tfPrepareModelRecipe(recipe, errors) {
  * @param {'origin'|'base'|'center'} [options.anchor='origin'] Локальный pivot до корневой трансформации.
  * @param {number[]} [options.position] [x,y,z]; rotation — Euler XYZ в радианах; scale — число или [x,y,z].
  * @param {boolean} [options.castShadow=true] / receiveShadow — общие настройки; наследуются деталями и переопределяются ими.
- * @param {boolean} [options.merge=false] Слить статические детали с одинаковым материалом в один меш (имена деталей теряются).
+ * @param {boolean} [options.merge=false] Слить совместимые непрозрачные детали с одинаковым материалом, теневыми флагами и атрибутами геометрии.
  * @param {FogManager} [options.fog] Патч только для создаваемых материалов.
  * @param {boolean} [options.sunShadow=false] CSM-патч только для создаваемых материалов.
  * @returns {THREE.Group & {dispose: Function}} Именованные узлы доступны через getObjectByName();

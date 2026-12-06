@@ -291,8 +291,11 @@ function signedVolume(geometry) {
 	const p = geometry.attributes.position;
 	const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), cross = new THREE.Vector3();
 	let total = 0;
-	for (let i = 0; i < p.count; i += 3) {
-		v0.fromBufferAttribute(p, i); v1.fromBufferAttribute(p, i + 1); v2.fromBufferAttribute(p, i + 2);
+	const index = geometry.index?.array;
+	for (let i = 0; i < (index?.length ?? p.count); i += 3) {
+		v0.fromBufferAttribute(p, index?.[i] ?? i);
+		v1.fromBufferAttribute(p, index?.[i + 1] ?? i + 1);
+		v2.fromBufferAttribute(p, index?.[i + 2] ?? i + 2);
 		cross.crossVectors(v1, v2);
 		total += v0.dot(cross) / 6;
 	}
@@ -312,7 +315,7 @@ test('merge: один меш на материал, winding зеркальных
 	const plain = createModel(recipe);
 	const merged = createModel({ ...recipe, merge: true });
 	assert.equal(merged.children.length, 2, 'два материала — два меша');
-	assert.deepEqual(merged.children.map(m => m.name), ['a', 'd'], 'имя первого меша бакета');
+	assert.ok(merged.getObjectByName('a')?.isMesh && merged.getObjectByName('d')?.isMesh);
 	const b1 = new THREE.Box3().setFromObject(plain, true);
 	const b2 = new THREE.Box3().setFromObject(merged, true);
 	for (const key of ['min', 'max']) {
@@ -332,6 +335,69 @@ test('merge: один меш на материал, winding зеркальных
 	const withAnchor = createModel({ merge: true, anchor: 'base', parts: [{ type: 'box', position: [0, 3, 0] }, { type: 'sphere', position: [1, 3, 0] }] });
 	assert.ok(Math.abs(new THREE.Box3().setFromObject(withAnchor, true).min.y) < 1e-6, 'anchor применяется до слияния');
 	withAnchor.dispose();
+});
+
+test('merge сохраняет несовместимые меши и однократно освобождает общую геометрию копий', () => {
+	const common = new THREE.MeshStandardMaterial();
+	const glass = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.5 });
+	const freed = [];
+	const dispose = THREE.BufferGeometry.prototype.dispose;
+	THREE.BufferGeometry.prototype.dispose = function () { freed.push(this); dispose.call(this); };
+	let model;
+	try {
+		model = createModel({
+			merge: true, material: common,
+			parts: [
+				{ name: 'island', position: [1, 0, 0], parts: [
+					{ name: 'boxes', mirror: 'x', repeat: { count: 2, step: [0, 0, 2] } },
+					{ name: 'grass', type: 'grass', position: [0, 0, 3] }
+				] },
+				{ name: 'no-shadow', castShadow: false },
+				{ name: 'glass', material: glass, repeat: { count: 2, step: [0, 0, 1] } }
+			]
+		});
+		const boxes = model.getObjectByName('boxes');
+		const grass = model.getObjectByName('grass');
+		const noShadow = model.getObjectByName('no-shadow');
+		assert.ok(boxes.geometry.hasAttribute('uv'));
+		assert.equal(boxes.geometry.index.count, 4 * 36);
+		assert.equal(grass.geometry.hasAttribute('uv'), false);
+		assert.deepEqual(grass.getWorldPosition(new THREE.Vector3()).toArray(), [1, 0, 3]);
+		assert.equal(noShadow.castShadow, false);
+		assert.equal(model.getObjectByName('glass_1').material, glass);
+		assert.deepEqual(freed.map(geometry => geometry.index?.count), [36], 'одна исходная геометрия на четыре копии');
+		const live = new Set([boxes, grass, noShadow, model.getObjectByName('glass')].map(mesh => mesh.geometry));
+		model.dispose();
+		assert.equal(freed.length, live.size + 1);
+		for (const geometry of live) assert.equal(freed.filter(g => g === geometry).length, 1);
+	} finally {
+		model?.dispose();
+		THREE.BufferGeometry.prototype.dispose = dispose;
+		glass.dispose();
+		common.dispose();
+	}
+});
+
+test('merge: неиндексированные отражения, смешанные индексы и выход за Uint16', () => {
+	const extrude = { type: 'extrude', geometry: { points: [[0, 0], [1, 0], [0, 1]], depth: 2 },
+		position: [2, 0, 0], mirror: 'x', material: 'solid' };
+	const materials = { solid: {} };
+	for (const indexed of [false, true]) {
+		const model = createModel({ merge: true, materials, parts: indexed
+			? [extrude, { material: 'solid' }] : [extrude] });
+		try {
+			assert.equal(model.children.length, 1);
+			const geometry = model.children[0].geometry;
+			assert.ok(Math.abs(signedVolume(geometry) - (indexed ? 3 : 2)) < 1e-6);
+		} finally { model.dispose(); }
+	}
+	const wide = createModel({ merge: true, materials, parts: [{ material: 'solid',
+		type: 'plane', geometry: { widthSegments: 64, heightSegments: 64 }, repeat: { count: 16, step: [1, 0, 0] } }] });
+	try {
+		const { index } = wide.children[0].geometry;
+		assert.equal(index.count, 16 * 64 * 64 * 6);
+		assert.ok(index.array.some(vertex => vertex >= 65535));
+	} finally { wide.dispose(); }
 });
 
 test('createModelSchema: JSON-safe, заморожена, покрывает типы и пресеты', () => {

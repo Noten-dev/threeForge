@@ -13,8 +13,10 @@ try {
 	browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox'] });
 	const page = await browser.newPage({ viewport: { width: 1000, height: 650 } });
 	const errors = [];
+	const warnings = [];
 	page.on('pageerror', e => errors.push(e.message));
 	page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+	page.on('console', m => { if (m.type() === 'warning') warnings.push(m.text()); });
 	await page.route('**/models-test.html', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><style>body{margin:0}</style><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>` }));
 	const origin = `http://127.0.0.1:${server.address().port}`;
 	await page.goto(origin + '/models-test.html');
@@ -54,6 +56,64 @@ try {
 	});
 	assert.equal(result.gl, 0); assert.ok(result.changed > 10000, JSON.stringify(result));
 	await page.locator('canvas').screenshot({ path: `${out}/models.png` });
+	const merge = await page.evaluate(async () => {
+		const THREE = await import('three'), TF = await import('/src/threeForge.js');
+		const width = 256, height = 192;
+		const renderer = new THREE.WebGLRenderer({ preserveDrawingBuffer: true });
+		renderer.setSize(width, height);
+		document.body.appendChild(renderer.domElement);
+		const scene = new THREE.Scene();
+		const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, 0.1, 20);
+		camera.position.z = 8;
+		const swatch = document.createElement('canvas');
+		swatch.width = swatch.height = 2;
+		const paint = swatch.getContext('2d');
+		paint.fillStyle = '#ff0000'; paint.fillRect(0, 0, 1, 2);
+		paint.fillStyle = '#00ff00'; paint.fillRect(1, 0, 1, 2);
+		const texture = new THREE.CanvasTexture(swatch);
+		texture.minFilter = texture.magFilter = THREE.NearestFilter;
+		texture.generateMipmaps = false;
+		// ShaderMaterial допускает отсутствующий uv через defaultAttributeValues,
+		// поэтому один материал можно корректно рендерить на траве и коробках.
+		const material = new THREE.ShaderMaterial({
+			uniforms: { map: { value: texture } },
+			vertexShader: 'varying vec2 vMapUv; void main() { vMapUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+			fragmentShader: 'uniform sampler2D map; varying vec2 vMapUv; void main() { gl_FragColor = texture2D(map, vMapUv); }'
+		});
+		const recipe = { material, parts: [
+			{ type: 'box', geometry: { width: 2, height: 2, depth: 1 }, position: [1.5, 0, 0], mirror: 'x' },
+			{ type: 'grass', position: [0, -2, 0] }
+		] };
+		const gl = renderer.getContext();
+		const target = new THREE.WebGLRenderTarget(width, height);
+		renderer.setRenderTarget(target);
+		const render = model => {
+			scene.add(model);
+			renderer.render(scene, camera);
+			const rgba = new Uint8Array(width * height * 4);
+			renderer.readRenderTargetPixels(target, 0, 0, width, height, rgba);
+			return { rgba, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, gl: gl.getError() };
+		};
+		const plainModel = TF.createModel(recipe), mergedModel = TF.createModel({ ...recipe, merge: true });
+		const plain = render(plainModel);
+		plainModel.dispose();
+		const merged = render(mergedModel);
+		let different = 0, green = 0;
+		for (let i = 0; i < plain.rgba.length; i += 4) {
+			if (plain.rgba[i + 1] > 200 && plain.rgba[i] < 10) green++;
+			if (plain.rgba[i] !== merged.rgba[i] || plain.rgba[i + 1] !== merged.rgba[i + 1] || plain.rgba[i + 2] !== merged.rgba[i + 2]) different++;
+		}
+		renderer.setRenderTarget(null);
+		renderer.render(scene, camera);
+		target.dispose(); mergedModel.dispose(); material.dispose(); texture.dispose(); renderer.dispose();
+		return { different, green, calls: [plain.calls, merged.calls],
+			triangles: [plain.triangles, merged.triangles], gl: [plain.gl, merged.gl] };
+	});
+	assert.deepEqual(merge.gl, [0, 0], JSON.stringify({ merge, errors, warnings }));
+	assert.ok(merge.green > 1000 && merge.different < 16, JSON.stringify(merge));
+	assert.deepEqual(merge.calls, [3, 2]);
+	assert.equal(merge.triangles[0], merge.triangles[1]);
+	await page.locator('canvas').last().screenshot({ path: `${out}/merge.png` });
 	assert.deepEqual(errors, []);
 	await page.goto(origin + '/examples/forge-showcase.html?shot=1&zone=props&cam=close');
 	await page.waitForFunction(() => window.__ready === true, null, { timeout: 120000 });
@@ -67,7 +127,7 @@ try {
 	await page.locator('canvas').first().screenshot({ path: `${out}/showcase.png` });
 	await page.evaluate(() => window.__dispose());
 	assert.deepEqual(errors, []);
-	console.log('Models WebGL OK:', result, `screenshots: ${out}`);
+	console.log('Models WebGL OK:', { ...result, merge }, `screenshots: ${out}`);
 } finally {
 	if (browser) await browser.close();
 	await new Promise(resolve => server.close(resolve));
