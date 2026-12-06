@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Box3, Vector3 } from 'three';
 import { createModel, getModelPreset, getModelPresets } from '../../threeForge.js';
-import { readCatalogRecipe, searchModelCatalog } from './model-catalog-data.mjs';
+import { readCatalogModel, readCatalogRecipe, searchModelCatalog } from './model-catalog-data.mjs';
 
 function run(tool, ...args) {
 	return JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL(`./${tool}.mjs`, import.meta.url)), ...args], { encoding: 'utf8' }));
@@ -37,15 +37,53 @@ test('каталог публикует отдельные рецепты все
 		assert.ok(entries.some(entry => entry.ref === ref));
 		assert.deepEqual(measure(await readCatalogRecipe(ref)), measure(getModelPreset(name)), ref);
 	}
-	for (const { ref, preview } of entries) {
+	for (const { ref, preview, format } of entries) {
 		const png = await readFile(preview);
 		assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', ref);
 		assert.equal(png.readUInt32BE(16), 768, ref);
 		assert.equal(png.readUInt32BE(20), 768, ref);
-		assert.ok(measure(await readCatalogRecipe(ref)).meshes > 0, ref);
+		if (format === 'recipe') assert.ok(measure(await readCatalogRecipe(ref)).meshes > 0, ref);
 	}
 	assert.deepEqual((await searchModelCatalog('КАМЕННАЯ башня')).map(entry => entry.ref), ['tower@1']);
 	assert.deepEqual(await searchModelCatalog('rover несущестующий-тег'), []);
+});
+
+test('поиск отличает glTF от рецептов, а export и --unmerged отклоняют glTF', () => {
+	const { entries } = run('model-catalog', 'search', 'GLTF', 'маяк');
+	assert.equal(entries.length, 1);
+	const [{ ref, format, source }] = entries;
+	assert.equal(ref, 'field-beacon@1');
+	assert.equal(format, 'gltf');
+	assert.deepEqual(source, { url: '/catalog/models/field-beacon@1/beacon.gltf', scene: 1 });
+	for (const [tool, args, message] of [
+		['model-catalog', ['export', ref], /export доступен только для JSON-рецептов/],
+		['model-recipe', ['--unmerged', '--catalog', ref], /--unmerged применим только к JSON-рецептам/]
+	]) {
+		const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${tool}.mjs`, import.meta.url)), ...args], { encoding: 'utf8' });
+		assert.equal(result.status, 1, result.stderr);
+		assert.equal(result.stdout, '');
+		assert.match(JSON.parse(result.stderr).errors[0], message);
+	}
+});
+
+test('путь GLB закреплён за версией; glTF не может ссылаться на чужой каталог', async t => {
+	const { root, save } = await fixture(t);
+	await save('model', 'asset@1', undefined, { gltf: { file: 'nested/model.glb' } });
+	await save('model', 'asset@2', undefined, { gltf: { file: 'nested/model.glb', scene: 0 } });
+	assert.deepEqual(await readCatalogModel('asset@1', root), { kind: 'gltf', url: '/catalog/models/asset@1/nested/model.glb', scene: undefined });
+	assert.deepEqual(await readCatalogModel('asset@2', root), { kind: 'gltf', url: '/catalog/models/asset@2/nested/model.glb', scene: 0 });
+	for (const file of ['../asset@1/model.glb', '/model.gltf', 'https://example.com/model.glb', 'x/%2e%2e/model.glb', 'x\\model.glb', 'model.obj']) {
+		await save('model', 'bad@1', undefined, { gltf: { file } });
+		await assert.rejects(readCatalogModel('bad@1', root), /gltf\.file/);
+	}
+	for (const scene of [-1, 0.5, '1', null]) {
+		await save('model', 'bad@1', undefined, { gltf: { file: 'model.glb', scene } });
+		await assert.rejects(readCatalogModel('bad@1', root), /gltf\.scene/);
+	}
+	await save('model', 'bad@1', { parts: [] }, { gltf: { file: 'model.glb' } });
+	await assert.rejects(readCatalogModel('bad@1', root), /несовместим/);
+	await save('component', 'asset@1', undefined, { gltf: { file: 'model.glb' } });
+	await assert.rejects(readCatalogModel('component:asset@1', root), /только у модели/);
 });
 
 test('экспорт варианта ровера сохраняет пути ID и фиксирует замену узла и колеи', () => {

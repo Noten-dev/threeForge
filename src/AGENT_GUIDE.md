@@ -2,6 +2,8 @@
 
 Текущая версия движка — в [VERSION](VERSION) и `API.json.engineVersion`. Для сложных сборок:
 `components` + `parts[].use`, пресет `rover`, `npm run model:inspect -- --preset rover`.
+Для готовых мешей: `npm run model:catalog -- search gltf`; затем `model:inspect`
+и `model:preview` с `--catalog <id>@<версия>`.
 Подробности — [MODELS.md](MODELS.md).
 
 Этот документ отвечает на вопросы «что выбрать», «что передать», «что получить»

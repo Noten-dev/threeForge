@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createModel } from '../../threeForge.js';
+import { modelBounds } from './model-scene.js';
 
 const views = {
 	iso: [1, 0.75, 1],
@@ -8,19 +8,19 @@ const views = {
 	top: [0, 1, 0]
 };
 
-export function createModelPreview(recipe) {
-	const model = createModel(recipe);
+export function createModelPreview(model, disposeModel) {
 	let renderer;
 	const dispose = () => {
-		model.dispose();
+		disposeModel();
 		renderer?.dispose();
 	};
 	try {
-		const bounds = new THREE.Box3().setFromObject(model, true);
+		const bounds = modelBounds(model);
 		const half = bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5);
 		const center = bounds.getCenter(new THREE.Vector3());
-		if (![...half, ...center].every(Number.isFinite)) throw new Error('Предпросмотр: не удалось вычислить конечные габариты');
-		model.position.sub(center);
+		if (bounds.isEmpty() || ![...half, ...center].every(Number.isFinite)) {
+			throw new Error('Предпросмотр: не удалось вычислить конечные габариты');
+		}
 
 		renderer = new THREE.WebGLRenderer({ antialias: true });
 		renderer.setSize(768, 768, false);
@@ -28,7 +28,10 @@ export function createModelPreview(recipe) {
 		const gl = renderer.getContext();
 		const scene = new THREE.Scene();
 		scene.background = new THREE.Color(0x263244);
-		scene.add(model, new THREE.HemisphereLight(0xe4efff, 0x9d8b7b, 2));
+		const frameRoot = new THREE.Group();
+		frameRoot.position.copy(center).negate();
+		frameRoot.add(model);
+		scene.add(frameRoot, new THREE.HemisphereLight(0xe4efff, 0x9d8b7b, 2));
 		for (const [color, intensity, x, y, z] of [
 			[0xffeddb, 3, 4, 6, 5], [0xbad5ff, 1.8, -4, 3, -5]
 		]) {

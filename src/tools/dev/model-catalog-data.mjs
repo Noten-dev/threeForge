@@ -10,6 +10,10 @@ const { depth } = createModelSchema().limits;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasText = value => typeof value === 'string' && value.trim() !== '';
 
+function gltfInput(ref, { file, scene }) {
+	return { kind: 'gltf', url: `/catalog/models/${ref}/${file}`, scene };
+}
+
 function checkRef(ref) {
 	if (typeof ref !== 'string' || !refPattern.test(ref)) {
 		throw new Error(`Требуется точная ссылка id@версия, получено: ${JSON.stringify(ref)}`);
@@ -27,9 +31,25 @@ async function readEntry(root, kind, ref) {
 		throw new Error(`${label}: ${error.message}`);
 	}
 	if (!isRecord(entry) || !hasText(entry.title) || !hasText(entry.description)
-		|| !Array.isArray(entry.tags) || !entry.tags.every(hasText) || !isRecord(entry.recipe)) {
-		throw new Error(`${label}: требуются title, description, tags и объект recipe`);
+		|| !Array.isArray(entry.tags) || !entry.tags.every(hasText)) {
+		throw new Error(`${label}: требуются title, description и tags`);
 	}
+	if (Object.hasOwn(entry, 'gltf')) {
+		if (kind !== 'model' || ['recipe', 'dependencies', 'materials'].some(key => Object.hasOwn(entry, key))) {
+			throw new Error(`${label}: gltf допустим только у модели и несовместим с recipe, dependencies и materials`);
+		}
+		const { gltf } = entry;
+		if (!isRecord(gltf) || Object.keys(gltf).some(key => key !== 'file' && key !== 'scene')
+			|| typeof gltf.file !== 'string' || !/\.(gltf|glb)$/i.test(gltf.file)
+			|| !gltf.file.split('/').every(part => /^[a-z0-9._-]+$/i.test(part) && part !== '.' && part !== '..')) {
+			throw new Error(`${label}: gltf.file должен указывать на относительный .gltf или .glb внутри версии`);
+		}
+		if (gltf.scene !== undefined && (!Number.isSafeInteger(gltf.scene) || gltf.scene < 0)) {
+			throw new Error(`${label}: gltf.scene должен быть целым неотрицательным индексом`);
+		}
+		return entry;
+	}
+	if (!isRecord(entry.recipe)) throw new Error(`${label}: требуется объект recipe или gltf`);
 	if (entry.dependencies !== undefined && !isRecord(entry.dependencies)) throw new Error(`${label}: dependencies должен быть объектом`);
 	return entry;
 }
@@ -42,18 +62,37 @@ export async function searchModelCatalog(query, root = defaultRoot) {
 		for (const file of (await readdir(directory)).sort()) {
 			if (!file.endsWith('.json')) continue;
 			const ref = file.slice(0, -5);
-			const { title, description, tags } = await readEntry(root, kind, ref);
+			const { title, description, tags, gltf } = await readEntry(root, kind, ref);
 			const target = kind === 'model' ? ref : `${kind}:${ref}`;
-			const haystack = [kind, ref, title, description, ...tags].join(' ').toLowerCase();
+			const format = gltf ? gltf.file.slice(gltf.file.lastIndexOf('.') + 1).toLowerCase() : 'recipe';
+			const haystack = [kind, format, ref, title, description, ...tags].join(' ').toLowerCase();
 			if (terms.every(term => haystack.includes(term))) {
-				matches.push({ ref: target, kind, title, description, tags, preview: join(directory, ref + '.png') });
+				const entry = { ref: target, kind, format, title, description, tags, preview: join(directory, ref + '.png') };
+				if (gltf) {
+					const { url, scene } = gltfInput(ref, gltf);
+					entry.source = { url, scene };
+				}
+				matches.push(entry);
 			}
 		}
 	}
 	return matches;
 }
 
+export async function readCatalogModel(target, root = defaultRoot) {
+	const component = target.startsWith('component:');
+	const entry = component ? undefined : await readEntry(root, 'model', target);
+	if (entry?.gltf) return gltfInput(target, entry.gltf);
+	return { kind: 'recipe', recipe: await expandCatalogRecipe(target, root, entry) };
+}
+
 export async function readCatalogRecipe(target, root = defaultRoot) {
+	const input = await readCatalogModel(target, root);
+	if (input.kind !== 'recipe') throw new Error(`${target}: export доступен только для JSON-рецептов; путь к файлу glTF указан в search`);
+	return input.recipe;
+}
+
+async function expandCatalogRecipe(target, root, entry) {
 	const components = Object.create(null);
 	const materials = Object.create(null);
 	const active = new Set();
@@ -120,8 +159,7 @@ export async function readCatalogRecipe(target, root = defaultRoot) {
 		const use = await loadComponent(ref);
 		return { name: ref, anchor: 'base', materials, components, parts: [{ id: ref.split('@')[0], use }] };
 	}
-	const ref = checkRef(target);
-	const entry = await readEntry(root, 'model', ref);
+	const ref = target;
 	const { recipe } = entry;
 	if (Object.hasOwn(recipe, 'preset')) throw new Error(`${ref}: опубликованный рецепт не может зависеть от preset`);
 	const aliases = await bindDependencies(entry);
