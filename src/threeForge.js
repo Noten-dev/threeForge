@@ -13034,6 +13034,147 @@ function _tfModelPoints(value, dim, minCount, maxCount, name, nonNegativeX) {
 	return value;
 }
 
+function _tfModelCross2(a, b, c) {
+	return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+function _tfModelRingSize(points) {
+	const last = points[points.length - 1];
+	return points[0][0] === last[0] && points[0][1] === last[1] ? points.length - 1 : points.length;
+}
+
+function _tfModelRingArea(points, count) {
+	let twiceArea = 0;
+	for (let i = 1; i < count - 1; i++) twiceArea += _tfModelCross2(points[0], points[i], points[i + 1]);
+	return twiceArea;
+}
+
+function _tfModelTraceRing(path, points, count, reverse) {
+	path.moveTo(points[0][0], points[0][1]);
+	for (let i = 1; i < count; i++) {
+		const p = points[reverse ? count - i : i];
+		path.lineTo(p[0], p[1]);
+	}
+	path.closePath();
+}
+
+function _tfModelCapFaces(rings) {
+	const points = [];
+	const contours = rings.map(ring => Array.from({ length: _tfModelRingSize(ring) }, (_, i) => {
+		const p = ring[i];
+		points.push(p);
+		return new Vector2(p[0], p[1]);
+	}));
+	const faces = THREE.ShapeUtils.triangulateShape(contours[0], contours.slice(1));
+	const expected = points.length + 2 * rings.length - 4;
+	// Earcut может сократить коллинеарные рёбра на перемычке между отверстиями.
+	// Возвращаем пропущенные вершины на торец, иначе стык со стенкой имеет T-узлы.
+	if (faces.length < expected) {
+		let i = 0;
+		split: while (i < faces.length) {
+			const face = faces[i];
+			for (let e = 0; e < 3; e++) {
+				const a = face[e], b = face[(e + 1) % 3], c = face[(e + 2) % 3];
+				const p = points[a], q = points[b];
+				for (let j = 0; j < points.length; j++) {
+					if (j === a || j === b || j === c) continue;
+					if (_tfModelOnSegment(p, q, points[j]) && _tfModelCross2(p, q, points[j]) === 0) {
+						faces[i] = [a, j, c];
+						faces.push([j, b, c]);
+						continue split;
+					}
+				}
+			}
+			i++;
+		}
+	}
+	return { faces, points };
+}
+
+function _tfModelRepairExtrudeCaps(geometry, rings, depth, bevel) {
+	const lid = geometry.groups[0], sides = geometry.groups[1];
+	const count = rings.reduce((sum, ring) => sum + _tfModelRingSize(ring), 0);
+	if (lid.count === 6 * (count + 2 * rings.length - 4)) return;
+	const { faces, points } = _tfModelCapFaces(rings);
+	const capCount = 6 * faces.length;
+	const total = capCount + sides.count;
+	const positions = new Float32Array(total * 3);
+	const normals = new Float32Array(total * 3);
+	const uvs = new Float32Array(total * 2);
+	let vertex = 0;
+	for (const front of [false, true]) {
+		const z = front ? depth + bevel : -bevel, normal = front ? 1 : -1;
+		for (const face of faces) {
+			for (let i = 0; i < 3; i++, vertex++) {
+				const [x, y] = points[face[front ? i : 2 - i]];
+				positions[vertex * 3] = uvs[vertex * 2] = x;
+				positions[vertex * 3 + 1] = uvs[vertex * 2 + 1] = y;
+				positions[vertex * 3 + 2] = z;
+				normals[vertex * 3 + 2] = normal;
+			}
+		}
+	}
+	positions.set(geometry.attributes.position.array.subarray(sides.start * 3), capCount * 3);
+	normals.set(geometry.attributes.normal.array.subarray(sides.start * 3), capCount * 3);
+	uvs.set(geometry.attributes.uv.array.subarray(sides.start * 2), capCount * 2);
+	geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+	geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+	geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+	lid.count = capCount;
+	sides.start = capCount;
+}
+
+function _tfModelLoft(sections, caps) {
+	const count = _tfModelRingSize(sections[0].points);
+	const reverse = _tfModelRingArea(sections[0].points, count) < 0;
+	const vCount = 2 * count * (sections.length + (caps ? 1 : 0));
+	const positions = new Float32Array(vCount * 3);
+	const uvs = new Float32Array(vCount * 2);
+	const indices = [];
+	let vertex = 0;
+	const point = (points, i) => points[reverse && i !== 0 ? count - i : i];
+	const emit = (p, z, u, v) => {
+		positions[vertex * 3] = p[0];
+		positions[vertex * 3 + 1] = p[1];
+		positions[vertex * 3 + 2] = z;
+		uvs[vertex * 2] = u;
+		uvs[vertex * 2 + 1] = v;
+		vertex++;
+	};
+	const first = sections[0], last = sections[sections.length - 1];
+	const depth = last.z - first.z;
+	// Отдельная полоса на каждое ребро: жёсткие углы профиля, общие нормали вдоль полосы.
+	for (let i = 0; i < count; i++) {
+		const u0 = i / count, u1 = (i + 1) / count;
+		for (const { z, points } of sections) {
+			const v = (z - first.z) / depth;
+			emit(point(points, i), z, u0, v);
+			emit(point(points, (i + 1) % count), z, u1, v);
+			if (z !== first.z) {
+				const a = vertex - 4;
+				indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+			}
+		}
+	}
+	if (caps) {
+		for (const { z, points } of [first, last]) {
+			const start = vertex;
+			const cap = _tfModelCapFaces([points]);
+			for (const p of cap.points) emit(p, z, p[0], p[1]);
+			for (const [a, b, c] of cap.faces) {
+				if (z === first.z) indices.push(start + a, start + c, start + b);
+				else indices.push(start + a, start + b, start + c);
+			}
+		}
+	}
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+	geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+	geometry.setIndex(indices);
+	geometry.computeVertexNormals();
+	return geometry;
+}
+
 function _tfModelGeometry(type, options, path) {
 	const nm = (field) => (path !== undefined && path !== '' ? path + ': ' + field : field);
 	const factories = {
@@ -13103,14 +13244,25 @@ function _tfModelGeometry(type, options, path) {
 		const bevelSegments = Math.floor(_tfModelNumber(options.bevelSegments, 2, nm('bevelSegments'), 1, 8));
 		const curveSegments = Math.floor(_tfModelNumber(options.curveSegments, 4, nm('curveSegments'), 1, 64));
 		const shape = new THREE.Shape();
-		shape.moveTo(points[0][0], points[0][1]);
-		for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0], points[i][1]);
-		shape.closePath();
-		return new THREE.ExtrudeGeometry(shape, {
+		const holes = options.holes;
+		if (holes?.length) {
+			const count = _tfModelRingSize(points);
+			_tfModelTraceRing(shape, points, count, _tfModelRingArea(points, count) > 0);
+			for (const ring of holes) {
+				const hole = new THREE.Path();
+				const size = _tfModelRingSize(ring);
+				_tfModelTraceRing(hole, ring, size, _tfModelRingArea(ring, size) < 0);
+				shape.holes.push(hole);
+			}
+		} else _tfModelTraceRing(shape, points, points.length, false);
+		const geometry = new THREE.ExtrudeGeometry(shape, {
 			depth, steps: 1, bevelEnabled: bevel > 0,
 			bevelThickness: bevel, bevelSize: bevel, bevelSegments, curveSegments
 		});
+		if (holes?.length) _tfModelRepairExtrudeCaps(geometry, [points, ...holes], depth, bevel);
+		return geometry;
 	}
+	if (type === 'loft') return _tfModelLoft(options.sections, options.caps ?? true);
 	if (type === 'tube') {
 		const points = _tfModelPoints(options.points, 3, 2, 256, nm('points'));
 		const tubeRadius = _tfModelNumber(options.radius, 0.05, nm('radius'), 1e-6);
@@ -13154,6 +13306,7 @@ function _tfModelTransform(object, options) {
 // совпадать с фактическими в _tfModelGeometry и процедурных фабриках.
 // num — конечное число (min/max/int опциональны), color — 0xRRGGBB или строка,
 // bool — boolean, pts — массив точек [x,y] (pts:2) или [x,y,z] (pts:3).
+const TF_MODEL_RING_SPEC = { pts: 2, minCount: 3, maxCount: 256, required: true };
 const TF_MODEL_TYPE_SPECS = {
 	box: {
 		width: { num: true, d: 1, min: 1e-6 }, height: { num: true, d: 1, min: 1e-6 }, depth: { num: true, d: 1, min: 1e-6 },
@@ -13179,17 +13332,22 @@ const TF_MODEL_TYPE_SPECS = {
 		widthSegments: { num: true, d: 1, min: 1, max: 64, int: true }, heightSegments: { num: true, d: 1, min: 1, max: 64, int: true }
 	},
 	lathe: {
-		points: { pts: 2, minCount: 2, maxCount: 128, nonNegativeX: true },
+		points: { pts: 2, minCount: 2, maxCount: 128, nonNegativeX: true, required: true },
 		segments: { num: true, d: 20, min: 3, max: 128, int: true },
 		phiStart: { num: true, d: 0, min: 0, max: Math.PI * 2 }, phiLength: { num: true, d: Math.PI * 2, min: 1e-3, max: Math.PI * 2 }
 	},
 	extrude: {
-		points: { pts: 2, minCount: 3, maxCount: 256 }, depth: { num: true, d: 1, min: 1e-6 },
+		points: TF_MODEL_RING_SPEC, depth: { num: true, d: 1, min: 1e-6 },
+		holes: { items: { ...TF_MODEL_RING_SPEC, required: false }, minCount: 0, maxCount: 16 },
 		bevel: { num: true, d: 0, min: 0 }, bevelSegments: { num: true, d: 2, min: 1, max: 8, int: true },
 		curveSegments: { num: true, d: 4, min: 1, max: 64, int: true }
 	},
+	loft: {
+		sections: { items: { fields: { z: { num: true, required: true }, points: TF_MODEL_RING_SPEC } }, minCount: 2, maxCount: 64, required: true },
+		caps: { bool: true, d: true }
+	},
 	tube: {
-		points: { pts: 3, minCount: 2, maxCount: 256 }, radius: { num: true, d: 0.05, min: 1e-6 },
+		points: { pts: 3, minCount: 2, maxCount: 256, required: true }, radius: { num: true, d: 0.05, min: 1e-6 },
 		tubularSegments: { num: true, d: 32, min: 1, max: 512, int: true }, radialSegments: { num: true, d: 8, min: 3, max: 64, int: true },
 		closed: { bool: true, d: false }
 	},
@@ -13216,7 +13374,8 @@ const TF_MODEL_TYPE_INFO = {
 	capsule: 'Капсула вдоль Y: общая высота = length + 2·radius.',
 	plane: 'Плоскость в XY, нормаль +Z; материал автоматически DoubleSide.',
 	lathe: 'Тело вращения профиля [x ≥ 0, y] вокруг оси Y: вазы, башни, кубки; phiLength < 2π — открытый сектор.',
-	extrude: 'Экструзия плоского контура (замыкается автоматически) вдоль +Z на depth; bevel — фаска.',
+	extrude: 'Экструзия контура XY вдоль +Z на depth. holes — непересекающиеся замкнутые контуры строго внутри points; bevel — фаска.',
+	loft: 'Соединяет одноимённые по индексу вершины замкнутых XY-сечений в порядке возрастания z. Число вершин и направление обхода общие; caps закрывает оба торца.',
 	tube: 'Труба вдоль сглаженной кривой Catmull-Rom по точкам: верёвки, хвосты, шланги.',
 	tree: 'Ёлка: ствол + ярусы конусов (вершинные цвета).',
 	rock: 'Валун: икосаэдр с шумовым displacement, плоские фасеты (вершинные цвета).',
@@ -13756,37 +13915,42 @@ function _tfModelMergeParts(group, geometries) {
 
 /* --- Схема и валидация рецепта (инструменты агента) ---------------------- */
 
-function _tfModelSchemaTypes() {
-	const types = {};
-	for (const type of Object.keys(TF_MODEL_TYPE_SPECS)) {
-		const spec = TF_MODEL_TYPE_SPECS[type];
-		const params = {};
-		for (const field of Object.keys(spec)) {
-			const s = spec[field];
-			const p = {};
-			if (s.num === true) {
-				p.type = 'number';
-				if (s.d !== undefined) p.default = s.d;
-				if (s.min !== undefined) p.min = s.min;
-				if (s.max !== undefined) p.max = s.max;
-				if (s.int === true) p.integer = true;
-			} else if (s.color === true) {
-				p.type = 'color';
-			} else if (s.bool === true) {
-				p.type = 'boolean';
-				if (s.d !== undefined) p.default = s.d;
-			} else if (s.pts !== undefined) {
-				p.type = s.pts === 2 ? 'points[x,y]' : 'points[x,y,z]';
-				p.required = true;
-				p.minCount = s.minCount;
-				p.maxCount = s.maxCount;
-				if (s.nonNegativeX === true) p.nonNegativeX = true;
-			}
-			params[field] = p;
-		}
-		types[type] = { description: TF_MODEL_TYPE_INFO[type], params };
+function _tfModelSchemaParam(s) {
+	const p = {};
+	if (s.num === true) {
+		p.type = 'number';
+		if (s.min !== undefined) p.min = s.min;
+		if (s.max !== undefined) p.max = s.max;
+		if (s.int === true) p.integer = true;
+	} else if (s.color === true) {
+		p.type = 'color';
+	} else if (s.bool === true) {
+		p.type = 'boolean';
+	} else if (s.pts !== undefined) {
+		p.type = s.pts === 2 ? 'points[x,y]' : 'points[x,y,z]';
+		if (s.nonNegativeX === true) p.nonNegativeX = true;
+	} else if (s.items !== undefined) {
+		p.type = 'array';
+		p.items = _tfModelSchemaParam(s.items);
+	} else if (s.fields !== undefined) {
+		p.type = 'object';
+		p.fields = _tfModelSchemaParams(s.fields);
 	}
-	return types;
+	if (s.d !== undefined) p.default = s.d;
+	if (s.required === true) p.required = true;
+	if (s.minCount !== undefined) p.minCount = s.minCount;
+	if (s.maxCount !== undefined) p.maxCount = s.maxCount;
+	return p;
+}
+
+function _tfModelSchemaParams(specs) {
+	return Object.fromEntries(Object.entries(specs).map(([field, spec]) => [field, _tfModelSchemaParam(spec)]));
+}
+
+function _tfModelSchemaTypes() {
+	return Object.fromEntries(Object.entries(TF_MODEL_TYPE_SPECS).map(([type, spec]) => [
+		type, { description: TF_MODEL_TYPE_INFO[type], params: _tfModelSchemaParams(spec) }
+	]));
 }
 
 const TF_MODEL_MAX_DEPTH = 64;
@@ -13969,6 +14133,129 @@ function _tfValidateValue(spec, value, at, errors) {
 			}
 			if (spec.nonNegativeX === true && p[0] < 0) errors.push(at + '[' + i + '].x: не может быть отрицательным');
 		}
+	} else if (spec.items !== undefined) {
+		if (!Array.isArray(value) || value.length < spec.minCount || value.length > spec.maxCount) {
+			errors.push(at + ': массив из ' + spec.minCount + '..' + spec.maxCount + ' элементов');
+			return;
+		}
+		for (let i = 0; i < value.length; i++) _tfValidateValue(spec.items, value[i], at + '[' + i + ']', errors);
+	} else if (spec.fields !== undefined) {
+		if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+			errors.push(at + ': ожидается объект');
+			return;
+		}
+		_tfValidateModelFields(spec.fields, value, at, errors, '');
+	}
+}
+
+function _tfValidateModelFields(spec, value, at, errors, type) {
+	for (const field of Object.keys(value)) {
+		if (!Object.hasOwn(spec, field)) {
+			errors.push(at + '.' + field + ': неизвестный параметр' + (type ? ' типа "' + type + '"' : ''));
+		} else if (value[field] !== undefined) _tfValidateValue(spec[field], value[field], at + '.' + field, errors);
+	}
+	for (const field in spec) {
+		if (spec[field].required === true && value[field] === undefined) errors.push(at + '.' + field + ': обязательный параметр');
+	}
+}
+
+function _tfModelOnSegment(a, b, p) {
+	return p[0] >= Math.min(a[0], b[0]) && p[0] <= Math.max(a[0], b[0])
+		&& p[1] >= Math.min(a[1], b[1]) && p[1] <= Math.max(a[1], b[1]);
+}
+
+function _tfModelEdgesIntersect(a, b, c, d) {
+	const abC = _tfModelCross2(a, b, c), abD = _tfModelCross2(a, b, d);
+	const cdA = _tfModelCross2(c, d, a), cdB = _tfModelCross2(c, d, b);
+	return (abC > 0 && abD < 0 || abC < 0 && abD > 0) && (cdA > 0 && cdB < 0 || cdA < 0 && cdB > 0)
+		|| abC === 0 && _tfModelOnSegment(a, b, c) || abD === 0 && _tfModelOnSegment(a, b, d)
+		|| cdA === 0 && _tfModelOnSegment(c, d, a) || cdB === 0 && _tfModelOnSegment(c, d, b);
+}
+
+function _tfValidateModelRing(points, count, at, errors) {
+	if (count < 3) {
+		errors.push(at + ': требуется не менее трёх вершин');
+		return;
+	}
+	const area = _tfModelRingArea(points, count);
+	for (let i = 0; i < count; i++) {
+		const a = points[i], b = points[(i + 1) % count];
+		if (_tfModelCross2(points[(i + count - 1) % count], a, b) === 0) {
+			errors.push(at + '[' + i + ']: повторяющаяся вершина или коллинеарные соседние рёбра');
+			return;
+		}
+		for (let j = i + 2; j < (i === 0 ? count - 1 : count); j++) {
+			if (_tfModelEdgesIntersect(a, b, points[j], points[(j + 1) % count])) {
+				errors.push(at + ': контур пересекает или касается самого себя');
+				return;
+			}
+		}
+	}
+	if (!Number.isFinite(area) || area === 0) {
+		errors.push(at + ': контур должен иметь ненулевую конечную площадь');
+		return;
+	}
+	return Math.sign(area);
+}
+
+function _tfModelRingsIntersect(a, na, b, nb) {
+	for (let i = 0; i < na; i++) {
+		for (let j = 0; j < nb; j++) {
+			if (_tfModelEdgesIntersect(a[i], a[(i + 1) % na], b[j], b[(j + 1) % nb])) return true;
+		}
+	}
+	return false;
+}
+
+// Вызывается после проверки пересечений границ: точка не лежит на ребре.
+function _tfModelRingContains(points, count, [x, y]) {
+	let inside = false;
+	for (let i = 0, j = count - 1; i < count; j = i++) {
+		const a = points[j], b = points[i];
+		if ((a[1] > y) !== (b[1] > y) && x < a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])) inside = !inside;
+	}
+	return inside;
+}
+
+function _tfValidateModelHoles({ points, holes }, at, errors) {
+	const before = errors.length;
+	const outer = _tfModelRingSize(points);
+	_tfValidateModelRing(points, outer, at + '.points', errors);
+	const sizes = holes.map((ring, i) => {
+		const size = _tfModelRingSize(ring);
+		_tfValidateModelRing(ring, size, at + '.holes[' + i + ']', errors);
+		return size;
+	});
+	if (errors.length !== before) return;
+	for (let i = 0; i < holes.length; i++) {
+		const ring = holes[i], size = sizes[i];
+		const where = at + '.holes[' + i + ']';
+		if (_tfModelRingsIntersect(points, outer, ring, size) || !_tfModelRingContains(points, outer, ring[0])) {
+			errors.push(where + ': отверстие должно лежать строго внутри внешнего контура');
+			continue;
+		}
+		for (let j = 0; j < i; j++) {
+			const other = holes[j], n = sizes[j];
+			if (_tfModelRingsIntersect(ring, size, other, n) || _tfModelRingContains(ring, size, other[0]) || _tfModelRingContains(other, n, ring[0])) {
+				errors.push(where + ': отверстие пересекается, касается или вложено в holes[' + j + ']');
+			}
+		}
+	}
+}
+
+function _tfValidateModelLoft(sections, at, errors) {
+	const count = _tfModelRingSize(sections[0].points);
+	let winding;
+	for (let i = 0; i < sections.length; i++) {
+		const { z, points } = sections[i], where = at + '[' + i + ']';
+		if (i > 0 && z <= sections[i - 1].z) errors.push(where + '.z: сечения должны идти в порядке возрастания z');
+		const size = _tfModelRingSize(points);
+		if (size !== count) errors.push(where + '.points: число вершин должно совпадать с первым сечением');
+		const sign = _tfValidateModelRing(points, size, where + '.points', errors);
+		if (i === 0) winding = sign;
+		else if (sign !== undefined && winding !== undefined && sign !== winding) {
+			errors.push(where + '.points: направление обхода должно совпадать с первым сечением');
+		}
 	}
 }
 
@@ -14029,7 +14316,15 @@ function _tfModelTriangles(type, geometry, spec) {
 		case 'capsule': return 2 * n('radialSegments') * (2 * n('capSegments') + 1);
 		case 'plane': return 2 * n('widthSegments') * n('heightSegments');
 		case 'lathe': return 2 * n('segments') * (geometry.points.length - 1);
-		case 'extrude': return geometry.points.length * (4 + (n('bevel') > 0 ? 4 * n('bevelSegments') : 0));
+		case 'extrude': {
+			const holes = geometry.holes;
+			const vertices = geometry.points.length + (holes?.reduce((sum, ring) => sum + ring.length, 0) ?? 0);
+			return vertices * (4 + (n('bevel') > 0 ? 4 * n('bevelSegments') : 0)) + 4 * (holes?.length ?? 0);
+		}
+		case 'loft': {
+			const count = _tfModelRingSize(geometry.sections[0].points);
+			return 2 * count * (geometry.sections.length - 1) + (n('caps') ? 2 * (count - 2) : 0);
+		}
 		case 'tree': return 24 + 16 * n('tiers');
 		case 'rock': return 20 * (n('detail') + 1) ** 2;
 		case 'bush': return 80 * n('blobs');
@@ -14059,11 +14354,11 @@ function _tfValidateTypeGeometry(type, geometry, path, errors) {
 	if (typeof geometry !== 'object' || Array.isArray(geometry)) { errors.push(at('geometry') + ': ожидается объект'); return 0; }
 	const spec = TF_MODEL_TYPE_SPECS[effectiveType];
 	const previousErrors = errors.length;
-	for (const field of Object.keys(geometry)) {
-		if (!Object.hasOwn(spec, field)) { errors.push(at('geometry.' + field) + ': неизвестный параметр типа "' + effectiveType + '"'); continue; }
-		if (geometry[field] !== undefined) _tfValidateValue(spec[field], geometry[field], at('geometry.' + field), errors);
+	_tfValidateModelFields(spec, geometry, at('geometry'), errors, effectiveType);
+	if (errors.length === previousErrors) {
+		if (effectiveType === 'extrude' && geometry.holes?.length) _tfValidateModelHoles(geometry, at('geometry'), errors);
+		if (effectiveType === 'loft') _tfValidateModelLoft(geometry.sections, at('geometry.sections'), errors);
 	}
-	if (Object.hasOwn(spec, 'points') && geometry.points === undefined) errors.push(at('geometry.points') + ': обязательный параметр');
 	if (effectiveType === 'cylinder' && geometry.radiusTop === 0 && geometry.radiusBottom === 0) {
 		errors.push(at('geometry') + ': radiusTop и radiusBottom не могут быть одновременно равны 0');
 	}
@@ -14234,7 +14529,7 @@ function _tfPrepareModelRecipe(recipe, errors) {
  * @param {object} [options] Рецепт модели (чистые данные; экземпляры THREE.Material и FogManager допустимы).
  * @param {string} [options.name='tfModel'] Имя группы.
  * @param {string} [options.preset] Имя пресета из `TF_MODEL_PRESETS`; остальные поля переопределяют его (`materials` сливается по именам).
- * @param {string} [options.type='box'] Тип одиночной модели: box/sphere/cylinder/cone/torus/capsule/plane/lathe/extrude/tube или tree/rock/bush/grass/flower/sword/fist.
+ * @param {string} [options.type='box'] Тип одиночной модели: box/sphere/cylinder/cone/torus/capsule/plane/lathe/extrude/loft/tube или tree/rock/bush/grass/flower/sword/fist.
  * @param {object} [options.geometry] Параметры типа (см. `createModelSchema().types`).
  * @param {object} [options.materials] Палитра: имя → параметры MeshStandardMaterial или экземпляр; детали ссылаются через `material: 'имя'`.
  * @param {THREE.Material|object|string} [options.material] Общий материал деталей без собственного (экземпляр, параметры или имя палитры).

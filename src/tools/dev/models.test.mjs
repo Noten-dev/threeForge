@@ -302,6 +302,113 @@ function signedVolume(geometry) {
 	return total;
 }
 
+test('extrude: два сквозных отверстия, оба направления обхода и фаска', () => {
+	const points = [[-3, -2], [-3, 2], [3, 2], [3, -2]];
+	const hole = [[-2, -1], [-2, 1], [-1, 1], [-1, -1], [-2, -1]];
+	const other = [[1, -1], [2, -1], [2, 1], [1, 1]];
+	for (const reverse of [false, true]) {
+		for (const bevel of [0, 0.1]) {
+			const geometry = { points: reverse ? points.toReversed() : points, holes: [hole, other], depth: 0.5, bevel };
+			const model = createModel({ type: 'extrude', geometry });
+			const mesh = model.children[0];
+			const ray = (origin, direction) => new THREE.Raycaster(new THREE.Vector3(...origin), new THREE.Vector3(...direction)).intersectObject(mesh);
+			closedSurface(mesh.geometry);
+			for (const x of [-1.5, 1.5]) {
+				assert.equal(ray([x, 0, 1], [0, 0, -1]).length, 0);
+				assert.equal(ray([x, 0, -1], [0, 0, 1]).length, 0);
+			}
+			assert.ok(ray([0, 0, 1], [0, 0, -1]).length > 0, 'перемычка между отверстиями остаётся');
+			const wall = ray([-1.5, 0, 0.25], [1, 0, 0])[0];
+			assert.ok(wall && Math.abs(wall.point.x - (-1 - bevel)) < 1e-6, 'стенка отверстия видна изнутри; фаска сужает вырез в середине');
+			if (bevel === 0) assert.ok(Math.abs(signedVolume(mesh.geometry) - 10) < 1e-6);
+			model.dispose();
+		}
+	}
+});
+
+test('extrude: валидатор различает некорректные границы отверстий', () => {
+	const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+	const points = rect(0, 0, 6, 6);
+	for (const [holes, error] of [
+		[[rect(7, 1, 8, 2)], /holes\[0\].*внутри/],
+		[[rect(0, 1, 2, 2)], /holes\[0\].*внутри/],
+		[[rect(5, 1, 7, 2)], /holes\[0\].*внутри/],
+		[[rect(1, 1, 3, 3), rect(3, 2, 4, 4)], /holes\[1\].*holes\[0\]/],
+		[[rect(1, 1, 3, 3), rect(2, 2, 4, 4)], /holes\[1\].*holes\[0\]/],
+		[[rect(1, 1, 5, 5), rect(2, 2, 4, 4)], /holes\[1\].*holes\[0\]/],
+		[[[[1, 1], [3, 3], [1, 3], [3, 1]]], /holes\[0\].*самого себя/],
+		[[[[1, 1], [2, Infinity], [3, 1]]], /holes\[0\]\[1\]/]
+	]) {
+		const recipe = { type: 'extrude', geometry: { points, holes } };
+		assert.match(validateModelRecipe(recipe).errors.join(), error);
+		assert.throws(() => createModel(recipe), error);
+	}
+});
+
+test('loft: три смещённых сечения, правильные торцы и открытый вариант', () => {
+	const profile = (x, y, s) => [[x, y], [x + 2 * s, y], [x + 2 * s, y + s], [x + s, y + s], [x + s, y + 2 * s], [x, y + 2 * s]];
+	const sections = [{ z: -1, points: profile(-2, -1, 1) }, { z: 0, points: profile(1, -2, 1) }, { z: 2, points: profile(2, 0, 0.5) }];
+	for (const reverse of [false, true]) {
+		const rings = sections.map(({ z, points }, i) => ({ z, points: reverse ? points.toReversed() : i === 1 ? [...points, points[0]] : points }));
+		for (const caps of [undefined, false]) {
+			const model = createModel({ type: 'loft', geometry: { sections: rings, caps } });
+			const mesh = model.children[0];
+			assert.deepEqual(new THREE.Box3().setFromObject(model, true).min.toArray(), [-2, -2, -1]);
+			assert.deepEqual(new THREE.Box3().setFromObject(model, true).max.toArray(), [3, 1, 2]);
+			assert.ok(mesh.geometry.attributes.normal.array.every(Number.isFinite));
+			assert.ok(mesh.geometry.attributes.uv.array.every(Number.isFinite));
+			const ray = (x, y, z, dz) => new THREE.Raycaster(new THREE.Vector3(x, y, z), new THREE.Vector3(0, 0, dz), 0, 0.02).intersectObject(mesh)[0];
+			const top = ray(2.2, 0.25, 2.01, -1), bottom = ray(-1.75, -0.75, -1.01, 1);
+			assert.equal(ray(2.75, 0.75, 2.01, -1), undefined, 'вырез в вогнутом торце остаётся');
+			if (caps === false) {
+				assert.equal(top, undefined);
+				assert.equal(bottom, undefined);
+				assert.equal(mesh.geometry.index.count / 3, 24);
+			} else {
+				assert.equal(top?.face.normal.z, 1);
+				assert.equal(bottom?.face.normal.z, -1);
+				closedSurface(mesh.geometry);
+				assert.ok(Math.abs(signedVolume(mesh.geometry) - 6.5) < 1e-6);
+			}
+			model.dispose();
+		}
+	}
+});
+
+test('loft: валидация сечений до сборки и бюджет обеих форм с копиями', () => {
+	const points = [[0, 0], [1, 0], [1, 1], [0, 1]];
+	const first = { z: 0, points };
+	for (const [sections, error] of [
+		[undefined, /sections: обязательный/],
+		[[first], /sections: массив/],
+		[[first, { points }], /sections\[1\]\.z: обязательный/],
+		[[first, { z: Infinity, points }], /sections\[1\]\.z: ожидается/],
+		[[first, { z: 1, points, extra: true }], /sections\[1\]\.extra/],
+		[[first, { z: 0, points }], /sections\[1\]\.z.*возрастания/],
+		[[first, { z: -1, points }], /sections\[1\]\.z.*возрастания/],
+		[[first, { z: 1, points: points.slice(0, 3) }], /sections\[1\]\.points.*число вершин/],
+		[[first, { z: 1, points: points.toReversed() }], /sections\[1\]\.points.*обхода/],
+		[[first, { z: 1, points: [[0, 0], [1, 0], [2, 0], [1, 1]] }], /sections\[1\]\.points.*коллинеарные/]
+	]) {
+		const recipe = { type: 'loft', geometry: { sections } };
+		assert.match(validateModelRecipe(recipe).errors.join(), error);
+		assert.throws(() => createModel(recipe), error);
+	}
+	const circle = radius => Array.from({ length: 64 }, (_, i) => {
+		const angle = i * Math.PI / 32;
+		return [radius * Math.cos(angle), radius * Math.sin(angle)];
+	});
+	const ring = circle(2);
+	const repeat = { count: 1024, step: [3, 0, 0] };
+	const extrude = { type: 'extrude', geometry: { points: ring }, repeat };
+	assert.equal(validateModelRecipe({ parts: [extrude] }).ok, true);
+	extrude.geometry.holes = [circle(1)];
+	const loft = { type: 'loft', geometry: { sections: Array.from({ length: 5 }, (_, z) => ({ z, points: ring })) }, repeat };
+	for (const part of [extrude, loft]) {
+		assert.match(validateModelRecipe({ parts: [part] }).errors.join(), /бюджет треугольников/);
+	}
+});
+
 test('merge: один меш на материал, winding зеркальных копий, bounds и dispose', () => {
 	const recipe = {
 		materials: { m: { color: 0xff0000 } },
@@ -405,12 +512,15 @@ test('createModelSchema: JSON-safe, заморожена, покрывает т�
 	const json = JSON.stringify(schema);
 	assert.ok(json.length > 1000);
 	assert.equal(schema.version, 3);
-	for (const type of ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'plane', 'lathe', 'extrude', 'tube', 'tree', 'rock', 'bush', 'grass', 'flower', 'sword', 'fist']) {
+	for (const type of ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'plane', 'lathe', 'extrude', 'loft', 'tube', 'tree', 'rock', 'bush', 'grass', 'flower', 'sword', 'fist']) {
 		assert.ok(schema.types[type] !== undefined, 'тип ' + type);
 	}
 	assert.equal(schema.types.box.params.width.default, 1);
 	assert.equal(schema.types.lathe.params.points.type, 'points[x,y]');
 	assert.equal(schema.types.lathe.params.points.nonNegativeX, true);
+	assert.equal(schema.types.extrude.params.holes.items.type, 'points[x,y]');
+	assert.equal(schema.types.loft.params.sections.items.fields.z.required, true);
+	assert.equal(schema.types.loft.params.caps.default, true);
 	for (const { name } of getModelPresets()) assert.ok(schema.presets[name] !== undefined, 'описание пресета ' + name);
 	assert.throws(() => { schema.types.box.params.width.default = 5; }, TypeError);
 	assert.equal(getModelPreset('house').name, 'house');

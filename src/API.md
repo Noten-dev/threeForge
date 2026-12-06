@@ -616,7 +616,8 @@ scene.add(swords.group);
 - `capsule`: `radius` (0.25), `length` (0.5) — высота цилиндрической части; итог `length + 2·radius`, ось Y.
 - `plane`: `width/height` (1), `widthSegments/heightSegments` (1). Плоскость XY, нормаль +Z, материал автоматически `DoubleSide`.
 - `lathe`: `points` — профиль `[[x ≥ 0, y], …]` (2–128 точек), `segments` (20), `phiStart` (0), `phiLength` (2π). Тело вращения вокруг Y: вазы, башни, кубки.
-- `extrude`: `points` — плоский контур `[[x, y], …]` (3–256, замыкается сам), `depth` (1) вдоль +Z, `bevel` (0), `bevelSegments` (2), `curveSegments` (4).
+- `extrude`: `points` — внешний контур XY, `holes` — до 16 сквозных вырезов внутри него; `depth` (1) вдоль +Z, `bevel` (0), `bevelSegments` (2), `curveSegments` (4). Контуры замыкаются автоматически.
+- `loft`: `sections` — 2–64 объекта `{ z, points }` со строго возрастающим `z`, одинаковым числом вершин и направлением обхода; боковые стенки соединяют вершины по индексу. `caps` (true) закрывает оба торца. Ограничения контуров и примеры — [MODELS.md](MODELS.md#контуры-extrude-и-loft).
 - `tube`: `points` — `[[x, y, z], …]` (2–256), `radius` (0.05), `tubularSegments` (32), `radialSegments` (8), `closed` (false). Труба вдоль сглаженной кривой Catmull-Rom.
 
 Ошибки рецепта бросаются с путём детали (`createModel: parts[2](lid): …`) до
