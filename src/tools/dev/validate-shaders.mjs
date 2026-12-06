@@ -28,11 +28,9 @@ async function resolveGlslang() {
 	console.log('glslang не найден — скачиваю 16.6.0 в tools/dev/bin/ …');
 	const res = await fetch(GLSLANG_URL);
 	if (!res.ok) throw new Error('не удалось скачать glslang: HTTP ' + res.status);
-	const tgz = path.join(os.tmpdir(), 'glslang16.tar.gz');
-	fs.writeFileSync(tgz, Buffer.from(await res.arrayBuffer()));
 	fs.mkdirSync(path.dirname(local), { recursive: true });
-	execFileSync('tar', ['-xzf', tgz, '-C', path.dirname(local), '--strip-components=2',
-		'glslang-16.6.0-linux-x86_64/bin/glslang'], { stdio: 'pipe' });
+	execFileSync('tar', ['-xz', '-C', path.dirname(local), '--strip-components=1', 'bin/glslang'],
+		{ input: Buffer.from(await res.arrayBuffer()), stdio: 'pipe' });
 	fs.chmodSync(local, 0o755);
 	return local;
 }

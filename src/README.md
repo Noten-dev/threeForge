@@ -26,13 +26,12 @@
 | [`MODELS.md`](MODELS.md) | Руководство по рецептам `createModel`: формат, палитры, иерархии, mirror/repeat, пресеты, цикл агента, чек-лист качества |
 | [`QUICKSTART.md`](QUICKSTART.md) | Руководство по интеграции: подключение, рабочий минимум, открытый мир, физика, ввод/звук, частицы, оптимизация, чек-лист ошибок |
 | [`CHANGELOG.md`](CHANGELOG.md) | История релизов и ещё не выпущенных изменений |
-| [`../PLAN-fixes.md`](../PLAN-fixes.md) | План и статусы v2.9 (горизонт, contact-AO, дневной режим) + разбор причин |
+| [`../PLAN.md`](../PLAN.md) | Единый план открытых задач ThreeForge |
 | [`tools/dev/`](tools/dev/) | Dev-стенд: GLSL-валидатор (`npm run shaders`), smoke-тесты (`npm run smoke`, `npm run shadow`, `npm run showcase`), headless-скриншоты демо (`npm run shot`) |
 
 ## Быстрый вход (для агента)
 
-Правила и команды — в [`../AGENTS.md`](../AGENTS.md),
-план и результаты аудита — в [`../AUDIT.md`](../AUDIT.md).
+Правила и команды — в [`../AGENTS.md`](../AGENTS.md).
 
 1. Прочитать **AGENT_GUIDE.md**, затем **QUICKSTART.md** — TL;DR и раздел «Подключение» (import map / npm).
 2. Поставить `three@0.186.0` (ровно r186 — модуль опирается на `THREE.Timer` и внутренние shadow-классы).
@@ -112,15 +111,14 @@ npm run perf:showcase -- --quick  # проверка стенда, не базо
 > командой `npm run standalone` в `examples/sword-field-standalone.html`
 > (артефакт в git не кладётся).
 
-> **v2.9 Horizon & Contact-AO & Day fix** — три визуальных/рендерных фикса с полными
-> разборами в [PLAN-fixes.md](../PLAN-fixes.md): **H1** вуаль горизонта неба
+> **v2.9 Horizon & Contact-AO & Day fix** — три исправления рендера
+> (подробности в [CHANGELOG.md](CHANGELOG.md)): **H1** вуаль горизонта неба
 > (непрерывность тумана на силуэте, `SkyDome.bindFog`); **S1–S4** SSAO как контактная
 > подсветка стыков (квадратичный спад по дистанции окклюдера, плотные дефолты,
 > применение только к ambient-составляющей через `uAOAmbient`/`ao.lights`) — исчезли
 > «обволакивающие» ореолы вместо теней; **D2** дневной режим с CSM: shadow-map луны
 > существует с первого кадра (`needsUpdate`), иначе PCF/PCFSoft ловил
-> GL INVALID_OPERATION на всех draw освещаемых материалов. Демо восстановлено,
-> headless-скриншоты до/после — `npm run shot`, доказательства в `shots/`.
+> GL INVALID_OPERATION на всех draw освещаемых материалов.
 
 > **Примечание v2.7:** в файл движка внесён Shadow Overhaul (метки SH1..SH9 в
 > CHANGELOG) — токен-поток больше не совпадает с оригиналом v2.6.0; проверка
