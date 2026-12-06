@@ -580,13 +580,15 @@ scene.add(swords.group);
 
 | Опция | Поведение |
 |---|---|
-| `preset` | Имя из `TF_MODEL_PRESETS` (`house`, `windmill`, `well`, `cart`, `character`, `torch`, `tower`, `campfire`); остальные поля переопределяют пресет, `materials` сливается по именам |
+| `preset` | Имя из `TF_MODEL_PRESETS` (`house`, `windmill`, `well`, `cart`, `character`, `torch`, `tower`, `campfire`, `rover`); остальные поля переопределяют пресет, `materials` сливается по именам |
 | `type` | Одиночная модель: `box` (по умолчанию), `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `lathe`, `extrude`, `tube`, `sword`, `fist`, `tree`, `rock`, `bush`, `grass`, `flower`. Недопустим вместе с `parts` |
 | `geometry` | Параметры типа (см. ниже и `createModelSchema().types`) |
 | `materials` | Палитра: имя → параметры `MeshStandardMaterial` или экземпляр; детали ссылаются через `material: 'имя'`. Одно имя — один экземпляр на модель |
 | `material` | Общий материал деталей без собственного: имя палитры, параметры или экземпляр |
 | `color` | Быстрый цвет одиночной модели (шорткат материала) |
-| `parts` | Детали: `{name, type, geometry, material, color, parts, position, rotation, scale, mirror, repeat, castShadow, receiveShadow}`. Деталь с `parts` — подгруппа-«сустав» (без собственной геометрии); `material`/тени наследуются потомками |
+| `components` | Библиотека деталей; `parts[].use` ссылается на определение |
+| `overrides` | Правки по путям стабильных `id`, например `axle/wheel/tire`, до `repeat` и `mirror`. При `use` пути считаются от дочерних деталей экземпляра. [Правила и пример](MODELS.md#12-адресные-правки) |
+| `parts` | Детали: `{id, name, use, overrides, type, geometry, material, color, parts, position, rotation, scale, mirror, repeat, castShadow, receiveShadow}`. Деталь с `parts` — подгруппа-«сустав» (без собственной геометрии); `material`/тени наследуются потомками |
 | `mirror` | В детали: `'x' | 'y' | 'z'` или массив осей — зеркальные копии относительно плоскости axis=0 родителя; имена `_mirror[_ось]` |
 | `repeat` | В детали: `{count, mode: 'line', step, rotateStep?}` или `{count, mode: 'circle', axis?, center?, arc?, orient?, step?}`; имена копий `_1..N`; `step` в `circle` даёт спираль |
 | `anchor` | `origin` (исходные pivot), `base` (центр XZ, низ Y=0), `center` (центр bounds). Вычисляется после трансформаций деталей, **до** трансформации корня |

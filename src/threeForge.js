@@ -13410,21 +13410,21 @@ const TF_MODEL_PRESETS = _tfDeepFreeze({
 		materials: { body: { color: 0xc78d39, metalness: 0.35 }, tire: { color: 0x252c35 }, metal: { color: 0x96b5c4, metalness: 0.7 }, lens: { color: 0x55ccff, emissive: 0x116699 } },
 		components: {
 			wheel: { parts: [
-				{ type: 'torus', geometry: { radius: 0.3, tube: 0.12 }, rotation: [0, Math.PI / 2, 0], material: 'tire' },
-				{ type: 'cylinder', geometry: { radius: 0.2, height: 0.25 }, rotation: [0, 0, Math.PI / 2], material: 'metal' }
+				{ id: 'tire', type: 'torus', geometry: { radius: 0.3, tube: 0.12 }, rotation: [0, Math.PI / 2, 0], material: 'tire' },
+				{ id: 'hub', type: 'cylinder', geometry: { radius: 0.2, height: 0.25 }, rotation: [0, 0, Math.PI / 2], material: 'metal' }
 			] },
 			axle: { parts: [
-				{ type: 'cylinder', geometry: { radius: 0.07, height: 1.65 }, rotation: [0, 0, Math.PI / 2], material: 'metal' },
-				{ use: 'wheel', name: 'wheel', position: [0.85, 0, 0], mirror: 'x' }
+				{ id: 'shaft', type: 'cylinder', geometry: { radius: 0.07, height: 1.65 }, rotation: [0, 0, Math.PI / 2], material: 'metal' },
+				{ id: 'wheel', use: 'wheel', name: 'wheel', position: [0.85, 0, 0], mirror: 'x' }
 			] }
 		},
 		parts: [
-			{ name: 'chassis', type: 'box', geometry: { width: 1.3, height: 0.45, depth: 2, bevel: 0.09 }, position: [0, 0.7, 0], material: 'body' },
-			{ use: 'axle', name: 'axle', position: [0, 0.42, -0.7], repeat: { count: 3, step: [0, 0, 0.7] } },
-			{ name: 'mast', type: 'cylinder', geometry: { radius: 0.06, height: 0.9 }, position: [0, 1.3, -0.3], material: 'metal' },
-			{ name: 'head', position: [0, 1.8, -0.3], parts: [
-				{ type: 'box', geometry: { width: 0.65, height: 0.28, depth: 0.35, bevel: 0.04 }, material: 'body' },
-				{ type: 'sphere', geometry: { radius: 0.09 }, position: [0.18, 0, 0.18], mirror: 'x', material: 'lens' }
+			{ id: 'chassis', name: 'chassis', type: 'box', geometry: { width: 1.3, height: 0.45, depth: 2, bevel: 0.09 }, position: [0, 0.7, 0], material: 'body' },
+			{ id: 'axle', use: 'axle', name: 'axle', position: [0, 0.42, -0.7], repeat: { count: 3, step: [0, 0, 0.7] } },
+			{ id: 'mast', name: 'mast', type: 'cylinder', geometry: { radius: 0.06, height: 0.9 }, position: [0, 1.3, -0.3], material: 'metal' },
+			{ id: 'head', name: 'head', position: [0, 1.8, -0.3], parts: [
+				{ id: 'housing', type: 'box', geometry: { width: 0.65, height: 0.28, depth: 0.35, bevel: 0.04 }, material: 'body' },
+				{ id: 'lens', type: 'sphere', geometry: { radius: 0.09 }, position: [0.18, 0, 0.18], mirror: 'x', material: 'lens' }
 			] }
 		]
 	}
@@ -13551,6 +13551,7 @@ function _tfModelBuildPart(part, path, ctx, inherited, index) {
 		object.castShadow = childDefaults.castShadow !== false;
 		object.receiveShadow = childDefaults.receiveShadow !== false;
 	}
+	if (part.id !== undefined) object.userData.modelPartId = part.id;
 	_tfModelTransform(object, part);
 	const repeat = _tfModelRepeat(part.repeat);
 	const instances = repeat === null ? [object] : _tfModelExpandRepeat(object, repeat);
@@ -13792,10 +13793,57 @@ const TF_MODEL_MAX_DEPTH = 64;
 const TF_MODEL_MAX_NODES = 10000;
 const TF_MODEL_MAX_TRIANGLES = 500000;
 
+const TF_MODEL_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+const TF_MODEL_OVERRIDE_KEYS = ['position', 'rotation', 'scale', 'geometry', 'material', 'color'];
+
+// Применяем правки только к свежераскрытым деталям. Объекты параметров и
+// внешние материалы могут быть общими с исходным рецептом: не меняем их.
+function _tfModelApplyOverrides(parts, overrides, path) {
+	const at = (path ? path + '.' : '') + 'overrides';
+	if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error(at + ': ожидается объект {путь: правка}');
+	const indexes = new WeakMap();
+	for (const address of Object.keys(overrides)) {
+		const ids = address.split('/');
+		const where = at + '[' + JSON.stringify(address) + ']';
+		if (ids.length > TF_MODEL_MAX_DEPTH || ids.some(id => !TF_MODEL_ID_PATTERN.test(id))) {
+			throw new Error(where + ': ожидается путь из ID через "/" (A–Z, a–z, 0–9, "_" или "-")');
+		}
+		let siblings = parts;
+		let target;
+		for (const id of ids) {
+			if (!Array.isArray(siblings)) throw new Error(where + ': путь не найден');
+			let index = indexes.get(siblings);
+			if (index === undefined) {
+				index = new Map();
+				for (const child of siblings) {
+					if (child.id !== undefined) index.set(child.id, index.has(child.id) ? null : child);
+				}
+				indexes.set(siblings, index);
+			}
+			target = index.get(id);
+			if (target === undefined) throw new Error(where + ': путь не найден');
+			if (target === null) throw new Error(where + ': неоднозначный ID ' + id);
+			siblings = target.parts;
+		}
+		const patch = overrides[address];
+		if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(where + ': правка должна быть объектом');
+		for (const key of Object.keys(patch)) {
+			if (!TF_MODEL_OVERRIDE_KEYS.includes(key)) throw new Error(where + '.' + key + ': поле нельзя переопределить');
+			const value = patch[key];
+			if (key === 'geometry') {
+				if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(where + '.geometry: ожидается объект');
+				const base = target.geometry;
+				if (base != null && (typeof base !== 'object' || Array.isArray(base))) throw new Error(where + '.geometry: исходные параметры должны быть объектом');
+				target.geometry = { ...base, ...value };
+			} else target[key] = value;
+		}
+	}
+}
+
 // Раскрытие библиотеки деталей до валидации/сборки. Не мутирует рецепт и runtime-материалы.
 function _tfModelResolveComponents(recipe) {
-	if (!recipe || recipe.components === undefined) return recipe;
-	const library = recipe.components;
+	if (recipe.components === undefined && recipe.overrides === undefined) return recipe;
+	const library = recipe.components === undefined ? {} : recipe.components;
 	if (!library || typeof library !== 'object' || Array.isArray(library)) throw new Error('components: ожидается объект {имя: деталь}');
 	let count = 0;
 	const expand = (part, path, stack = [], depth = 0) => {
@@ -13810,27 +13858,35 @@ function _tfModelResolveComponents(recipe) {
 			if (stack.includes(name)) throw new Error(path + '.use: цикл компонентов ' + [...stack, name].join(' → '));
 			result = { ...expand(library[name], 'components.' + name, [...stack, name], depth + 1), ...part };
 			delete result.use;
+			// ID принадлежит месту включения, а не определению компонента.
+			if (part.id === undefined) delete result.id;
 		}
 		if (Array.isArray(part.parts)) result.parts = expandParts(part.parts, path, stack, depth + 1);
+		if (part.use !== undefined && part.overrides !== undefined) {
+			_tfModelApplyOverrides(result.parts, part.overrides, path);
+			delete result.overrides;
+		}
 		return result;
 	};
 	const expandParts = (parts, path, stack, depth) => {
 		if (parts.length > TF_MODEL_MAX_NODES - count) throw new Error((path ? path + '.' : '') + 'parts: превышен лимит раскрытия компонентов');
-		return parts.map((child, i) => expand(child, _tfModelPartPath(child, i, path), stack, depth));
+		return Array.from(parts, (child, i) => expand(child, _tfModelPartPath(child, i, path), stack, depth));
 	};
 	// Проверяем также неиспользуемые определения: скрытых циклов в библиотеке нет.
 	const definitions = Object.fromEntries(Object.keys(library).map(name => [name, expand(library[name], 'components.' + name, [name])]));
 	const result = { ...recipe, components: definitions };
 	if (Array.isArray(recipe.parts)) result.parts = expandParts(recipe.parts, '', [], 0);
+	if (recipe.overrides !== undefined) _tfModelApplyOverrides(result.parts, recipe.overrides, '');
 	return result;
 }
 
 const TF_MODEL_SCHEMA = _tfDeepFreeze({
-	version: 2,
+	version: 3,
 	usage: 'createModel(recipe) → THREE.Group. Рекомендуемый цикл агента: getModelPresets()/createModelSchema() → рецепт → validateModelRecipe(recipe) → createModel(recipe).',
 	limits: { depth: TF_MODEL_MAX_DEPTH, nodes: TF_MODEL_MAX_NODES, triangles: TF_MODEL_MAX_TRIANGLES },
 	root: {
 		components: 'object — библиотека именованных деталей; ссылки use, максимум 64 уровня / 10000 раскрытых узлов',
+		overrides: 'object — правки деталей по путям ID от корня, после раскрытия компонентов и до repeat/mirror (см. override)',
 		name: 'string — имя группы (по умолчанию "tfModel" или имя пресета)',
 		preset: 'string — имя пресета из TF_MODEL_PRESETS; остальные поля переопределяют его, materials сливается по именам',
 		type: 'string — тип одиночной модели (недопустим вместе с parts)',
@@ -13851,6 +13907,8 @@ const TF_MODEL_SCHEMA = _tfDeepFreeze({
 	},
 	part: {
 		use: 'string — имя из components; поля детали заменяют поля определения целиком, трансформации не складываются',
+		id: 'string — стабильный ID среди соседних деталей (A–Z, a–z, 0–9, "_" или "-"); не наследуется корнем use',
+		overrides: 'object — только вместе с use; правки по путям ID от дочерних деталей экземпляра (см. override)',
 		name: 'string — имя узла для getObjectByName(); копии получают суффиксы _1..N (repeat) и _mirror[_ось] (mirror)',
 		type: 'string — тип геометрии (по умолчанию "box"); недопустим вместе с parts',
 		geometry: 'object — параметры типа (см. types)',
@@ -13865,6 +13923,11 @@ const TF_MODEL_SCHEMA = _tfDeepFreeze({
 		castShadow: 'boolean — переопределяет унаследованное',
 		receiveShadow: 'boolean — переопределяет унаследованное'
 	},
+	override: {
+		path: 'ID/ID/... — каждый сегмент находит одну исходную деталь среди соседей; не имя узла и не индекс копии',
+		fields: TF_MODEL_OVERRIDE_KEYS,
+		geometry: 'Параметры дополняют исходную geometry по ключам. Остальные поля заменяются целиком.'
+	},
 	materialDefaults: 'Создаваемый материал: MeshStandardMaterial { roughness: 0.75 }; vertexColors включается автоматически при вершинных цветах геометрии; DoubleSide для grass/flower/plane.',
 	types: _tfModelSchemaTypes(),
 	presets: TF_MODEL_PRESET_INFO
@@ -13877,8 +13940,8 @@ const TF_MODEL_SCHEMA = _tfDeepFreeze({
  */
 function createModelSchema() { return TF_MODEL_SCHEMA; }
 
-const TF_MODEL_ROOT_KEYS = ['components', 'name', 'preset', 'type', 'geometry', 'material', 'materials', 'color', 'parts', 'anchor', 'position', 'rotation', 'scale', 'castShadow', 'receiveShadow', 'merge', 'fog', 'sunShadow'];
-const TF_MODEL_PART_KEYS = ['use', 'name', 'type', 'geometry', 'material', 'color', 'parts', 'position', 'rotation', 'scale', 'mirror', 'repeat', 'castShadow', 'receiveShadow'];
+const TF_MODEL_ROOT_KEYS = ['components', 'overrides', 'name', 'preset', 'type', 'geometry', 'material', 'materials', 'color', 'parts', 'anchor', 'position', 'rotation', 'scale', 'castShadow', 'receiveShadow', 'merge', 'fog', 'sunShadow'];
+const TF_MODEL_PART_KEYS = ['use', 'id', 'overrides', 'name', 'type', 'geometry', 'material', 'color', 'parts', 'position', 'rotation', 'scale', 'mirror', 'repeat', 'castShadow', 'receiveShadow'];
 const TF_MODEL_REPEAT_KEYS = ['count', 'mode', 'step', 'rotateStep', 'axis', 'center', 'arc', 'orient'];
 
 function _tfValidateValue(spec, value, at, errors) {
@@ -14042,6 +14105,10 @@ function _tfValidatePart(part, path, palette, errors, inheritedMaterial, cost, c
 		if (!TF_MODEL_PART_KEYS.includes(key)) errors.push(path + ': неизвестное поле "' + key + '"');
 	}
 	if (part.use !== undefined) errors.push(path + '.use: требуется библиотека components с определением ' + String(part.use));
+	if (part.overrides !== undefined) errors.push(path + '.overrides: требуется use');
+	if (part.id !== undefined && (typeof part.id !== 'string' || !TF_MODEL_ID_PATTERN.test(part.id))) {
+		errors.push(path + '.id: непустая строка из A–Z, a–z, 0–9, "_" или "-"');
+	}
 	if (part.name !== undefined && typeof part.name !== 'string') errors.push(path + '.name: ожидается строка');
 	_tfValidateTransforms(part, path, errors);
 	_tfValidateShadowFlags(part, path, errors);
@@ -14080,9 +14147,17 @@ function _tfValidateParts(parts, path, palette, errors, material, cost, copies, 
 		errors.push((path ? path + '.' : '') + 'parts: превышен бюджет узлов (' + TF_MODEL_MAX_NODES + ')');
 		return;
 	}
+	let ids;
 	for (let i = 0; i < parts.length && (!cost || cost.nodes <= TF_MODEL_MAX_NODES); i++) {
 		const part = parts[i];
-		_tfValidatePart(part, _tfModelPartPath(part, i, path), palette, errors, material, cost, copies, depth);
+		const partPath = _tfModelPartPath(part, i, path);
+		const id = part?.id;
+		if (typeof id === 'string') {
+			ids ??= new Set();
+			if (ids.has(id)) errors.push(partPath + '.id: повторяющийся ID "' + id + '" среди соседних деталей');
+			ids.add(id);
+		}
+		_tfValidatePart(part, partPath, palette, errors, material, cost, copies, depth);
 	}
 }
 
@@ -14165,7 +14240,8 @@ function _tfPrepareModelRecipe(recipe, errors) {
  * @param {THREE.Material|object|string} [options.material] Общий материал деталей без собственного (экземпляр, параметры или имя палитры).
  * @param {number|string} [options.color] Быстрый цвет одиночной модели.
  * @param {object} [options.components] Библиотека деталей {имя: деталь}; parts[].use ссылается на определение. Поля экземпляра заменяют поля определения целиком.
- * @param {object[]} [options.parts] Детали: {name, type, geometry, material, color, parts, position, rotation, scale, mirror, repeat, castShadow, receiveShadow}.
+ * @param {object} [options.overrides] Правки деталей по путям стабильных ID (`axle/wheel/tire`), до repeat/mirror.
+ * @param {object[]} [options.parts] Детали с опциональными `id`, `name`, геометрией или вложенными `parts`. Деталь с `use` может задать собственные `overrides` для потомков.
  * @param {'origin'|'base'|'center'} [options.anchor='origin'] Локальный pivot до корневой трансформации.
  * @param {number[]} [options.position] [x,y,z]; rotation — Euler XYZ в радианах; scale — число или [x,y,z].
  * @param {boolean} [options.castShadow=true] / receiveShadow — общие настройки; наследуются деталями и переопределяются ими.

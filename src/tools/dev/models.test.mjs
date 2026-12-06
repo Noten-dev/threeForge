@@ -404,7 +404,7 @@ test('createModelSchema: JSON-safe, заморожена, покрывает т�
 	const schema = createModelSchema();
 	const json = JSON.stringify(schema);
 	assert.ok(json.length > 1000);
-	assert.equal(schema.version, 2);
+	assert.equal(schema.version, 3);
 	for (const type of ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'plane', 'lathe', 'extrude', 'tube', 'tree', 'rock', 'bush', 'grass', 'flower', 'sword', 'fist']) {
 		assert.ok(schema.types[type] !== undefined, 'тип ' + type);
 	}
@@ -552,6 +552,101 @@ test('components: внешние материалы сохраняют иден�
 	assert.equal(model.children[0].material, material);
 	assert.equal(model.children[1].material, material);
 	model.dispose(); assert.equal(disposed, 0); material.dispose();
+});
+
+test('адресная правка rover по ID изменяет колею и все копии, но не пресет', () => {
+	const base = createModel({ preset: 'rover' });
+	const options = JSON.parse(`{
+		"preset": "rover",
+		"overrides": {
+			"axle/wheel": { "position": [1.05, 0, 0] },
+			"axle/wheel/tire": { "geometry": { "tube": 0.16 }, "material": "metal" }
+		}
+	}`);
+	assert.deepEqual(validateModelRecipe(options), { ok: true, errors: [] });
+	const variant = createModel(options);
+	try {
+		for (const [model, halfTrack, tube] of [[base, 0.85, 0.12], [variant, 1.05, 0.16]]) {
+			const axles = model.children.filter(node => node.userData.modelPartId === 'axle');
+			assert.equal(axles.length, 3);
+			for (const axle of axles) {
+				const wheels = axle.children.filter(node => node.userData.modelPartId === 'wheel');
+				assert.deepEqual(wheels.map(wheel => wheel.position.x), [halfTrack, -halfTrack]);
+				for (const wheel of wheels) {
+					const tire = wheel.children.find(node => node.userData.modelPartId === 'tire');
+					assert.equal(tire.geometry.parameters.radius, 0.3);
+					assert.equal(tire.geometry.parameters.tube, tube);
+					assert.equal(tire.material.color.getHex(), model === variant ? 0x96b5c4 : 0x252c35);
+				}
+			}
+		}
+		assert.ok(new THREE.Box3().setFromObject(variant, true).getSize(new THREE.Vector3()).x
+			> new THREE.Box3().setFromObject(base, true).getSize(new THREE.Vector3()).x);
+		assert.equal(getModelPreset('rover').components.wheel.parts.find(part => part.id === 'tire').geometry.tube, 0.12);
+	} finally { base.dispose(); variant.dispose(); }
+});
+
+test('правки экземпляра изолированы; корневой путь не зависит от порядка или имён', () => {
+	const recipe = {
+		components: { module: { id: 'template', parts: [
+			{ id: 'spacer', name: 'same' },
+			{ id: 'panel', name: 'same', geometry: { width: 2, depth: 3 } }
+		] } },
+		parts: [
+			{ use: 'module', id: 'left', overrides: { panel: { geometry: { width: 4 }, rotation: [0, 0.5, 0] } } },
+			{ use: 'module', id: 'right' },
+			{ use: 'module' }, { use: 'module' }
+		],
+		overrides: { 'left/panel': { geometry: { depth: 5 }, scale: [2, 1, 1] } }
+	};
+	recipe.components.module.parts.reverse();
+	recipe.components.module.parts[0].name = 'renamed';
+	const saved = JSON.stringify(recipe);
+	const model = createModel(recipe);
+	try {
+		const [left, right, ...anonymous] = model.children;
+		const panel = group => group.children.find(child => child.userData.modelPartId === 'panel');
+		assert.equal(panel(left).geometry.parameters.width, 4);
+		assert.equal(panel(left).geometry.parameters.depth, 5);
+		assert.equal(panel(left).rotation.y, 0.5);
+		assert.equal(panel(left).scale.x, 2);
+		for (const group of [right, ...anonymous]) {
+			assert.equal(panel(group).geometry.parameters.width, 2);
+			assert.equal(panel(group).geometry.parameters.depth, 3);
+			assert.equal(panel(group).rotation.y, 0);
+			assert.equal(panel(group).scale.x, 1);
+		}
+		assert.ok(anonymous.every(group => group.userData.modelPartId === undefined));
+		assert.equal(JSON.stringify(recipe), saved);
+	} finally { model.dispose(); }
+});
+
+test('адресные правки отклоняют ошибочные пути и поля и учитываются в бюджете', () => {
+	const part = { id: 'panel', type: 'plane', repeat: { count: 10, step: [1, 0, 0] } };
+	for (const [recipe, error] of [
+		[{ parts: [{ id: 'a/b' }] }, /\.id/],
+		[{ parts: [part, part] }, /повторяющийся ID/],
+		[{ parts: [part, part], overrides: { panel: { scale: 2 } } }, /неоднозначный ID/],
+		[{ parts: [part], overrides: { panel_1: { scale: 2 } } }, /overrides\["panel_1"\].*не найден/],
+		[{ parts: [part], overrides: { 'panel/': { scale: 2 } } }, /ожидается путь/],
+		[{ parts: [part], overrides: { 'panel/child': { scale: 2 } } }, /не найден/],
+		[{ parts: [part], overrides: { panel: { id: 'other' } } }, /\.id: поле нельзя/],
+		[{ parts: [part], overrides: { panel: null } }, /правка должна быть объектом/],
+		[{ parts: [part], overrides: { panel: { geometry: [] } } }, /\.geometry: ожидается объект/],
+		[{ parts: [part], overrides: { panel: { material: 'missing' } } }, /\.material.*missing/],
+		[{ parts: [{ ...part, overrides: {} }] }, /overrides: требуется use/],
+		[{ parts: [{ use: 'a', overrides: { panel: {} } }], components: { a: {} } }, /overrides\["panel"\].*не найден/],
+		[{ parts: [{ ...part, repeat: { ...part.repeat, count: 62 } }],
+			overrides: { panel: { geometry: { widthSegments: 64, heightSegments: 64 } } } }, /бюджет треугольников/]
+	]) {
+		const check = validateModelRecipe(recipe);
+		assert.equal(check.ok, false);
+		assert.match(check.errors.join('; '), error);
+		assert.throws(() => createModel(recipe), { message: 'createModel: ' + check.errors.join('; ') });
+	}
+	const model = createModel({ parts: [part], overrides: { panel: { geometry: { width: 3 } } } });
+	try { assert.equal(model.children[0].geometry.parameters.width, 3); }
+	finally { model.dispose(); }
 });
 
 test('валидация и сборка одинаково отклоняют пропуски и несовместимые параметры', () => {
