@@ -14,6 +14,7 @@
     "test:gltf:webgl": "node src/tools/dev/gltf-webgl.mjs",
     "test:weather": "node --test src/tools/dev/weather.test.mjs",
     "test:terrain": "node --test src/tools/dev/terrain-streamer.test.mjs",
+    "test:physics": "node --test src/tools/dev/physics-world.test.mjs src/tools/dev/physics-audit.test.mjs",
     "test:weather:webgl": "node src/tools/dev/weather-webgl.mjs",
     "test:server": "node --test src/tools/dev/serve.test.mjs",
     "serve": "node src/tools/dev/serve.mjs",

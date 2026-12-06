@@ -211,8 +211,11 @@ const Engine = class extends EventDispatcher {
 		this._accumulator += dt;
 		this.stats.simSteps = 0;
 		let steps = 0;
-		while (this._accumulator >= this.fixedTimeStep && steps < this.maxSubSteps) {
+		while (steps < this.maxSubSteps) {
 			const h = this.fixedTimeStep;
+			// Different render cadences can sum to just under the same tick
+			// boundary because of rounding. Do not lose that fixed update.
+			if (!(this._accumulator >= h * (1 - 1e-12))) break;
 			this.simTime += h;
 			const systems = this.systems;
 			for (let i = 0; i < systems.length; i++) {
@@ -222,7 +225,7 @@ const Engine = class extends EventDispatcher {
 					else sys.fixedUpdate(h, this);
 				}
 			}
-			this._accumulator -= h;
+			this._accumulator = Math.max(0, this._accumulator - h);
 			steps++;
 		}
 		if (steps === this.maxSubSteps && this._accumulator > this.fixedTimeStep) {
@@ -7056,9 +7059,16 @@ const PhysicsWorld = class {
 		_physDelta.subVectors(b.position, a.position);
 		const rSum = a.radius + b.radius;
 		const distSq = _physDelta.lengthSq();
-		if (distSq >= rSum * rSum || distSq === 0) return;
+		if (distSq >= rSum * rSum) return;
 		const dist = Math.sqrt(distSq);
-		_physNormal.copy(_physDelta).multiplyScalar(1 / dist);
+		if (dist > 0) {
+			_physNormal.copy(_physDelta).multiplyScalar(1 / dist);
+		} else {
+			// Coincident centers have no normal. Keep the incoming side if known.
+			_physNormal.subVectors(b.prevPosition, a.prevPosition);
+			if (_physNormal.lengthSq() > 0) _physNormal.normalize();
+			else _physNormal.set(1, 0, 0);
+		}
 		const depth = rSum - dist;
 		const point = _physTmp1.copy(a.position).addScaledVector(_physNormal, a.radius);
 		this._resolve(a, b, _physNormal, depth, point);
@@ -7073,8 +7083,31 @@ const PhysicsWorld = class {
 		const distSq = _physNormal.lengthSq();
 		if (distSq >= sphere.radius * sphere.radius) return;
 		let dist = Math.sqrt(distSq);
-		if (dist === 0) { _physNormal.set(0, 1, 0); dist = 1e-4; }
-		else _physNormal.multiplyScalar(1 / dist);
+		if (dist === 0) {
+			// The closest point on the solid is the center itself. Find the
+			// nearest surface instead and include the distance to it in depth.
+			const x = sphere.position.x - box.position.x;
+			const y = sphere.position.y - box.position.y;
+			const z = sphere.position.z - box.position.z;
+			const gapX = box.halfExtents.x - Math.abs(x);
+			const gapY = box.halfExtents.y - Math.abs(y);
+			const gapZ = box.halfExtents.z - Math.abs(z);
+			let gap;
+			if (gapY <= gapX && gapY <= gapZ) {
+				_physNormal.set(0, y < 0 ? -1 : 1, 0);
+				gap = gapY;
+			} else if (gapX <= gapZ) {
+				_physNormal.set(x < 0 ? -1 : 1, 0, 0);
+				gap = gapX;
+			} else {
+				_physNormal.set(0, 0, z < 0 ? -1 : 1);
+				gap = gapZ;
+			}
+			_physDelta.addScaledVector(_physNormal, gap);
+			dist = -gap;
+		} else {
+			_physNormal.multiplyScalar(1 / dist);
+		}
 		const depth = sphere.radius - dist;
 		this._resolve(box, sphere, _physNormal, depth, _physDelta);
 	}
