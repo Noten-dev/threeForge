@@ -2,9 +2,61 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import {
-	createModel, createRockGeometry, createBushGeometry,
+	createAnimationBudget, createModel, createRockGeometry, createBushGeometry,
 	createModelSchema, validateModelRecipe, getModelPresets, getModelPreset
 } from '../../threeForge.js';
+
+test('бюджет ограничивает выборки, отдаёт слот приоритету, но не теряет время остальных', () => {
+	const budget = createAnimationBudget({ maxUpdatesPerFrame: 1 });
+	const updates = [];
+	budget.add({ update: dt => updates.push(['far', dt]) });
+	budget.add({ update: dt => updates.push(['near', dt]) }, { priority: 0.25 });
+	for (let i = 0; i < 8; i++) assert.equal(budget.update(0.125), 1);
+	assert.deepEqual(updates.slice(0, 3), [['near', 0.125], ['near', 0.125], ['far', 0.375]]);
+	let elapsed = 0;
+	for (const [actor, dt] of updates) if (actor === 'far') elapsed += dt;
+	assert.equal(elapsed, 0.75);
+	assert.equal(budget.update(0), 0);
+	budget.dispose();
+});
+
+test('редкая выборка и отключение сохраняют время, удаление освобождает регистрацию', () => {
+	const budget = createAnimationBudget({ maxUpdatesPerFrame: 2 });
+	const deltas = [];
+	const animator = { update: dt => deltas.push(dt) };
+	const entry = budget.add(animator, { minInterval: 1 / 30 });
+	for (let i = 0; i < 120; i++) assert.equal(budget.update(1 / 60), i % 2);
+	assert.equal(deltas.length, 60);
+	assert.ok(Math.abs(deltas.reduce((a, b) => a + b, 0) - 2) < 1e-12);
+	entry.configure({ enabled: false });
+	assert.equal(budget.update(0.25), 0);
+	assert.equal(budget.update(0.25), 0);
+	entry.configure({ enabled: true });
+	assert.equal(budget.update(0.25), 1);
+	assert.equal(deltas.at(-1), 0.75);
+	const next = createAnimationBudget({ maxUpdatesPerFrame: 1 });
+	assert.throws(() => next.add(animator), /уже зарегистрирован/);
+	entry.remove();
+	entry.remove();
+	assert.equal(budget.size, 0);
+	next.add(animator);
+	next.dispose();
+	budget.add(animator);
+	assert.equal(budget.update(0.125), 1);
+	budget.dispose();
+	assert.equal(budget.update(1), 0);
+});
+
+test('бюджет не вызывает удалённую запись в текущем кадре и использует освободившийся слот', () => {
+	const budget = createAnimationBudget({ maxUpdatesPerFrame: 2 });
+	const calls = [];
+	budget.add({ update: () => { calls.push('first'); removed.remove(); } }, { priority: 1 });
+	const removed = budget.add({ update: () => calls.push('removed') });
+	budget.add({ update: dt => calls.push(dt) });
+	assert.equal(budget.update(0.125), 2);
+	assert.deepEqual(calls, ['first', 0.125]);
+	budget.dispose();
+});
 
 // Проверка топологии по позициям, независимо от дублирования UV/нормалей.
 function closedSurface(geometry) {

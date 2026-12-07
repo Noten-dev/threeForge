@@ -106,7 +106,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 1.55: гигиена шейдерных патчей** (4): `tfAddProgramCacheKey`, `tfRecordPatch`, `tfChainOnBeforeCompile`, `cloneMaterialPatched`
 - **часть 1.58: Gameplay Kit** (12): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`, `createModel`
 - **модели v2: рецепты и инструменты агента** (5): `createModelSchema`, `validateModelRecipe`, `getModelPresets`, `getModelPreset`, `TF_MODEL_PRESETS`
-- **импорт моделей и prefab** (4): `createGLTFCache`, `createModelPrefab`, `createModelPrefabBatch`, `validateModelPrefab`
+- **импорт моделей и prefab** (5): `createGLTFCache`, `createAnimationBudget`, `createModelPrefab`, `createModelPrefabBatch`, `validateModelPrefab`
 - **часть 1.6: источники света, LightManager, emissive** (14): `DirectionalLight`, `SpotLight`, `LightManager`, `LIGHT_FLICKER`, `tfFlickerValue`, `createLightRig`, `installEmissivePatch`, `applyEmissiveOptions`, `EmissiveManager`, `TF_EMISSIVE_GLSL`, `TF_EMISSIVE_TIME`, `createEmissiveTexture`, `createEmissiveMaterial`, `EMISSIVE_TEXTURE_KINDS`
 - **часть 1.75: туман** (5): `FogManager`, `installFogPatch`, `TF_FOG_GLSL`, `FOG_PRESETS`, `FOG_PRESET_ORDER`
 - **часть 1.9: частицы и погода** (41): `ParticleManager`, `ParticleField`, `ParticleSystem`, `WeatherManager`, `createParticleAtlas`, `createParticleMaterial`, `TFInstancedBufferGeometry`, `TF_TILE_PAD`, `TF_TILE_SCALE`, `TF_TILE_PAD_UV`, `TF_PARTICLES_GLSL_COMMON_VERT`, `TF_PARTICLES_SPRITE_VERT`, `TF_PARTICLES_STREAK_VERT`, `TF_PARTICLES_CPU_VERT`, `TF_PARTICLES_FRAG`, `TF_PSTRIDE`, `TF_P_POS`, `TF_P_VEL`, `TF_P_AGE`, `TF_P_INVLIFE`, `TF_P_SIZE0`, `TF_P_SIZE1`, `TF_P_ROT0`, `TF_P_ROTV`, `TF_P_C0`, `TF_P_C1`, `TF_P_ALPHA`, `TF_P_FADEIN`, `TF_P_DRAG`, `TF_P_GSCALE`, `TF_P_TILE`, `TF_P_STRETCH`, `TF_P_WINDF`, `TF_P_TURBA`, `TF_P_TURBF`, `TF_QUALITY_MUL`, `TF_QUALITY_ORDER`, `TF_QUALITY_TIERS`, `WEATHER_MODES`, `WEATHER_ORDER`, `defaultFogUniforms`
@@ -688,7 +688,7 @@ scene.add(swords.group);
 |---|---|
 | `animator.play(name, { fade = 0, restart = false } = {})` | Переключает состояние. `fade` в секундах; без уже активного клипа переход мгновенный. Плавный переход можно прервать: новый стартует из текущей смеси. Повторный `play` текущего состояния без `restart` не сбрасывает время; если целевой клип уже входит в смесь, он продолжает проигрывание. Неизвестное состояние вызывает ошибку. |
 | `animator.state` | Выбранное состояние (цель перехода) или `null` до запуска и после остановки. |
-| `animator.update(dt)` | Обновляет позу и переход; `dt` в секундах. Вызывайте до рендера или зарегистрируйте контроллер через `engine.addSystem(animator)`. |
+| `animator.update(dt)` | Обновляет позу и переход; `dt` в секундах. Вызывайте до рендера, зарегистрируйте контроллер через `engine.addSystem(animator)` или передайте его в `createAnimationBudget`. Используйте только один из этих способов. |
 | `animator.stop()` | Останавливает клипы и восстанавливает исходную позу. |
 | `animator.dispose()` | Останавливает клипы, освобождает привязки и позволяет создать новый контроллер. Если контроллер зарегистрирован в `Engine`, вызовите `engine.removeSystem(animator)`. |
 
@@ -700,6 +700,23 @@ scene.add(swords.group);
 до освобождения экземпляра. Общие GPU-ресурсы освобождаются
 после последней ссылки; `ImageBitmap` в глобальном `THREE.Cache` не закрывается
 этим API. Пример и import map — [MODELS.md](MODELS.md#15-импорт-gltf-и-glb).
+
+### createAnimationBudget(options)
+
+`createAnimationBudget({ maxUpdatesPerFrame = 32 })` ограничивает число выборок
+поз за вызов `update`; это лимит обновлений, а не времени CPU. `engine.addSystem(budget)`
+вызывает его один раз за кадр. Прямые `play()` и `stop()` glTF работают сразу,
+вне лимита. Бюджет предназначен для визуальной анимации, не для событий или физики.
+
+| Метод | Контракт |
+|---|---|
+| `budget.add(animator, policy?)` | Регистрирует `GLTFAnimator` или другой объект с `update(dt)`. Контроллер одновременно может состоять только в одном бюджете. |
+| `registration.configure(policy)` | Меняет только переданные поля: `minInterval` — минимальное время между выборками в секундах (по умолчанию `0`), `priority` — фора в секундах (по умолчанию `0`), `enabled` — разрешение выборки (по умолчанию `true`). Дольше ожидающий аниматор со временем обгоняет более приоритетные. |
+| `budget.update(dt)` | Возвращает число обновлений, не больше лимита. Пропущенное время передаётся при следующей выборке; выключенная запись удерживает позу до включения. У glTF смена состояния и `restart` отбрасывают пропущенное время предыдущей позы. Остановка и завершённый `once` не занимают слоты. |
+| `budget.size`, `registration.remove()` | Число регистраций и снятие одной записи без остановки аниматора. При освобождении glTF-контроллера запись снимается автоматически. |
+| `budget.dispose()` | Снимает все записи, не освобождая аниматоры. Если бюджет установлен в `Engine`, вызовите `engine.removeSystem(budget)`. |
+
+Пример с prefab и LOD — [MODELS.md](MODELS.md#бюджет-визуальной-анимации).
 
 ### createModelPrefab(input, options)
 

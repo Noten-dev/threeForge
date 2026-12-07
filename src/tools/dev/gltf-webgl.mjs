@@ -118,7 +118,7 @@ try {
 	glb = makeGLB(json, bin, png);
 	const result = await page.evaluate(async () => {
 		const THREE = await import('three');
-		const { createGLTFCache, installSunShadowPatch, SunLight } = await import('/src/threeForge.js');
+		const { createAnimationBudget, createGLTFCache, installSunShadowPatch, SunLight } = await import('/src/threeForge.js');
 		const cache = createGLTFCache({ baseURL: new URL('/gltf-fixture/', location.href) });
 		const [a, b] = await Promise.all([cache.load('./model.gltf#first'), cache.load('/gltf-fixture/model.gltf#second')]);
 		let invalidIndex;
@@ -165,8 +165,13 @@ try {
 		reject(() => left.createAnimator(states));
 		reject(() => animator.play('missing'));
 		const pose = () => [leftMesh.skeleton.bones[0].position.x, leftMesh.morphTargetInfluences[0]];
+		const budget = createAnimationBudget({ maxUpdatesPerFrame: 1 });
+		const firstRegistration = budget.add(animator, { minInterval: 0.5 });
 		animator.play('move');
-		animator.update(0.5);
+		const deferredUpdates = budget.update(0.25);
+		const deferred = await render();
+		const sampledUpdates = budget.update(0.25);
+		firstRegistration.remove();
 		const independent = [rightMesh.skeleton.bones[0].position.x, rightMesh.morphTargetInfluences[0]];
 		const animated = pose();
 		const after = await render();
@@ -226,20 +231,44 @@ try {
 			});
 		}
 		const shadowBefore = await shadowSamples();
+		const registration = budget.add(animator);
 		animator.play('move');
-		animator.update(0.5);
+		const shadowUpdates = budget.update(0.5);
 		const shadowAfter = await shadowSamples();
 		world.remove(receiver, sun, ambient);
 		receiver.geometry.dispose(); receiverMaterial.dispose(); sun.dispose();
 		leftMesh.material.colorWrite = leftMesh.material.depthWrite = true;
+		registration.configure({ enabled: false });
+		budget.update(1);
+		animator.play('back');
+		registration.configure({ enabled: true });
+		budget.update(0.25);
+		const newState = pose();
+		registration.configure({ minInterval: 0.5 });
+		const waitBeforeRestart = budget.update(0.25);
+		animator.play('back', { restart: true });
+		const waitAfterRestart = budget.update(0.25);
+		budget.update(0.25);
+		const budgetRestart = pose();
+		registration.configure({ minInterval: 0 });
+		animator.play('once');
+		budget.update(0.5);
+		const budgetHeld = pose();
+		const settledUpdates = budget.update(0.5);
+		animator.stop();
+		const stoppedUpdates = budget.update(0.5);
 		animator.dispose(); animator.dispose();
+		const detachedOnDispose = budget.size;
 		const replacement = left.createAnimator(states);
 		replacement.play('move');
-		replacement.update(0.5);
+		budget.add(replacement);
+		budget.update(0.5);
 		a.dispose(); a.dispose(); b.dispose();
 		let closedLease = false;
 		try { a.instantiate(); } catch { closedLease = true; }
 		left.dispose(); left.dispose();
+		const detachedWithInstance = budget.size;
+		budget.dispose();
 		replacement.update(1);
 		const disposedAnimation = [replacement.state, ...pose()];
 		reject(() => replacement.play('move'));
@@ -263,7 +292,9 @@ try {
 		const glError = renderer.getContext().getError();
 		target.dispose(); renderer.dispose();
 		return { shared, invalidIndex, animated, independent, scenes, before, after, intermediate, final, closedLease, retainedGeometry, newGeometry, retryRejected, embedded, glError,
-			errorsFromAPI, blendStart, blended, interrupted, resumed, settled, wrapped, spedUp, held, restarted, aliasBlend, stopped, disposedAnimation, shadowBefore, shadowAfter };
+			errorsFromAPI, blendStart, blended, interrupted, resumed, settled, wrapped, spedUp, held, restarted, aliasBlend, stopped, disposedAnimation, shadowBefore, shadowAfter,
+			deferred, deferredUpdates, sampledUpdates, shadowUpdates, newState, waitBeforeRestart, waitAfterRestart, budgetRestart, budgetHeld,
+			settledUpdates, stoppedUpdates, detachedOnDispose, detachedWithInstance };
 	});
 	assert.deepEqual(errors, []);
 	assert.deepEqual(result.shared, [true, true]);
@@ -271,6 +302,13 @@ try {
 	assert.deepEqual(result.scenes, ['alternate', 'default', 2, 3]);
 	assert.deepEqual(result.independent, [0, 0]);
 	assert.deepEqual(result.animated, [0.375, 0.5]);
+	assert.deepEqual(result.deferred, result.before);
+	assert.deepEqual([result.deferredUpdates, result.sampledUpdates, result.shadowUpdates], [0, 1, 1]);
+	assert.deepEqual(result.newState, [-0.1875, 0.25]);
+	assert.deepEqual([result.waitBeforeRestart, result.waitAfterRestart], [0, 0]);
+	assert.deepEqual(result.budgetRestart, [-0.375, 0.5]);
+	assert.deepEqual(result.budgetHeld, [0.75, 1]);
+	assert.deepEqual([result.settledUpdates, result.stoppedUpdates, result.detachedOnDispose, result.detachedWithInstance], [0, 0, 0, 0]);
 	assert.deepEqual(result.blendStart, result.animated);
 	assert.deepEqual(result.blended, [0.1875, 0.375]);
 	assert.deepEqual(result.interrupted, result.blended);
@@ -300,7 +338,7 @@ try {
 	assert.deepEqual(Object.fromEntries(requests), {
 		'/gltf-fixture/model.gltf': 2, '/gltf-fixture/mesh.bin': 2, '/gltf-fixture/albedo.png': 2, '/gltf-fixture/retry.glb': 2
 	});
-	console.log('glTF WebGL OK: import/retry, clip transitions and disposal, independent skin/morph in color and cascade shadows');
+	console.log('glTF WebGL OK: import/retry, clip transitions, budgeted skin/morph in color and cascade shadows, disposal');
 } finally {
 	await browser?.close();
 	await new Promise(resolve => server.close(resolve));

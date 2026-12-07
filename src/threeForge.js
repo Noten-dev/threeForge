@@ -15215,6 +15215,98 @@ function _tfPrepareGLTF(gltf, clone, ownsBitmaps) {
 	};
 }
 
+const _tfAnimationBudgetEntries = new WeakMap();
+const _tfAnimationActive = Symbol('animationActive');
+
+/** @typedef {{priority?: number, minInterval?: number, enabled?: boolean}} AnimationBudgetPolicy */
+/** @typedef {{configure: (policy: AnimationBudgetPolicy) => void, remove: () => void}} AnimationBudgetRegistration */
+/** @typedef {{readonly size: number, add: (animator: {update: (dt: number) => void}, policy?: AnimationBudgetPolicy) => AnimationBudgetRegistration, update: (dt: number) => number, dispose: () => void}} AnimationBudget */
+
+/**
+ * Ограничить число обновлений анимации за кадр. Пропущенное время передаётся при следующей выборке.
+ * @param {object} [options]
+ * @param {number} [options.maxUpdatesPerFrame=32] Положительный целочисленный лимит.
+ * @returns {AnimationBudget}
+ */
+function createAnimationBudget({ maxUpdatesPerFrame = 32 } = {}) {
+	if (!Number.isSafeInteger(maxUpdatesPerFrame) || maxUpdatesPerFrame < 1) {
+		throw new RangeError('createAnimationBudget: maxUpdatesPerFrame должен быть положительным целым числом');
+	}
+	const entries = new Set(), candidates = [];
+	let now = 0, disposed = false, updating = false;
+	const compare = (a, b) => a.rank - b.rank;
+	function ready(entry, tolerance) {
+		const elapsed = now - entry.sampleAt;
+		return entry.enabled && elapsed > 0 && elapsed + tolerance >= entry.minInterval
+			&& (entry.animator[_tfAnimationActive]?.() ?? true);
+	}
+	return {
+		get size() { return entries.size; },
+		add(animator, policy) {
+			if (disposed) throw new Error('AnimationBudget: бюджет уже освобождён');
+			if (typeof animator?.update !== 'function') throw new TypeError('AnimationBudget: требуется animator.update(dt)');
+			if (animator[_tfAnimationActive]?.() === null) throw new Error('AnimationBudget: аниматор уже освобождён');
+			if (_tfAnimationBudgetEntries.has(animator)) throw new Error('AnimationBudget: аниматор уже зарегистрирован');
+			const entry = { animator, sampleAt: now, priority: 0, minInterval: 0, enabled: true, rank: 0, remove,
+				reset() { entry.sampleAt = now; } };
+			function configure({ priority = entry.priority, minInterval = entry.minInterval, enabled = entry.enabled } = {}) {
+				if (entry.animator === null) throw new Error('AnimationBudget: регистрация уже снята');
+				if (!Number.isFinite(priority) || priority < 0 || !Number.isFinite(minInterval) || minInterval < 0) {
+					throw new RangeError('AnimationBudget: priority и minInterval должны быть конечными неотрицательными числами');
+				}
+				if (typeof enabled !== 'boolean') throw new TypeError('AnimationBudget: enabled должен быть boolean');
+				entry.priority = priority;
+				entry.minInterval = minInterval;
+				entry.enabled = enabled;
+			}
+			function remove() {
+				if (entry.animator === null) return;
+				_tfAnimationBudgetEntries.delete(entry.animator);
+				entries.delete(entry);
+				entry.animator = null;
+			}
+			configure(policy);
+			entries.add(entry);
+			_tfAnimationBudgetEntries.set(animator, entry);
+			return { configure, remove };
+		},
+		update(dt) {
+			if (disposed) return 0;
+			if (!Number.isFinite(dt) || dt < 0) throw new RangeError('AnimationBudget: dt должен быть конечным и неотрицательным');
+			if (dt === 0) return 0;
+			if (updating) throw new Error('AnimationBudget: повторный вызов update из аниматора');
+			now += dt;
+			const tolerance = now * Number.EPSILON * 4;
+			let updated = 0;
+			updating = true;
+			try {
+				for (const entry of entries) if (ready(entry, tolerance)) {
+					entry.rank = entry.sampleAt + entry.minInterval - entry.priority;
+					candidates.push(entry);
+				}
+				// Возраст просрочки обгоняет конечную фору приоритета.
+				if (candidates.length > maxUpdatesPerFrame) candidates.sort(compare);
+				for (const entry of candidates) {
+					if (entry.animator === null || !ready(entry, tolerance)) continue;
+					const elapsed = now - entry.sampleAt;
+					entry.sampleAt = now;
+					entry.animator.update(elapsed);
+					if (++updated === maxUpdatesPerFrame) break;
+				}
+				return updated;
+			} finally {
+				updating = false;
+				candidates.length = 0;
+			}
+		},
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			for (const entry of entries) entry.remove();
+		}
+	};
+}
+
 function _tfCreateGLTFAnimator(scene, clips, states, onDispose) {
 	const byName = new Map(), configs = new Map(), usedClips = new Set();
 	for (const clip of clips) byName.set(clip.name, byName.has(clip.name) ? null : clip);
@@ -15241,7 +15333,8 @@ function _tfCreateGLTFAnimator(scene, clips, states, onDispose) {
 		duration = 0;
 	}
 
-	return {
+	const animator = {
+		[_tfAnimationActive]() { return disposed ? null : target !== null && (duration > 0 || !target.paused); },
 		get state() { return state; },
 		play(name, { fade = 0, restart = false } = {}) {
 			if (disposed) throw new Error('glTF animator: контроллер уже освобождён');
@@ -15273,6 +15366,8 @@ function _tfCreateGLTFAnimator(scene, clips, states, onDispose) {
 			next.setEffectiveWeight(duration > 0 ? active.get(next) : 1).play();
 			state = name;
 			target = next;
+			const entry = _tfAnimationBudgetEntries.get(animator);
+			if (entry) entry.reset();
 			mixer.update(0);
 		},
 		update(dt) {
@@ -15297,12 +15392,14 @@ function _tfCreateGLTFAnimator(scene, clips, states, onDispose) {
 		dispose() {
 			if (disposed) return;
 			disposed = true;
+			_tfAnimationBudgetEntries.get(animator)?.remove();
 			stop();
 			mixer.uncacheRoot(scene);
 			configs.clear();
 			onDispose();
 		}
 	};
+	return animator;
 }
 
 /**
@@ -19957,7 +20054,7 @@ export {
 	createTreeGeometry, createRockGeometry, createBushGeometry, createGrassGeometry,
 	createSwordGeometry, createFistGeometry, createFlowerGeometry, scatterProps, createModel,
 	createModelSchema, validateModelRecipe, getModelPresets, getModelPreset, TF_MODEL_PRESETS,
-	createGLTFCache, createModelPrefab, createModelPrefabBatch, validateModelPrefab,
+	createGLTFCache, createAnimationBudget, createModelPrefab, createModelPrefabBatch, validateModelPrefab,
 	createDetailMaterial, TF_DETAIL_DEFAULTS, TF_DETAIL_TYPES, TerrainDetailManager,
 	TF_WATER_WAVES_GLSL, TF_WATER_REFLECTION_GLSL, TF_WATER_VERT, TF_WATER_FRAG, TF_WATER_DEFAULT_WAVES,
 	createShoreHeightTexture, WaterSurface, PlanarReflection,

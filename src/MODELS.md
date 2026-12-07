@@ -524,6 +524,29 @@ const beacons = await TF.createModelPrefabBatch({ ...input, prefab: staticPrefab
 уровня выделяются при первом использовании уровня; батч хранит все модели LOD
 до `dispose()`.
 
+### Бюджет визуальной анимации
+
+Один бюджет на сцену даёт жёсткий лимит выборок поз за кадр. Дальним видимым
+персонажам можно увеличить `minInterval`, а для статического LOD отключить
+выборки. При возврате анимация догонит прошедшее время одним обновлением.
+Приоритет даёт фору, но не исключает остальные записи из очереди.
+
+```js
+const budget = TF.createAnimationBudget({ maxUpdatesPerFrame: 12 });
+const registration = budget.add(a.animator, { priority: 0.1, minInterval: 1 / 30 });
+const updateModelLOD = {
+  update() { registration.configure({ enabled: a.updateLOD(camera) === 0 }); }
+};
+engine.addSystem(updateModelLOD, 10); // после перемещения камеры, перед бюджетом
+engine.addSystem(budget, 11);
+```
+
+Для зарегистрированного контроллера не вызывайте `animator.update(dt)` сами.
+`play()` и `stop()` по-прежнему применяются сразу. Смена клипа или `restart`
+начинаются с последней рассчитанной позы и не наследуют её пропущенное время.
+`a.dispose()` автоматически снимает его регистрацию; при закрытии сцены
+снимите обе системы с `Engine` и вызовите `budget.dispose()`.
+
 ## 15. Импорт glTF и GLB
 
 Для готовых файлов используйте `createGLTFCache`, а для процедурных JSON-рецептов —
