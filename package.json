@@ -29,6 +29,8 @@
     "standalone": "node src/tools/dev/build-standalone.mjs",
     "test:echo": "node --test src/tools/dev/echo-forge.test.mjs",
     "test:echo:webgl": "node src/tools/dev/echo-forge-webgl.mjs",
+    "test:last-signal": "node --test src/tools/dev/last-signal.test.mjs",
+    "test:last-signal:webgl": "node src/tools/dev/last-signal-webgl.mjs",
     "docs:build": "node src/tools/dev/build-api-catalog.mjs",
     "docs:check": "node src/tools/dev/build-api-catalog.mjs --check",
     "test:showcase:webgl": "node src/tools/dev/showcase-webgl.mjs"

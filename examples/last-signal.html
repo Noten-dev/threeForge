@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="theme-color" content="#151a15">
+	<meta name="description" content="Последний обход заповедника «Северный створ». Камерная игра от первого лица на ThreeForge.">
+	<title>Последний сигнал — Северный створ</title>
+	<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23151a15'/%3E%3Cpath d='M32 9 11 53h42ZM23 38h18M21 21l-5-5m27 5 5-5' fill='none' stroke='%23f4bb79' stroke-width='3'/%3E%3C/svg%3E">
+	<link rel="stylesheet" href="./last-signal/style.css">
+	<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/","threeforge":"/src/threeForge.js"}}</script>
+</head>
+<body data-screen="intro">
+	<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+		<symbol id="signal-icon" viewBox="0 0 32 32"><path d="M16 5 6 27h20ZM11 19h10M6 12 3 9m23 3 3-3M16 2v1"/></symbol>
+		<symbol id="map-icon" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Zm6-3v15m6-12v15"/></symbol>
+		<symbol id="pause-icon" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></symbol>
+		<symbol id="arrow-icon" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+		<symbol id="radio-icon" viewBox="0 0 24 24"><path d="M9 9v6m-4-4v2m8-8v14m4-10v6m4-4v2"/></symbol>
+		<symbol id="north-icon" viewBox="0 0 24 24"><path d="m12 4 6 15-6-3-6 3Z"/></symbol>
+	</svg>
+	<div id="viewport" tabindex="-1" role="region" aria-label="Вид от первого лица"></div>
+	<div class="veil" aria-hidden="true"></div>
+	<header class="masthead" id="masthead">
+		<div class="identity"><svg><use href="#signal-icon"/></svg><span><b>Северный створ</b><small>СЛУЖБА НАБЛЮДЕНИЯ</small></span></div>
+		<div class="masthead-note"><span></span> ЗАПОВЕДНИК <i></i> ПОЛЕВОЙ СЕЗОН</div>
+	</header>
+
+	<main id="intro" class="intro" aria-labelledby="title">
+		<div class="intro-copy">
+			<p class="eyebrow intro-index"><span>01</span> ПОЛЕВОЙ ЖУРНАЛ</p>
+			<h1 id="title">Последний<br><em>сигнал<span>.</span></em></h1>
+			<p class="premise">Стационарные датчики замолчали. Один обход — от нижнего кордона до вышки, пока река не вышла из берегов.</p>
+			<div class="start-row">
+				<button id="start" class="primary" type="button" disabled><span id="start-label">Подготовка маршрута…</span><svg aria-hidden="true"><use href="#arrow-icon"/></svg></button>
+				<span class="duration">Один обход <i></i> Два маршрута</span>
+			</div>
+			<details class="manual">
+				<summary>Управление</summary>
+				<p class="keyboard-help"><kbd>W A S D</kbd> ходьба <span>·</span> <kbd>Shift</kbd> бег <span>·</span> мышь / <kbd>← ↑ ↓ →</kbd> обзор<br><kbd>E</kbd> действие <span>·</span> <kbd>M</kbd> карта и журнал <span>·</span> <kbd>Esc</kbd> пауза</p>
+				<p class="touch-help">Держите стрелки для ходьбы и проведите пальцем по сцене для обзора. Кнопки карты, паузы и действий находятся на экране.</p>
+			</details>
+		</div>
+		<aside class="dispatch" aria-label="Сведения об обходе">
+			<span class="eyebrow">РАДИО / 01</span>
+			<div class="dispatch-time">17<span>:</span>42</div>
+			<div class="dispatch-note"><i></i> НИЖНИЙ КОРДОН</div>
+		</aside>
+	</main>
+
+	<div id="hud" class="hud" hidden>
+		<section class="assignment" aria-label="Текущая задача">
+			<p class="eyebrow"><span class="hud-dot"></span> ЭТАП <span id="chapter">01</span> / 05</p>
+			<h2 id="objective" aria-live="polite"></h2>
+			<p id="objective-detail"></p>
+			<div id="stages" class="stages" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+		</section>
+		<div class="wayfinder" aria-label="Направление к цели">
+			<div class="dial" aria-hidden="true"><svg id="goal-arrow"><use href="#north-icon"/></svg></div>
+			<div><b id="distance"></b><span id="bearing"></span></div>
+		</div>
+		<nav class="hud-actions" aria-label="Управление экспедицией">
+			<button id="map-button" type="button" class="utility" title="Карта и журнал (M)" aria-label="Карта и журнал" aria-controls="map-panel"><svg aria-hidden="true"><use href="#map-icon"/></svg><span>Карта</span></button>
+			<button id="pause-button" type="button" class="utility" title="Пауза (Esc)" aria-label="Пауза"><svg aria-hidden="true"><use href="#pause-icon"/></svg><span>Пауза</span></button>
+		</nav>
+		<div class="reticle" aria-hidden="true"></div>
+		<button id="interact" class="interaction" type="button" hidden><kbd aria-hidden="true">E</kbd><span id="prompt"></span></button>
+		<section id="radio" class="radio" aria-label="Рация" role="status" aria-atomic="true" hidden>
+			<svg aria-hidden="true"><use href="#radio-icon"/></svg><div><span class="eyebrow" id="speaker"></span><p id="radio-text"></p></div>
+		</section>
+		<button id="capture" class="capture" type="button" title="Можно также использовать стрелки">Обзор мышью <span>↗</span></button>
+		<div class="touch-drive" role="group" aria-label="Движение">
+			<button data-move="KeyW" type="button" aria-label="Вперёд">↑</button>
+			<button data-move="KeyA" type="button" aria-label="Влево">←</button>
+			<button data-move="KeyS" type="button" aria-label="Назад">↓</button>
+			<button data-move="KeyD" type="button" aria-label="Вправо">→</button>
+		</div>
+	</div>
+
+	<main id="map-panel" class="map-panel screen-overlay" aria-labelledby="map-title" hidden>
+		<section class="atlas panel">
+			<header class="panel-header">
+				<div><p class="eyebrow">СХЕМА ОБХОДА / 01</p><h2 id="map-title">Полевой атлас</h2></div>
+				<button id="close-map" class="utility" type="button" aria-label="Закрыть карту">Закрыть <span aria-hidden="true">×</span></button>
+			</header>
+			<div class="atlas-grid">
+				<section class="chart" aria-label="Схема маршрута">
+					<svg id="map" viewBox="0 0 360 420" role="group" aria-label="Схема троп, север вверху. Выберите точку для справки.">
+						<defs><pattern id="chart-grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none"/></pattern></defs>
+						<rect width="360" height="420" fill="url(#chart-grid)"/>
+						<g class="contours" aria-hidden="true">
+							<path d="M-30 170C39 164 49 90 83 63s80-12 118-54 101-26 113 3M-34 154C36 146 40 77 77 50s74-12 111-53M-38 139C25 137 36 61 74 37s71-14 99-43M-37 124C27 122 31 51 67 24s51-9 85-30M-37 103C17 106 21 44 59 13s55-10 73-25"/>
+							<path d="M-32 233C32 191 88 203 122 159s30-79 84-87 83 13 123-51M-31 248C38 210 92 214 136 166s35-68 78-77 91 5 133-61M-30 264C35 227 103 225 145 179s45-64 84-69 76 5 140-68"/>
+							<path d="M-25 342C54 329 72 368 117 372s84-38 130-48 59 11 126-6M-27 357C40 344 75 386 121 387s93-42 133-50 67 14 112-3M-18 371C48 357 80 401 127 402s96-43 133-50 64 16 117-6M-16 384C47 374 86 417 132 416s101-46 135-47 64 17 111-9"/>
+						</g>
+						<path class="map-water" d="M-12 224C51 184 90 253 123 241S156 235 167 250s-1 48 27 59 67-10 93 9 24 40 87 49" aria-hidden="true"/>
+						<g class="chart-marks" aria-hidden="true"><path d="M24 53V28m-5 5 5-6 5 6M22 394v-5m0 5h72m0 0v-5"/><text x="24" y="20" text-anchor="middle">С</text><text x="22" y="409">20 м</text></g>
+						<polyline id="atlas-main" class="map-trail" aria-hidden="true"/>
+						<polyline id="atlas-east" class="map-trail detour" aria-hidden="true"/>
+						<g id="atlas-sites"></g>
+						<g id="atlas-player" class="map-player" aria-hidden="true"><circle r="8"/><path d="M0-15 4-6 0-8-4-6Z"/></g>
+					</svg>
+				</section>
+				<div class="atlas-notes">
+					<div class="legend" aria-label="Условные обозначения"><span><i class="legend-you"></i> Вы</span><span><i class="legend-target"></i> Цель</span><span><i class="legend-route"></i> Обход</span></div>
+					<section class="site-note" aria-label="Точка на карте" aria-live="polite" aria-atomic="true"><p class="eyebrow" id="map-kicker"></p><h3 id="map-site"></h3><p id="map-detail"></p></section>
+					<section class="journal" aria-labelledby="journal-title"><h3 id="journal-title">Журнал связи</h3><p id="journal-empty">Записей пока нет.</p><ol id="journal-log" tabindex="0" aria-label="Записи журнала" hidden></ol></section>
+				</div>
+			</div>
+		</section>
+	</main>
+
+	<main id="choice" class="screen-overlay side-overlay" aria-labelledby="choice-title" hidden>
+		<section class="panel briefing">
+			<p class="eyebrow">СЛУЖЕБНОЕ РЕШЕНИЕ / МАРШРУТ</p>
+			<h2 id="choice-title">Затор у шлюза</h2>
+			<p class="briefing-copy">Путь перекрыт. Можно снять затор лебёдкой или оставить шлюз как есть и подняться восточной тропой.</p>
+			<div class="choices">
+				<button id="choose-clear" type="button" class="choice-option"><span class="option-index">01</span><span><b>Расчистить шлюз</b><small>Короткий путь. Вмешательство попадёт в отчёт.</small></span><svg aria-hidden="true"><use href="#arrow-icon"/></svg></button>
+				<button id="choose-detour" type="button" class="choice-option"><span class="option-index">02</span><span><b>Пойти в обход</b><small>Восточная тропа мимо старого наблюдательного знака.</small></span><svg aria-hidden="true"><use href="#arrow-icon"/></svg></button>
+			</div>
+		</section>
+	</main>
+
+	<main id="briefings" class="screen-overlay side-overlay" hidden>
+		<section class="panel briefing" aria-labelledby="pause-title">
+			<div id="pause" hidden>
+				<p class="eyebrow">ПОЛЕВОЙ ЖУРНАЛ / ПЕРЕРЫВ</p>
+				<h2 id="pause-title">Пауза на тропе</h2>
+				<div class="settings">
+					<label for="quality">Качество кадра <select id="quality"><option value="high">Высокое</option><option value="low">Облегчённое</option></select></label>
+					<label for="mute">Выключить звук <input type="checkbox" id="mute"></label>
+				</div>
+				<details class="manual pause-manual">
+					<summary>Управление</summary>
+					<p class="keyboard-help"><kbd>W A S D</kbd> ходьба <span>·</span> <kbd>Shift</kbd> бег<br>Мышь / <kbd>← ↑ ↓ →</kbd> обзор <span>·</span> <kbd>E</kbd> действие<br><kbd>M</kbd> карта и журнал <span>·</span> <kbd>Esc</kbd> пауза</p>
+					<p class="touch-help">Держите стрелки для ходьбы и проведите пальцем по сцене для обзора.</p>
+				</details>
+			</div>
+			<div id="ending" hidden>
+				<p class="eyebrow"><span class="status-pip"></span> РАДИОКВИТАНЦИЯ / 05</p>
+				<h2 id="ending-title">Сигнал принят</h2>
+				<dl class="report-data"><div><dt>ПРОХОД</dt><dd id="report-route"></dd></div><div><dt>МЕТКА 1987</dt><dd id="report-mark"></dd></div></dl>
+				<p id="report" class="briefing-copy"></p>
+				<p id="signoff" class="signoff"></p>
+			</div>
+			<div class="briefing-actions">
+				<button id="resume" class="primary" type="button">Вернуться на тропу <svg aria-hidden="true"><use href="#arrow-icon"/></svg></button>
+				<button id="pause-map" class="utility" type="button" aria-controls="map-panel">Карта и журнал</button>
+				<button id="restart" class="utility" type="button">Начать заново</button>
+				<button id="hide-interface" class="quiet" type="button">Только пейзаж</button>
+			</div>
+		</section>
+	</main>
+	<button id="show-interface" class="utility" type="button" hidden>Вернуть меню</button>
+	<p id="fatal" role="alert" hidden></p>
+	<noscript>Для запуска игры включите JavaScript.</noscript>
+	<script type="module">
+		import('./last-signal/game.js').catch(error => {
+			console.error(error);
+			document.querySelector('#start').disabled = true;
+			document.querySelector('#start-label').textContent = 'Ошибка запуска';
+			const fatal = document.querySelector('#fatal');
+			fatal.hidden = false;
+			fatal.textContent = `Не удалось запустить игру. Откройте её через npm run serve в браузере с поддержкой WebGL2. ${error.message}`;
+		});
+	</script>
+</body>
+</html>

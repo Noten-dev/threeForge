@@ -5,6 +5,7 @@
 Выбор систем, входы/выходы и жизненный цикл — [AGENT_GUIDE.md](AGENT_GUIDE.md).
 Общая исполняемая сцена: [Forge Showcase](../examples/forge-showcase.html),
 поиск/переход `?api=WaterSurface`; точные сигнатуры — [API.json](API.json).
+Игровой пример: [Последний сигнал](../examples/last-signal.html) — лесной обход от первого лица; [сценарий и матрица проверок](../examples/last-signal/README.md).
 
 **TL;DR для агента:**
 1. Один ESM-файл `threeForge.js`, зависимость ровно одна — `three` **r186** (bare-import).
