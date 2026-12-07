@@ -1,0 +1,30 @@
+{
+  "title": "Полевой маяк: игровой объект с LOD",
+  "description": "Маяк с циклом сигнала вблизи и упрощённым силуэтом вдали.",
+  "tags": ["beacon", "equipment", "signal", "lod"],
+  "model": "field-beacon@1",
+  "prefab": {
+    "sockets": { "top": { "position": [4, 2.8, -2] } },
+    "colliders": {
+      "base": { "shape": "aabb", "position": [4, 0.14, -2], "halfExtents": [1.2, 0.14, 1.2] }
+    },
+    "animations": { "signal": { "clip": "Signal" } },
+    "lod": [{
+      "distance": 32,
+      "hysteresis": 0.125,
+      "model": {
+        "kind": "recipe",
+        "recipe": {
+          "name": "FieldBeaconFar",
+          "position": [4, 0, -2],
+          "parts": [
+            { "name": "base", "type": "box", "position": [0, 0.14, 0], "geometry": { "width": 2.4, "height": 0.28, "depth": 2.4 }, "material": { "color": "#45546a" } },
+            { "name": "mast", "type": "box", "position": [0, 1.075, 0], "geometry": { "width": 0.61, "height": 1.59, "depth": 0.61 }, "material": { "color": "#347e78" } },
+            { "name": "lens", "type": "box", "position": [0, 2.145, 0], "geometry": { "width": 1.04, "height": 0.55, "depth": 1.04 }, "material": { "color": "#f49b2b", "emissive": "#ef8220", "emissiveIntensity": 0.9 } },
+            { "name": "hood", "type": "box", "position": [0, 2.61, 0], "geometry": { "width": 1.42, "height": 0.38, "depth": 1.42 }, "material": { "color": "#347e78" } }
+          ]
+        }
+      }
+    }]
+  }
+}

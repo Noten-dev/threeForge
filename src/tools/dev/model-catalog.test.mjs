@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Box3, Group, Vector3 } from 'three';
-import { createModel, createModelPrefab, getModelPreset, getModelPresets, PhysicsWorld } from '../../threeForge.js';
+import { Box3, Group, PerspectiveCamera, Vector3 } from 'three';
+import { createModel, createModelPrefab, getModelPreset, getModelPresets, PhysicsWorld, validateModelPrefab } from '../../threeForge.js';
 import { createCatalogVariant, readCatalogModel, readCatalogRecipe, searchModelCatalog } from './model-catalog-data.mjs';
 
 function run(tool, ...args) {
@@ -67,7 +67,7 @@ test('поиск отличает glTF от рецептов, а export и --unm
 });
 
 test('поиск prefab ссылается на превью версии модели, CLI экспортирует дескриптор', () => {
-	const { entries: [prefab] } = run('model-catalog', 'search', 'prefab', 'field-beacon');
+	const { entries: [prefab] } = run('model-catalog', 'search', 'prefab', 'field-beacon@1');
 	assert.equal(prefab.ref, 'prefab:field-beacon@1');
 	assert.equal(prefab.model, 'field-beacon@1');
 	assert.equal(prefab.preview, run('model-catalog', 'search', 'model', 'field-beacon').entries[0].preview);
@@ -75,6 +75,68 @@ test('поиск prefab ссылается на превью версии мод
 	assert.equal(input.url, '/catalog/models/field-beacon@1/beacon.gltf');
 	assert.equal(input.scene, 1);
 	assert.equal(input.prefab.animations.signal.clip, 'Signal');
+});
+
+test('каталог раскрывает точные версии LOD и отклоняет отсутствующую версию', async t => {
+	const { root, save } = await fixture(t);
+	await save('model', 'crate@1', { type: 'box' });
+	await save('component', 'panel@1', { id: 'panel', type: 'box' });
+	await save('model', 'crate-low@1', { parts: [{ id: 'face', use: 'panel' }] }, { dependencies: { panel: 'panel@1' } });
+	await save('model', 'crate-low@2', { type: 'sphere' });
+	await save('model', 'crate-far@1', undefined, { gltf: { file: 'far.glb', scene: 1 } });
+	const lod = [{ distance: 10, model: 'crate-low@1' }, { distance: 20, model: 'crate-far@1' }];
+	await save('prefab', 'cargo@1', undefined, { model: 'crate@1', prefab: { lod } });
+	const [entry] = await searchModelCatalog('prefab cargo', root);
+	assert.equal(entry.lodLevels, 3);
+	const { prefab } = await readCatalogModel('prefab:cargo@1', root);
+	assert.deepEqual(measure(prefab.lod[0].model.recipe).bounds, [1, 1, 1]);
+	assert.deepEqual(prefab.lod[1].model, { kind: 'gltf', url: '/catalog/models/crate-far@1/far.glb', scene: 1 });
+	lod[0].model = 'crate-low@3';
+	await save('prefab', 'cargo@1', undefined, { model: 'crate@1', prefab: { lod } });
+	await assert.rejects(readCatalogModel('prefab:cargo@1', root), /crate-low@3/);
+	await assert.rejects(searchModelCatalog('prefab cargo', root), /crate-low@3/);
+});
+
+test('LOD использует мировые позиции, zoom и гистерезис нескольких уровней', async () => {
+	const level = (distance, hysteresis, name) => ({ distance, hysteresis, model: { kind: 'recipe', recipe: { name, type: 'box' } } });
+	const parent = new Group();
+	parent.position.x = 12;
+	const camera = new PerspectiveCamera();
+	const cameraRig = new Group();
+	cameraRig.position.x = 12;
+	cameraRig.add(camera);
+	const instance = await createModelPrefab({ kind: 'recipe', recipe: { name: 'near', type: 'box' },
+		prefab: { lod: [level(10, 0.25, 'mid'), level(20, 0.25, 'far')] } }, { parent });
+	const names = [];
+	instance.root.traverseVisible(node => { if (node.name && node !== instance.root) names.push(node.name); });
+	assert.ok(names.includes('near') && !names.includes('mid') && !names.includes('far'));
+	let disposals = 0;
+	instance.root.traverse(node => node.geometry?.addEventListener('dispose', () => disposals++));
+	const select = z => { camera.position.z = z; return instance.updateLOD(camera); };
+	assert.deepEqual([9, 10, 9, 7.5, 7.49, 20, 17, 15, 14.99, 0].map(select), [0, 1, 1, 1, 0, 2, 2, 2, 1, 0]);
+	camera.zoom = 2;
+	assert.equal(select(19), 0);
+	assert.equal(select(20), 1);
+	instance.dispose();
+	instance.dispose();
+	assert.equal(disposals, 3);
+	assert.equal(parent.children.length, 0);
+});
+
+test('LOD отклоняет неверный порядок, несовместимый гистерезис и плохие источники', async () => {
+	const model = { kind: 'recipe', recipe: { type: 'box' } };
+	for (const [lod, path] of [
+		[[], /prefab\.lod:/],
+		[[{ distance: 0, model }], /lod\[0\]\.distance/],
+		[[{ distance: 10, model }, { distance: 10, model }], /lod\[1\]\.distance/],
+		[[{ distance: 10, model }, { distance: 20, hysteresis: 0.5, model }], /lod\[1\]\.hysteresis/],
+		[[{ distance: 10, hysteresis: 1, model }], /lod\[0\]\.hysteresis/],
+		[[{ distance: 10, model: { kind: 'recipe', recipe: { type: 'missing' } } }], /lod\[0\]\.model/],
+		[[{ distance: 10, model: { kind: 'gltf', url: 'far.glb', scene: -1 } }], /lod\[0\]\.model\.scene/]
+	]) {
+		assert.ok(validateModelPrefab({ lod }, 'recipe').errors.some(error => path.test(error)));
+		await assert.rejects(createModelPrefab({ ...model, prefab: { lod } }), path);
+	}
 });
 
 test('prefab рецепта размещает визуальную модель, сокеты, AABB и сферу-сенсор независимо', async t => {

@@ -1,10 +1,35 @@
 import { Box3, Vector3 } from 'three';
-import { createGLTFCache } from '../../threeForge.js';
+import { createGLTFCache, createModel } from '../../threeForge.js';
 
 export async function openGLTFModel({ url, scene }) {
 	const asset = await createGLTFCache().load(url);
 	try { return asset.instantiate(scene); }
 	finally { asset.dispose(); }
+}
+
+export async function inspectModelInput(input, unmerged) {
+	async function describe(source, states) {
+		if (source.kind === 'gltf') {
+			const instance = await openGLTFModel(source);
+			try {
+				if (states) instance.createAnimator(states);
+				return describeModel(instance.scene, instance.animations);
+			} finally { instance.dispose(); }
+		}
+		const { recipe } = source;
+		const model = createModel(unmerged && recipe?.merge === true ? { ...recipe, merge: false } : recipe);
+		try { return describeModel(model); }
+		finally { model.dispose(); }
+	}
+	const report = await describe(input, input.prefab?.animations);
+	if (input.prefab) report.prefab = input.prefab;
+	if (input.prefab?.lod) {
+		report.lod = [];
+		for (const { distance, hysteresis = 0, model } of input.prefab.lod) {
+			report.lod.push({ distance, hysteresis, ...await describe(model) });
+		}
+	}
+	return report;
 }
 
 export function modelBounds(model) {

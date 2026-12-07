@@ -183,28 +183,33 @@ try {
 	assert.deepEqual(gallery, { count: 9, chestParts: 3 });
 	await page.locator('canvas').first().screenshot({ path: `${out}/showcase.png` });
 	await page.evaluate(() => window.__dispose());
-	const beacon = ['--catalog', 'prefab:field-beacon@1'];
+	const beacon = ['--catalog', 'prefab:field-beacon@2'];
 	const [inspection, catalogPreview, prefabInput] = await Promise.all([
 		catalogTool('model-recipe', ...beacon),
 		catalogTool('model-preview', ...beacon, '--out', join(out, 'field-beacon')),
-		catalogTool('model-catalog', 'export-prefab', 'field-beacon@1')
+		catalogTool('model-catalog', 'export-prefab', 'field-beacon@2')
 	]);
 	assert.equal(inspection.tree.name, 'FieldBeacon');
 	assert.equal(inspection.meshes, 6);
 	assert.equal(inspection.triangles, 192);
 	assert.equal(inspection.materials, 3);
-	const rounded = values => values.map(n => Math.round(n * 10) / 10);
+	const rounded = values => values.map(n => Math.round(n * 10) / 10 + 0);
 	assert.deepEqual(rounded(inspection.bounds.min), [2.8, 0, -3.2]);
 	assert.deepEqual(rounded(inspection.bounds.size), [2.4, 2.8, 2.4]);
 	assert.deepEqual(inspection.animations.map(({ name }) => name), ['Signal']);
 	assert.deepEqual(inspection.prefab.sockets.top.position, [4, 2.8, -2]);
+	const [farReport] = inspection.lod;
+	assert.equal(farReport.distance, 32);
+	assert.equal(farReport.triangles, 48);
+	assert.deepEqual(rounded(farReport.bounds.min), rounded(inspection.bounds.min));
+	assert.deepEqual(rounded(farReport.bounds.size), rounded(inspection.bounds.size));
 	const catalogImages = await Promise.all(Object.entries(catalogPreview.images).map(async ([view, file]) =>
 		[view, 'data:image/png;base64,' + await readFile(file, 'base64')]));
 	const variantImage = await verifyCatalogVariant();
 	await page.goto(origin + '/models-test.html');
 	const prefab = await page.evaluate(async input => {
 		const { createModelPrefab, PhysicsWorld } = await import('/src/threeForge.js');
-		const { Group, Vector3 } = await import('three');
+		const { Group, PerspectiveCamera, Scene, Vector3, WebGLRenderer } = await import('three');
 		const parent = new Group(), physics = new PhysicsWorld();
 		const [a, b] = await Promise.all([
 			createModelPrefab(input, { parent, physics }),
@@ -223,18 +228,50 @@ try {
 		a.dispose();
 		const afterFirst = [disposals, parent.children.length, physics.bodies.length];
 		b.animator.update(0.6);
+		const renderer = new WebGLRenderer();
+		renderer.setSize(128, 128);
+		const scene = new Scene();
+		scene.add(parent);
+		const camera = new PerspectiveCamera(35, 1, 0.1, 100);
+		const render = () => {
+			renderer.render(scene, camera);
+			return renderer.info.render.triangles;
+		};
+		camera.position.set(12, 1.4, 8);
+		camera.lookAt(12, 1.4, -2);
+		const near = render();
+		const farCamera = new PerspectiveCamera();
+		farCamera.position.set(8, 0, 32);
+		const farLevel = b.updateLOD(farCamera);
+		const far = render(); // Вспомогательный проход с близкой камерой не меняет LOD.
+		const hit = physics.raycast(new Vector3(12, 4, -2), new Vector3(0, -1, 0), 5)?.body === b.colliders.base;
+		const returned = b.updateLOD(camera);
+		const back = render();
+		renderer.dispose();
 		const survived = lensB.quaternion.angleTo(initial) > 0.1;
 		let badClip = '';
 		try {
 			await createModelPrefab({ ...input, prefab: { ...input.prefab, animations: { signal: { clip: 'Missing' } } } }, { parent, physics });
 		} catch (error) { badClip = error.message; }
+		let badLOD = '';
+		try {
+			const { kind, url } = input;
+			await createModelPrefab({ ...input, prefab: { ...input.prefab, lod: [
+				...input.prefab.lod, { distance: 64, model: { kind, url, scene: 9 } }
+			] } }, { parent, physics });
+		} catch (error) { badLOD = error.message; }
+		const { kind, url } = input;
+		const mixed = await createModelPrefab({ ...input, prefab: { lod: [{ distance: 32, model: { kind, url, scene: 0 } }] } });
+		const importedFar = mixed.updateLOD(farCamera) === 1 && mixed.root.getObjectByName('BaseOnly').visible;
+		mixed.dispose();
 		const afterError = [disposals, parent.children.length, physics.bodies.length];
 		b.dispose();
 		const afterLast = [disposals, parent.children.length, physics.bodies.length];
 		const reloaded = await createModelPrefab(input, { parent, physics });
 		const freshGeometry = reloaded.model.getObjectByName('Lens').geometry !== lensA.geometry;
 		reloaded.dispose();
-		return { isolated, socket, shared, afterFirst, survived, badClip, afterError, afterLast, freshGeometry };
+		return { isolated, socket, shared, afterFirst, survived, badClip, afterError, afterLast, freshGeometry,
+			near, far, back, farLevel, returned, hit, importedFar, badLOD };
 	}, prefabInput);
 	assert.equal(prefab.isolated, true);
 	assert.deepEqual(prefab.socket, [12, 2.8, -2]);
@@ -245,6 +282,11 @@ try {
 	assert.deepEqual(prefab.afterError, [0, 1, 1]);
 	assert.deepEqual(prefab.afterLast, [1, 0, 0]);
 	assert.equal(prefab.freshGeometry, true);
+	assert.deepEqual([prefab.near, prefab.far, prefab.back], [192, 48, 192]);
+	assert.deepEqual([prefab.farLevel, prefab.returned], [1, 0]);
+	assert.equal(prefab.hit, true);
+	assert.equal(prefab.importedFar, true);
+	assert.match(prefab.badLOD, /нет сцены 9/);
 	const previews = await page.evaluate(async ({ importedImages, variantImage }) => {
 		const { createModelPreview } = await import('/src/tools/dev/model-preview-render.js');
 		const { createModel } = await import('/src/threeForge.js');

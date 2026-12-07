@@ -153,6 +153,8 @@ scene.add(model);
 Для готового игрового объекта найдите `model:catalog -- search prefab`,
 выгрузите `model:catalog -- export-prefab <id@версия>` и передайте JSON в
 `await TF.createModelPrefab(input, { parent: scene, physics })`.
+Для LOD задайте `prefab.lod`, проверьте число треугольников через `model:inspect`
+и вызывайте `instance.updateLOD(camera)` перед рендером с основной камерой.
 Пример и правила владения — [prefab из каталога](MODELS.md#prefab-игровой-объект-из-каталога).
 
 

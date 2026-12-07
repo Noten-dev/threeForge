@@ -442,13 +442,14 @@ Prefab не копирует модель. Создайте `catalog/prefabs/<id
 `title`, `description`, `tags`, точным `model: "id@версия"` и объектом `prefab`.
 Ссылка ведёт на запись из `catalog/models/` (рецепт либо glTF/GLB).
 Превью берётся у модели; менять файлы опубликованной модели не нужно.
-Пример: [полевой маяк](../catalog/prefabs/field-beacon@1.json).
+Пример: [полевой маяк с LOD](../catalog/prefabs/field-beacon@2.json).
 
 | Поле `prefab` | Формат |
 |---|---|
 | `sockets` | `имя: { position?, rotation? }`. |
 | `colliders` | `имя: { shape: "aabb", halfExtents, position? }` или `имя: { shape: "sphere", radius, position? }`. У обоих форм опциональны `sensor`, `collisionGroup` и `collisionMask`. |
 | `animations` | Только для glTF: `состояние: { clip, loop?, speed? }`, как в `createAnimator`. Состояния не запускаются автоматически. |
+| `lod` | Дальние уровни: `[{ distance, hysteresis?, model }]`. `model` — точная ссылка `"id@версия"` либо объект `{ kind: "recipe", recipe }`. |
 
 Все положения и размеры заданы в координатах корня prefab, не в координатах
 отдельного меша. Неуказанные позиции и углы равны нулю; углы — Euler XYZ в
@@ -456,17 +457,26 @@ Prefab не копирует модель. Создайте `catalog/prefabs/<id
 `_` и `-`.
 
 ```sh
-npm run model:catalog -- search prefab
-npm run model:inspect -- --catalog prefab:field-beacon@1
-npm run model:preview -- --catalog prefab:field-beacon@1 --out /tmp/field-beacon
-npm run --silent model:catalog -- export-prefab field-beacon@1 > field-beacon.prefab.json
+npm run model:catalog -- search prefab lod
+npm run model:inspect -- --catalog prefab:field-beacon@2
+npm run model:preview -- --catalog prefab:field-beacon@2 --out /tmp/field-beacon
+npm run --silent model:catalog -- export-prefab field-beacon@2 > field-beacon.prefab.json
 ```
 
 Инспекция показывает крепления, коллайдеры и состояния, проверяя клипы
-выбранной сцены glTF. Превью показывает только модель в исходной позе.
-Экспорт разворачивает зависимости рецепта. Для glTF экспорт сохраняет URL
-вида `/catalog/models/…`: при публикации раздавайте пакет модели по этому
-пути либо замените `url` на адрес пакета на вашем сервере.
+основной сцены glTF. В `lod` отчёта — габариты, дерево и число треугольников
+дальних уровней. Превью показывает только основной уровень в исходной позе.
+Экспорт разворачивает зависимости рецептов и заменяет ссылки LOD на источники
+`{ kind: "recipe", recipe }` или `{ kind: "gltf", url, scene? }`. При публикации
+раздавайте glTF по экспортированным URL `/catalog/models/…` либо замените URL.
+
+Основная модель — уровень `0`. Дистанции следующих уровней конечны, положительны
+и строго возрастают. При удалении уровень включается на `distance`; при
+приближении остаётся активным до дистанции меньше `distance × (1 − hysteresis)`.
+Эта граница должна быть выше предыдущего порога; `hysteresis` по умолчанию `0`.
+Используйте общее начало координат и масштаб у всех уровней, чтобы модель не
+смещалась при переключении. Уровни загружаются при создании prefab, а не по
+дистанции. Дальние уровни статичны; сокеты и физика не переключаются.
 
 ```js
 const input = await (await fetch('./field-beacon.prefab.json')).json();
@@ -476,7 +486,8 @@ const [a, b] = await Promise.all([
 ]);
 a.sockets.top.add(sign);
 a.animator.play('signal');
-// В цикле обновления: a.animator.update(dt).
+// В цикле: a.animator.update(dt); затем a.updateLOD(camera); b.updateLOD(camera).
+// Вызывайте updateLOD до рендера, один раз с основной камерой.
 // После перемещения a.root или его родителя: a.syncColliders() до шага физики.
 // При удалении: a.dispose(); b.dispose();
 ```

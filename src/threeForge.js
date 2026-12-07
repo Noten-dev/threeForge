@@ -15420,11 +15420,14 @@ function createGLTFCache({ baseURL, configureLoader } = {}) {
 	};
 }
 
+/** @typedef {{kind: 'recipe', recipe: object} | {kind: 'gltf', url: string|URL, scene?: number}} ModelSource */
+
 /**
  * @typedef {object} ModelPrefab
  * @property {Record<string, {position?: number[], rotation?: number[]}>} [sockets] Позы креплений относительно корня.
  * @property {Record<string, {shape: 'aabb'|'sphere', position?: number[], halfExtents?: number[], radius?: number, sensor?: boolean, collisionGroup?: number, collisionMask?: number}>} [colliders] Статические коллайдеры относительно корня.
  * @property {Record<string, GLTFAnimationState>} [animations] Именованные состояния glTF.
+ * @property {{distance: number, hysteresis?: number, model: ModelSource}[]} [lod] Упрощённые статические варианты в порядке увеличения дистанции.
  */
 
 /**
@@ -15459,7 +15462,7 @@ function validateModelPrefab(prefab, kind) {
 		if (Object.hasOwn(value, key) && !check(value[key])) errors.push(`${path}.${key}: ${message}`);
 	}
 	if (kind !== 'recipe' && kind !== 'gltf') errors.push('prefab: тип модели должен быть recipe или gltf');
-	if (fields(prefab, 'prefab', ['sockets', 'colliders', 'animations'])) {
+	if (fields(prefab, 'prefab', ['sockets', 'colliders', 'animations', 'lod'])) {
 		entries('sockets', (value, path) => {
 			if (!fields(value, path, ['position', 'rotation'])) return;
 			optional(value, path, 'position', tuple, 'требуются три конечных числа');
@@ -15488,6 +15491,41 @@ function validateModelPrefab(prefab, kind) {
 			optional(value, path, 'loop', x => x === 'once' || x === 'repeat', 'допустимы once и repeat');
 			optional(value, path, 'speed', positive, 'требуется положительная скорость');
 		});
+		if (Object.hasOwn(prefab, 'lod')) {
+			if (!Array.isArray(prefab.lod) || prefab.lod.length === 0) {
+				errors.push('prefab.lod: требуется непустой массив');
+			} else {
+				let previous = 0;
+				for (let i = 0; i < prefab.lod.length; i++) {
+					const level = prefab.lod[i], path = `prefab.lod[${i}]`;
+					if (!fields(level, path, ['distance', 'hysteresis', 'model'])) continue;
+					const { distance, hysteresis, model } = level;
+					const validHysteresis = hysteresis === undefined || (Number.isFinite(hysteresis) && hysteresis >= 0 && hysteresis < 1);
+					if (!validHysteresis) errors.push(`${path}.hysteresis: требуется число в [0, 1)`);
+					if (!Number.isFinite(distance) || distance <= previous) {
+						errors.push(`${path}.distance: требуется конечная дистанция больше предыдущей (${previous})`);
+					} else {
+						if (validHysteresis && distance * (1 - (hysteresis ?? 0)) <= previous) {
+							errors.push(`${path}.hysteresis: граница возврата должна быть выше предыдущей дистанции`);
+						}
+						previous = distance;
+					}
+					if (model?.kind === 'recipe') {
+						if (fields(model, `${path}.model`, ['kind', 'recipe'])) {
+							const check = validateModelRecipe(model.recipe);
+							for (const error of check.errors) errors.push(`${path}.model: ${error}`);
+						}
+					} else if (model?.kind === 'gltf') {
+						if (fields(model, `${path}.model`, ['kind', 'url', 'scene'])) {
+							if (!(model.url instanceof URL) && !(typeof model.url === 'string' && model.url.trim())) {
+								errors.push(`${path}.model.url: требуется URL`);
+							}
+							optional(model, `${path}.model`, 'scene', x => x === undefined || (Number.isSafeInteger(x) && x >= 0), 'требуется целый неотрицательный индекс');
+						}
+					} else errors.push(`${path}.model: требуется источник recipe или gltf`);
+				}
+			}
+		}
 	}
 	return { ok: errors.length === 0, errors };
 }
@@ -15507,25 +15545,46 @@ function _tfPrefabSphereScale(e) {
 
 /**
  * Создать независимый игровой экземпляр из prefab (в том числе из `model:catalog export-prefab`).
- * @param {({kind: 'recipe', recipe: object} | {kind: 'gltf', url: string|URL, scene?: number}) & {prefab: ModelPrefab}} input
+ * @param {ModelSource & {prefab: ModelPrefab}} input
  * @param {object} [options]
  * @param {PhysicsWorld} [options.physics] Если не задан, тела не создаются.
  * @param {THREE.Object3D} [options.parent] Родитель корня.
  * @param {number[]} [options.position] Локальный XYZ корня.
  * @param {number[]} [options.rotation] Локальный Euler XYZ в радианах.
  * @param {ReturnType<typeof createGLTFCache>} [options.cache] Кэш glTF; по умолчанию общий.
- * @returns {Promise<{root: THREE.Group, model: THREE.Object3D, sockets: Record<string, THREE.Object3D>, colliders: Record<string, RigidBody>, animator: GLTFAnimator|null, syncColliders: () => void, dispose: () => void}>}
+ * @returns {Promise<{root: THREE.Group, model: THREE.Object3D, sockets: Record<string, THREE.Object3D>, colliders: Record<string, RigidBody>, animator: GLTFAnimator|null, updateLOD: (camera: THREE.Camera) => number, syncColliders: () => void, dispose: () => void}>}
  */
 async function createModelPrefab(input, { physics, parent, position, rotation, cache } = {}) {
 	const { kind, prefab } = input;
 	const { ok, errors } = validateModelPrefab(prefab, kind);
 	if (!ok) throw new Error('createModelPrefab: ' + errors.join('; '));
 
-	let model, imported, animator = null;
+	let model, lod, animator = null;
+	const visuals = [];
 	const root = new Group();
 	const sockets = Object.create(null), colliders = Object.create(null);
 	const bodies = [];
 	let disposed = false;
+	async function loadVisual(source) {
+		if (source.kind === 'recipe') {
+			const scene = createModel(source.recipe);
+			visuals.push(scene);
+			return scene;
+		}
+		const asset = await (cache ?? (_tfPrefabGLTFCache ??= createGLTFCache())).load(source.url);
+		try {
+			const instance = asset.instantiate(source.scene);
+			visuals.push(instance);
+			return instance;
+		} finally { asset.dispose(); }
+	}
+	function updateLOD(camera) {
+		if (!lod || disposed) return 0;
+		lod.updateWorldMatrix(true, false);
+		camera.updateWorldMatrix(true, false);
+		lod.update(camera);
+		return lod.getCurrentLevel();
+	}
 	function dispose() {
 		if (disposed) return;
 		disposed = true;
@@ -15534,8 +15593,12 @@ async function createModelPrefab(input, { physics, parent, position, rotation, c
 		for (const socket of Object.values(sockets)) socket.clear();
 		root.removeFromParent();
 		root.clear();
-		if (imported) imported.dispose();
-		else model?.dispose();
+		for (const visual of visuals) visual.dispose();
+		visuals.length = 0;
+		if (lod) {
+			lod.clear();
+			lod.levels.length = 0;
+		}
 	}
 	function syncColliders() {
 		if (bodies.length === 0) return;
@@ -15555,17 +15618,24 @@ async function createModelPrefab(input, { physics, parent, position, rotation, c
 		}
 	}
 	try {
-		if (kind === 'gltf') {
-			const asset = await (cache ?? (_tfPrefabGLTFCache ??= createGLTFCache())).load(input.url);
-			try { imported = asset.instantiate(input.scene); }
-			finally { asset.dispose(); }
-			model = imported.scene;
-			if (prefab.animations) animator = imported.createAnimator(prefab.animations);
-		} else model = createModel(input.recipe);
+		const primary = await loadVisual(input);
+		model = kind === 'gltf' ? primary.scene : primary;
+		if (prefab.animations) animator = primary.createAnimator(prefab.animations);
 		root.name = model.name;
 		if (position) root.position.fromArray(position);
 		if (rotation) root.rotation.set(...rotation);
-		root.add(model);
+		if (prefab.lod) {
+			lod = new THREE.LOD();
+			lod.autoUpdate = false; // Камеры отражений и других проходов не должны менять выбранную детализацию.
+			lod.addLevel(model, 0);
+			for (const { distance, hysteresis, model: source } of prefab.lod) {
+				const visual = await loadVisual(source);
+				const scene = source.kind === 'gltf' ? visual.scene : visual;
+				lod.addLevel(scene, distance, hysteresis);
+				scene.visible = false;
+			}
+			root.add(lod);
+		} else root.add(model);
 		for (const [name, pose] of Object.entries(prefab.sockets ?? {})) {
 			const socket = sockets[name] = new THREE.Object3D();
 			socket.name = name;
@@ -15583,7 +15653,7 @@ async function createModelPrefab(input, { physics, parent, position, rotation, c
 		}
 		parent?.add(root);
 		syncColliders();
-		return { root, model, sockets, colliders, animator, syncColliders, dispose };
+		return { root, model, sockets, colliders, animator, updateLOD, syncColliders, dispose };
 	} catch (error) {
 		dispose();
 		throw error;

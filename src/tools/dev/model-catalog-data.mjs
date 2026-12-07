@@ -70,6 +70,20 @@ function checkPrefab(ref, prefab, kind) {
 	if (!ok) throw new Error(`prefab:${ref}: ${errors.join('; ')}`);
 }
 
+async function resolvePrefabLOD(root, ref, prefab, sources = new Map()) {
+	const lod = await Promise.all(prefab.lod.map(async level => {
+		if (!isRecord(level)) return level;
+		if (typeof level.model === 'string') {
+			const target = checkRef(level.model);
+			if (!sources.has(target)) sources.set(target, readCatalogModel(target, root));
+			return { ...level, model: await sources.get(target) };
+		}
+		if (level.model?.kind === 'gltf') throw new Error(`prefab:${ref}: используйте ссылку id@версия для glTF в lod`);
+		return level;
+	}));
+	return { ...prefab, lod };
+}
+
 export async function searchModelCatalog(query, root = defaultRoot) {
 	const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
 	const matches = [];
@@ -108,16 +122,21 @@ export async function searchModelCatalog(query, root = defaultRoot) {
 		const source = models.get(model);
 		if (!source) throw new Error(`prefab:${ref}: нет записи каталога model:${model}`);
 		const { format, preview } = source;
-		checkPrefab(ref, prefab, format === 'recipe' ? 'recipe' : 'gltf');
+		const resolved = Array.isArray(prefab?.lod) ? await resolvePrefabLOD(root, ref, prefab) : prefab;
+		checkPrefab(ref, resolved, format === 'recipe' ? 'recipe' : 'gltf');
 		const entry = { ref: `prefab:${ref}`, kind: 'prefab', model, format, title, description, tags, preview };
+		if (Array.isArray(resolved.lod)) entry.lodLevels = resolved.lod.length + 1;
 		if (matchesQuery(entry)) matches.push(entry);
 	}
 	return matches;
 }
 
 export async function readCatalogPrefab(ref, root = defaultRoot) {
-	const { model, prefab } = await readEntry(root, 'prefab', ref);
+	const { model, prefab: manifest } = await readEntry(root, 'prefab', ref);
 	const input = await readCatalogModel(model, root);
+	const prefab = Array.isArray(manifest?.lod)
+		? await resolvePrefabLOD(root, ref, manifest, new Map([[model, input]]))
+		: manifest;
 	checkPrefab(ref, prefab, input.kind);
 	if (input.kind === 'recipe') {
 		const check = validateModelRecipe(input.recipe);

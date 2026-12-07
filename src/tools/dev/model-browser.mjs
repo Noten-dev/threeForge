@@ -7,7 +7,7 @@ const html = `<!doctype html><link rel="icon" href="data:,"><script type="import
 {"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}
 </script>`;
 
-export async function withModelPage(input, action, { webgl = false } = {}) {
+export async function withModelPage(input, action, { webgl = false, imports = input.kind === 'gltf' ? [input] : [] } = {}) {
 	const args = webgl ? ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] : [];
 	const browser = await chromium.launch({ args });
 	let server;
@@ -15,7 +15,7 @@ export async function withModelPage(input, action, { webgl = false } = {}) {
 		server = createDevServer();
 		await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
 		const origin = `http://127.0.0.1:${server.address().port}`;
-		const bundle = input.kind === 'gltf' ? input.url.split('/').slice(0, 4).join('/') + '/' : null;
+		const bundles = new Set(imports.map(({ url }) => url.split('/').slice(0, 4).join('/') + '/'));
 		const page = await browser.newPage();
 		const errors = [];
 		page.on('pageerror', error => errors.push(error.message));
@@ -28,11 +28,12 @@ export async function withModelPage(input, action, { webgl = false } = {}) {
 				if (request.resourceType() === 'script' && (url.pathname === '/src/threeForge.js'
 					|| /^\/src\/tools\/dev\/model-(scene|preview-render)\.js$/.test(url.pathname)
 					|| url.pathname.startsWith('/node_modules/three/'))) return route.continue();
-				if (bundle) {
+				if (bundles.size) {
 					let path;
 					try { path = decodeURIComponent(url.pathname); }
 					catch { return route.abort(); }
-					if (posix.normalize(path).startsWith(bundle)) return route.continue();
+					const normalized = posix.normalize(path);
+					for (const bundle of bundles) if (normalized.startsWith(bundle)) return route.continue();
 				}
 			}
 			return route.abort();
