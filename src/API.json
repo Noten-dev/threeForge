@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "engineVersion": "3.0.0",
+  "engineVersion": "3.1.0",
   "engine": "src/threeForge.js",
   "three": "0.186.0",
   "sourceSha256": "6259511bf36e025a0f21e6b8bd431fd624467bab71600a032b004dae8204f390",

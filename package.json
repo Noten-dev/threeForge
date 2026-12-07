@@ -1,6 +1,6 @@
 {
   "name": "threeforge",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "type": "module",
   "description": "ThreeForge Engine \u2014 single-file three.js r186 game engine",
   "scripts": {
