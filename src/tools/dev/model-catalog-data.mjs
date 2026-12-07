@@ -1,7 +1,7 @@
 import { link, lstat, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createModelSchema, validateModelRecipe } from '../../threeForge.js';
+import { createModelSchema, validateModelPrefab, validateModelRecipe } from '../../threeForge.js';
 
 const defaultRoot = fileURLToPath(new URL('../../../catalog/', import.meta.url));
 const refPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9][0-9]*$/;
@@ -38,6 +38,13 @@ async function readEntry(root, kind, ref) {
 		throw new Error(`${label}: ${error.message}`);
 	}
 	checkMetadata(entry, label);
+	if (kind === 'prefab') {
+		for (const key of Object.keys(entry)) {
+			if (!['title', 'description', 'tags', 'model', 'prefab'].includes(key)) throw new Error(`${label}: неизвестное поле ${key}`);
+		}
+		checkRef(entry.model);
+		return entry;
+	}
 	if (Object.hasOwn(entry, 'gltf')) {
 		if (kind !== 'model' || ['recipe', 'dependencies', 'materials'].some(key => Object.hasOwn(entry, key))) {
 			throw new Error(`${label}: gltf допустим только у модели и несовместим с recipe, dependencies и materials`);
@@ -58,9 +65,20 @@ async function readEntry(root, kind, ref) {
 	return entry;
 }
 
+function checkPrefab(ref, prefab, kind) {
+	const { ok, errors } = validateModelPrefab(prefab, kind);
+	if (!ok) throw new Error(`prefab:${ref}: ${errors.join('; ')}`);
+}
+
 export async function searchModelCatalog(query, root = defaultRoot) {
 	const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
 	const matches = [];
+	const models = new Map();
+	const matchesQuery = ({ kind, format, ref, model, title, description, tags }) => {
+		if (terms.length === 0) return true;
+		const haystack = [kind, format, ref, model, title, description, ...tags].join(' ').toLowerCase();
+		return terms.every(term => haystack.includes(term));
+	};
 	for (const kind of ['model', 'component']) {
 		const directory = join(root, kind + 's');
 		for (const file of (await readdir(directory)).sort()) {
@@ -69,21 +87,47 @@ export async function searchModelCatalog(query, root = defaultRoot) {
 			const { title, description, tags, gltf } = await readEntry(root, kind, ref);
 			const target = kind === 'model' ? ref : `${kind}:${ref}`;
 			const format = gltf ? gltf.file.slice(gltf.file.lastIndexOf('.') + 1).toLowerCase() : 'recipe';
-			const haystack = [kind, format, ref, title, description, ...tags].join(' ').toLowerCase();
-			if (terms.every(term => haystack.includes(term))) {
-				const entry = { ref: target, kind, format, title, description, tags, preview: join(directory, ref + '.png') };
-				if (gltf) {
-					const { url, scene } = gltfInput(ref, gltf);
-					entry.source = { url, scene };
-				}
-				matches.push(entry);
+			const entry = { ref: target, kind, format, title, description, tags, preview: join(directory, ref + '.png') };
+			if (kind === 'model') models.set(ref, entry);
+			if (gltf) {
+				const { url, scene } = gltfInput(ref, gltf);
+				entry.source = { url, scene };
 			}
+			if (matchesQuery(entry)) matches.push(entry);
 		}
+	}
+	const directory = join(root, 'prefabs');
+	const files = await readdir(directory).catch(error => {
+		if (error.code === 'ENOENT') return [];
+		throw error;
+	});
+	for (const file of files.sort()) {
+		if (!file.endsWith('.json')) continue;
+		const ref = file.slice(0, -5);
+		const { model, prefab, title, description, tags } = await readEntry(root, 'prefab', ref);
+		const source = models.get(model);
+		if (!source) throw new Error(`prefab:${ref}: нет записи каталога model:${model}`);
+		const { format, preview } = source;
+		checkPrefab(ref, prefab, format === 'recipe' ? 'recipe' : 'gltf');
+		const entry = { ref: `prefab:${ref}`, kind: 'prefab', model, format, title, description, tags, preview };
+		if (matchesQuery(entry)) matches.push(entry);
 	}
 	return matches;
 }
 
+export async function readCatalogPrefab(ref, root = defaultRoot) {
+	const { model, prefab } = await readEntry(root, 'prefab', ref);
+	const input = await readCatalogModel(model, root);
+	checkPrefab(ref, prefab, input.kind);
+	if (input.kind === 'recipe') {
+		const check = validateModelRecipe(input.recipe);
+		if (!check.ok) throw new Error(`prefab:${ref}: ${check.errors.join('; ')}`);
+	}
+	return { ...input, prefab };
+}
+
 export async function readCatalogModel(target, root = defaultRoot) {
+	if (target.startsWith('prefab:')) return readCatalogPrefab(target.slice('prefab:'.length), root);
 	const component = target.startsWith('component:');
 	const entry = component ? undefined : await readEntry(root, 'model', target);
 	if (entry?.gltf) return gltfInput(target, entry.gltf);
@@ -91,6 +135,7 @@ export async function readCatalogModel(target, root = defaultRoot) {
 }
 
 export async function readCatalogRecipe(target, root = defaultRoot) {
+	if (target.startsWith('prefab:')) throw new Error(`${target}: используйте export-prefab с id@версией`);
 	const input = await readCatalogModel(target, root);
 	if (input.kind !== 'recipe') throw new Error(`${target}: export доступен только для JSON-рецептов; путь к файлу glTF указан в search`);
 	return input.recipe;

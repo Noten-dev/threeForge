@@ -150,6 +150,11 @@ scene.add(model);
 Для анимации: `instance.createAnimator({ walk: { clip: 'Walk' } })` →
 `animator.play('walk')` → `animator.update(dt)` перед рендером (`dt` в секундах).
 Ссылку `asset` и каждый экземпляр освобождайте отдельно. См. [контракт импорта](API.md#creategltfcacheoptions).
+Для готового игрового объекта найдите `model:catalog -- search prefab`,
+выгрузите `model:catalog -- export-prefab <id@версия>` и передайте JSON в
+`await TF.createModelPrefab(input, { parent: scene, physics })`.
+Пример и правила владения — [prefab из каталога](MODELS.md#prefab-игровой-объект-из-каталога).
+
 
 ### Правка террейна
 

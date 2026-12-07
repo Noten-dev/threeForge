@@ -1,0 +1,13 @@
+{
+  "title": "Полевой маяк: игровой объект",
+  "description": "Маяк с коллайдером основания, креплением сверху и циклом сигнала.",
+  "tags": ["beacon", "equipment", "signal"],
+  "model": "field-beacon@1",
+  "prefab": {
+    "sockets": { "top": { "position": [4, 2.8, -2] } },
+    "colliders": {
+      "base": { "shape": "aabb", "position": [4, 0.14, -2], "halfExtents": [1.2, 0.14, 1.2] }
+    },
+    "animations": { "signal": { "clip": "Signal" } }
+  }
+}

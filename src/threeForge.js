@@ -15420,6 +15420,176 @@ function createGLTFCache({ baseURL, configureLoader } = {}) {
 	};
 }
 
+/**
+ * @typedef {object} ModelPrefab
+ * @property {Record<string, {position?: number[], rotation?: number[]}>} [sockets] Позы креплений относительно корня.
+ * @property {Record<string, {shape: 'aabb'|'sphere', position?: number[], halfExtents?: number[], radius?: number, sensor?: boolean, collisionGroup?: number, collisionMask?: number}>} [colliders] Статические коллайдеры относительно корня.
+ * @property {Record<string, GLTFAnimationState>} [animations] Именованные состояния glTF.
+ */
+
+/**
+ * Проверить JSON-описание prefab; наличие клипов проверяется при создании экземпляра.
+ * @param {ModelPrefab} prefab
+ * @param {'recipe'|'gltf'} kind Тип модели.
+ * @returns {{ok: boolean, errors: string[]}}
+ */
+function validateModelPrefab(prefab, kind) {
+	const errors = [];
+	const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+	const positive = value => Number.isFinite(value) && value > 0;
+	const tuple = (value, check = Number.isFinite) => Array.isArray(value) && value.length === 3
+		&& check(value[0]) && check(value[1]) && check(value[2]);
+	const uint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+	function fields(value, path, allowed) {
+		if (!record(value)) { errors.push(`${path}: требуется объект`); return false; }
+		for (const key of Object.keys(value)) if (!allowed.includes(key)) errors.push(`${path}.${key}: неизвестное поле`);
+		return true;
+	}
+	function entries(key, check) {
+		if (!Object.hasOwn(prefab, key)) return;
+		const path = `prefab.${key}`;
+		if (!record(prefab[key])) { errors.push(`${path}: требуется объект`); return; }
+		for (const [name, value] of Object.entries(prefab[key])) {
+			const entry = `${path}[${JSON.stringify(name)}]`;
+			if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) errors.push(`${entry}: недопустимое имя`);
+			check(value, entry);
+		}
+	}
+	function optional(value, path, key, check, message) {
+		if (Object.hasOwn(value, key) && !check(value[key])) errors.push(`${path}.${key}: ${message}`);
+	}
+	if (kind !== 'recipe' && kind !== 'gltf') errors.push('prefab: тип модели должен быть recipe или gltf');
+	if (fields(prefab, 'prefab', ['sockets', 'colliders', 'animations'])) {
+		entries('sockets', (value, path) => {
+			if (!fields(value, path, ['position', 'rotation'])) return;
+			optional(value, path, 'position', tuple, 'требуются три конечных числа');
+			optional(value, path, 'rotation', tuple, 'требуются три угла в радианах');
+		});
+		entries('colliders', (value, path) => {
+			const shape = value?.shape;
+			const size = shape === 'aabb' ? 'halfExtents' : 'radius';
+			if (!fields(value, path, ['shape', size, 'position', 'sensor', 'collisionGroup', 'collisionMask'])) return;
+			if (shape === 'aabb') {
+				if (!tuple(value.halfExtents, positive)) errors.push(`${path}.halfExtents: требуются три положительных полуразмера`);
+			} else if (shape === 'sphere') {
+				if (!positive(value.radius)) errors.push(`${path}.radius: требуется положительный радиус`);
+			} else errors.push(`${path}.shape: допустимы aabb и sphere`);
+			optional(value, path, 'position', tuple, 'требуются три конечных числа');
+			optional(value, path, 'sensor', x => typeof x === 'boolean', 'требуется boolean');
+			for (const key of ['collisionGroup', 'collisionMask']) optional(value, path, key, uint32, 'требуется uint32');
+		});
+		if (kind === 'recipe' && Object.hasOwn(prefab, 'animations')) errors.push('prefab.animations: доступно только для glTF');
+		entries('animations', (value, path) => {
+			if (!fields(value, path, ['clip', 'loop', 'speed'])) return;
+			const { clip } = value;
+			if (!(typeof clip === 'string' && clip.trim() !== '') && !(Number.isSafeInteger(clip) && clip >= 0)) {
+				errors.push(`${path}.clip: требуется имя или неотрицательный индекс клипа`);
+			}
+			optional(value, path, 'loop', x => x === 'once' || x === 'repeat', 'допустимы once и repeat');
+			optional(value, path, 'speed', positive, 'требуется положительная скорость');
+		});
+	}
+	return { ok: errors.length === 0, errors };
+}
+
+let _tfPrefabGLTFCache;
+
+function _tfPrefabSphereScale(e) {
+	// Верхняя граница максимального растяжения, в том числе при shear от родителя.
+	const xx = e[0] ** 2 + e[1] ** 2 + e[2] ** 2;
+	const yy = e[4] ** 2 + e[5] ** 2 + e[6] ** 2;
+	const zz = e[8] ** 2 + e[9] ** 2 + e[10] ** 2;
+	const xy = Math.abs(e[0] * e[4] + e[1] * e[5] + e[2] * e[6]);
+	const xz = Math.abs(e[0] * e[8] + e[1] * e[9] + e[2] * e[10]);
+	const yz = Math.abs(e[4] * e[8] + e[5] * e[9] + e[6] * e[10]);
+	return Math.sqrt(Math.max(xx + xy + xz, yy + xy + yz, zz + xz + yz));
+}
+
+/**
+ * Создать независимый игровой экземпляр из prefab (в том числе из `model:catalog export-prefab`).
+ * @param {({kind: 'recipe', recipe: object} | {kind: 'gltf', url: string|URL, scene?: number}) & {prefab: ModelPrefab}} input
+ * @param {object} [options]
+ * @param {PhysicsWorld} [options.physics] Если не задан, тела не создаются.
+ * @param {THREE.Object3D} [options.parent] Родитель корня.
+ * @param {number[]} [options.position] Локальный XYZ корня.
+ * @param {number[]} [options.rotation] Локальный Euler XYZ в радианах.
+ * @param {ReturnType<typeof createGLTFCache>} [options.cache] Кэш glTF; по умолчанию общий.
+ * @returns {Promise<{root: THREE.Group, model: THREE.Object3D, sockets: Record<string, THREE.Object3D>, colliders: Record<string, RigidBody>, animator: GLTFAnimator|null, syncColliders: () => void, dispose: () => void}>}
+ */
+async function createModelPrefab(input, { physics, parent, position, rotation, cache } = {}) {
+	const { kind, prefab } = input;
+	const { ok, errors } = validateModelPrefab(prefab, kind);
+	if (!ok) throw new Error('createModelPrefab: ' + errors.join('; '));
+
+	let model, imported, animator = null;
+	const root = new Group();
+	const sockets = Object.create(null), colliders = Object.create(null);
+	const bodies = [];
+	let disposed = false;
+	function dispose() {
+		if (disposed) return;
+		disposed = true;
+		for (const { body } of bodies) physics.removeBody(body);
+		bodies.length = 0;
+		for (const socket of Object.values(sockets)) socket.clear();
+		root.removeFromParent();
+		root.clear();
+		if (imported) imported.dispose();
+		else model?.dispose();
+	}
+	function syncColliders() {
+		if (bodies.length === 0) return;
+		root.updateWorldMatrix(true, false);
+		const matrix = root.matrixWorld, e = matrix.elements;
+		let sphereScale;
+		for (const { body, center, half, radius } of bodies) {
+			body.position.copy(center).applyMatrix4(matrix);
+			body.prevPosition.copy(body.position);
+			if (half) {
+				const { x, y, z } = half;
+				body.halfExtents.set(
+					Math.abs(e[0]) * x + Math.abs(e[4]) * y + Math.abs(e[8]) * z,
+					Math.abs(e[1]) * x + Math.abs(e[5]) * y + Math.abs(e[9]) * z,
+					Math.abs(e[2]) * x + Math.abs(e[6]) * y + Math.abs(e[10]) * z);
+			} else body.radius = radius * (sphereScale ??= _tfPrefabSphereScale(e));
+		}
+	}
+	try {
+		if (kind === 'gltf') {
+			const asset = await (cache ?? (_tfPrefabGLTFCache ??= createGLTFCache())).load(input.url);
+			try { imported = asset.instantiate(input.scene); }
+			finally { asset.dispose(); }
+			model = imported.scene;
+			if (prefab.animations) animator = imported.createAnimator(prefab.animations);
+		} else model = createModel(input.recipe);
+		root.name = model.name;
+		if (position) root.position.fromArray(position);
+		if (rotation) root.rotation.set(...rotation);
+		root.add(model);
+		for (const [name, pose] of Object.entries(prefab.sockets ?? {})) {
+			const socket = sockets[name] = new THREE.Object3D();
+			socket.name = name;
+			if (pose.position) socket.position.fromArray(pose.position);
+			if (pose.rotation) socket.rotation.set(...pose.rotation);
+			root.add(socket);
+		}
+		if (physics) for (const [name, config] of Object.entries(prefab.colliders ?? {})) {
+			const { position: local, halfExtents, radius, ...options } = config;
+			const center = new Vector3();
+			if (local) center.fromArray(local);
+			const half = halfExtents ? new Vector3().fromArray(halfExtents) : null;
+			const body = colliders[name] = physics.addBody({ ...options, halfExtents: half ?? undefined, radius, type: 'static', mass: 0 });
+			bodies.push({ body, center, half, radius });
+		}
+		parent?.add(root);
+		syncColliders();
+		return { root, model, sockets, colliders, animator, syncColliders, dispose };
+	} catch (error) {
+		dispose();
+		throw error;
+	}
+}
+
 const TF_DETAIL_DEFAULTS = {
 	tree: { enabled: true, maxRing: 4, density: 1, castShadow: true, pageSize: 1024, budget: 12000, scale: 1, sway: { strength: 0.06, speed: 1.05, freq: 0.22, maskHeight: 3.6 } },
 	rock: { enabled: true, maxRing: 5, density: 1, castShadow: true, pageSize: 1024, budget: 8000, scale: 1, sway: null },
@@ -19532,7 +19702,7 @@ export {
 	createTreeGeometry, createRockGeometry, createBushGeometry, createGrassGeometry,
 	createSwordGeometry, createFistGeometry, createFlowerGeometry, scatterProps, createModel,
 	createModelSchema, validateModelRecipe, getModelPresets, getModelPreset, TF_MODEL_PRESETS,
-	createGLTFCache,
+	createGLTFCache, createModelPrefab, validateModelPrefab,
 	createDetailMaterial, TF_DETAIL_DEFAULTS, TF_DETAIL_TYPES, TerrainDetailManager,
 	TF_WATER_WAVES_GLSL, TF_WATER_REFLECTION_GLSL, TF_WATER_VERT, TF_WATER_FRAG, TF_WATER_DEFAULT_WAVES,
 	createShoreHeightTexture, WaterSurface, PlanarReflection,

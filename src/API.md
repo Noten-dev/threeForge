@@ -106,7 +106,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 1.55: гигиена шейдерных патчей** (4): `tfAddProgramCacheKey`, `tfRecordPatch`, `tfChainOnBeforeCompile`, `cloneMaterialPatched`
 - **часть 1.58: Gameplay Kit** (12): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`, `createModel`
 - **модели v2: рецепты и инструменты агента** (5): `createModelSchema`, `validateModelRecipe`, `getModelPresets`, `getModelPreset`, `TF_MODEL_PRESETS`
-- **импорт моделей** (1): `createGLTFCache`
+- **импорт моделей и prefab** (3): `createGLTFCache`, `createModelPrefab`, `validateModelPrefab`
 - **часть 1.6: источники света, LightManager, emissive** (14): `DirectionalLight`, `SpotLight`, `LightManager`, `LIGHT_FLICKER`, `tfFlickerValue`, `createLightRig`, `installEmissivePatch`, `applyEmissiveOptions`, `EmissiveManager`, `TF_EMISSIVE_GLSL`, `TF_EMISSIVE_TIME`, `createEmissiveTexture`, `createEmissiveMaterial`, `EMISSIVE_TEXTURE_KINDS`
 - **часть 1.75: туман** (5): `FogManager`, `installFogPatch`, `TF_FOG_GLSL`, `FOG_PRESETS`, `FOG_PRESET_ORDER`
 - **часть 1.9: частицы и погода** (41): `ParticleManager`, `ParticleField`, `ParticleSystem`, `WeatherManager`, `createParticleAtlas`, `createParticleMaterial`, `TFInstancedBufferGeometry`, `TF_TILE_PAD`, `TF_TILE_SCALE`, `TF_TILE_PAD_UV`, `TF_PARTICLES_GLSL_COMMON_VERT`, `TF_PARTICLES_SPRITE_VERT`, `TF_PARTICLES_STREAK_VERT`, `TF_PARTICLES_CPU_VERT`, `TF_PARTICLES_FRAG`, `TF_PSTRIDE`, `TF_P_POS`, `TF_P_VEL`, `TF_P_AGE`, `TF_P_INVLIFE`, `TF_P_SIZE0`, `TF_P_SIZE1`, `TF_P_ROT0`, `TF_P_ROTV`, `TF_P_C0`, `TF_P_C1`, `TF_P_ALPHA`, `TF_P_FADEIN`, `TF_P_DRAG`, `TF_P_GSCALE`, `TF_P_TILE`, `TF_P_STRETCH`, `TF_P_WINDF`, `TF_P_TURBA`, `TF_P_TURBF`, `TF_QUALITY_MUL`, `TF_QUALITY_ORDER`, `TF_QUALITY_TIERS`, `WEATHER_MODES`, `WEATHER_ORDER`, `defaultFogUniforms`
@@ -700,6 +700,29 @@ scene.add(swords.group);
 до освобождения экземпляра. Общие GPU-ресурсы освобождаются
 после последней ссылки; `ImageBitmap` в глобальном `THREE.Cache` не закрывается
 этим API. Пример и import map — [MODELS.md](MODELS.md#15-импорт-gltf-и-glb).
+
+### createModelPrefab(input, options)
+
+`await createModelPrefab(input, { parent, physics, position, rotation, cache })`
+создаёт экземпляр из описания `model:catalog export-prefab`. Все опции
+необязательны: `parent` принимает корень, `physics` — статические тела;
+`position` и `rotation` задают локальные XYZ и Euler XYZ в радианах;
+без `cache` используется общий кэш glTF.
+
+| Поле экземпляра | Контракт |
+|---|---|
+| `root`, `model` | Размещайте `root`; `model` — дочерняя визуальная модель с исходными трансформами. |
+| `sockets` | Именованные дочерние `Object3D` для креплений; их позы заданы относительно `root`. |
+| `colliders` | Именованные статические тела. Без `physics` словарь пуст. |
+| `syncColliders()` | Вызовите перед шагом физики после изменения корня или его родителей. Поворот бокса пересчитывает мировой AABB, сфера при неравномерном масштабе охватывает исходную форму. Физика не меняет `root`. |
+| `animator` | Независимый `GLTFAnimator` или `null`; вызывающий запускает состояния и обновляет контроллер. |
+| `dispose()` | Снимает тела и корень, освобождает модель и контроллер. Отсоединяет прикреплённые к сокетам объекты, не освобождая их ресурсы. Повторный вызов безопасен. |
+
+### validateModelPrefab(prefab, kind)
+
+Проверяет JSON-поля prefab (`kind`: `'recipe'` или `'gltf'`), возвращает
+`{ ok, errors }` без загрузки модели. Наличие клипов для выбранной сцены
+проверяется при создании экземпляра. Формат и пример — [MODELS.md](MODELS.md#prefab-игровой-объект-из-каталога).
 
 
 ### Тип детали `flower`

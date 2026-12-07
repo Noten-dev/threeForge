@@ -436,6 +436,55 @@ npm run model:preview -- --catalog field-beacon@1 --out /tmp/field-beacon
 в секундах. Превью показывает исходную позу. Готовая модель не имеет `recipePath`
 и не поддерживает `--unmerged`, `overrides` или использование в качестве `component:`.
 
+### Prefab: игровой объект из каталога
+
+Prefab не копирует модель. Создайте `catalog/prefabs/<id>@<версия>.json` с
+`title`, `description`, `tags`, точным `model: "id@версия"` и объектом `prefab`.
+Ссылка ведёт на запись из `catalog/models/` (рецепт либо glTF/GLB).
+Превью берётся у модели; менять файлы опубликованной модели не нужно.
+Пример: [полевой маяк](../catalog/prefabs/field-beacon@1.json).
+
+| Поле `prefab` | Формат |
+|---|---|
+| `sockets` | `имя: { position?, rotation? }`. |
+| `colliders` | `имя: { shape: "aabb", halfExtents, position? }` или `имя: { shape: "sphere", radius, position? }`. У обоих форм опциональны `sensor`, `collisionGroup` и `collisionMask`. |
+| `animations` | Только для glTF: `состояние: { clip, loop?, speed? }`, как в `createAnimator`. Состояния не запускаются автоматически. |
+
+Все положения и размеры заданы в координатах корня prefab, не в координатах
+отдельного меша. Неуказанные позиции и углы равны нулю; углы — Euler XYZ в
+радианах. Имена начинаются с латинской буквы или цифры и могут содержать
+`_` и `-`.
+
+```sh
+npm run model:catalog -- search prefab
+npm run model:inspect -- --catalog prefab:field-beacon@1
+npm run model:preview -- --catalog prefab:field-beacon@1 --out /tmp/field-beacon
+npm run --silent model:catalog -- export-prefab field-beacon@1 > field-beacon.prefab.json
+```
+
+Инспекция показывает крепления, коллайдеры и состояния, проверяя клипы
+выбранной сцены glTF. Превью показывает только модель в исходной позе.
+Экспорт разворачивает зависимости рецепта. Для glTF экспорт сохраняет URL
+вида `/catalog/models/…`: при публикации раздавайте пакет модели по этому
+пути либо замените `url` на адрес пакета на вашем сервере.
+
+```js
+const input = await (await fetch('./field-beacon.prefab.json')).json();
+const [a, b] = await Promise.all([
+  TF.createModelPrefab(input, { parent: scene, physics }),
+  TF.createModelPrefab(input, { parent: scene, physics, position: [8, 0, 0] })
+]);
+a.sockets.top.add(sign);
+a.animator.play('signal');
+// В цикле обновления: a.animator.update(dt).
+// После перемещения a.root или его родителя: a.syncColliders() до шага физики.
+// При удалении: a.dispose(); b.dispose();
+```
+
+У экземпляров независимые корни, точки крепления, тела и анимация. Общие
+ресурсы glTF освобождаются после последнего экземпляра. Подробности:
+[контракт prefab](API.md#createmodelprefabinput-options).
+
 ## 15. Импорт glTF и GLB
 
 Для готовых файлов используйте `createGLTFCache`, а для процедурных JSON-рецептов —

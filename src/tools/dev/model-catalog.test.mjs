@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Box3, Vector3 } from 'three';
-import { createModel, getModelPreset, getModelPresets } from '../../threeForge.js';
+import { Box3, Group, Vector3 } from 'three';
+import { createModel, createModelPrefab, getModelPreset, getModelPresets, PhysicsWorld } from '../../threeForge.js';
 import { createCatalogVariant, readCatalogModel, readCatalogRecipe, searchModelCatalog } from './model-catalog-data.mjs';
 
 function run(tool, ...args) {
@@ -25,7 +25,7 @@ function measure(recipe) {
 async function fixture(t) {
 	const root = await mkdtemp(join(tmpdir(), 'threeforge-catalog-'));
 	t.after(() => rm(root, { recursive: true, force: true }));
-	await Promise.all(['models', 'components'].map(dir => mkdir(join(root, dir))));
+	await Promise.all(['models', 'components', 'prefabs'].map(dir => mkdir(join(root, dir))));
 	return { root, save: (kind, ref, recipe, fields) => writeFile(join(root, kind + 's', ref + '.json'),
 		JSON.stringify({ title: ref, description: ref, tags: [], recipe, ...fields })) };
 }
@@ -37,19 +37,19 @@ test('каталог публикует отдельные рецепты все
 		assert.ok(entries.some(entry => entry.ref === ref));
 		assert.deepEqual(measure(await readCatalogRecipe(ref)), measure(getModelPreset(name)), ref);
 	}
-	for (const { ref, preview, format } of entries) {
+	for (const { ref, preview, kind, format } of entries) {
 		const png = await readFile(preview);
 		assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', ref);
 		assert.equal(png.readUInt32BE(16), 768, ref);
 		assert.equal(png.readUInt32BE(20), 768, ref);
-		if (format === 'recipe') assert.ok(measure(await readCatalogRecipe(ref)).meshes > 0, ref);
+		if (kind !== 'prefab' && format === 'recipe') assert.ok(measure(await readCatalogRecipe(ref)).meshes > 0, ref);
 	}
 	assert.deepEqual((await searchModelCatalog('КАМЕННАЯ башня')).map(entry => entry.ref), ['tower@1']);
 	assert.deepEqual(await searchModelCatalog('rover несущестующий-тег'), []);
 });
 
 test('поиск отличает glTF от рецептов, а export и --unmerged отклоняют glTF', () => {
-	const { entries } = run('model-catalog', 'search', 'GLTF', 'маяк');
+	const { entries } = run('model-catalog', 'search', 'model', 'GLTF', 'маяк');
 	assert.equal(entries.length, 1);
 	const [{ ref, format, source }] = entries;
 	assert.equal(ref, 'field-beacon@1');
@@ -63,6 +63,77 @@ test('поиск отличает glTF от рецептов, а export и --unm
 		assert.equal(result.status, 1, result.stderr);
 		assert.equal(result.stdout, '');
 		assert.match(JSON.parse(result.stderr).errors[0], message);
+	}
+});
+
+test('поиск prefab ссылается на превью версии модели, CLI экспортирует дескриптор', () => {
+	const { entries: [prefab] } = run('model-catalog', 'search', 'prefab', 'field-beacon');
+	assert.equal(prefab.ref, 'prefab:field-beacon@1');
+	assert.equal(prefab.model, 'field-beacon@1');
+	assert.equal(prefab.preview, run('model-catalog', 'search', 'model', 'field-beacon').entries[0].preview);
+	const input = run('model-catalog', 'export-prefab', 'field-beacon@1');
+	assert.equal(input.url, '/catalog/models/field-beacon@1/beacon.gltf');
+	assert.equal(input.scene, 1);
+	assert.equal(input.prefab.animations.signal.clip, 'Signal');
+});
+
+test('prefab рецепта размещает визуальную модель, сокеты, AABB и сферу-сенсор независимо', async t => {
+	const { root, save } = await fixture(t);
+	await save('model', 'crate@1', { type: 'box', geometry: { width: 4, height: 2, depth: 2 } });
+	await save('model', 'crate@2', { type: 'sphere', geometry: { radius: 5 } });
+	await save('prefab', 'cargo@1', undefined, { model: 'crate@1', prefab: {
+		sockets: { mount: { position: [1, 2, 0] } },
+		colliders: {
+			crate: { shape: 'aabb', position: [1, 1, 0], halfExtents: [2, 1, 1] },
+			trigger: { shape: 'sphere', position: [0, 4, 0], radius: 0.5, sensor: true, collisionGroup: 2 }
+		}
+	} });
+	const input = await readCatalogModel('prefab:cargo@1', root);
+	const physics = new PhysicsWorld();
+	const parent = new Group();
+	parent.position.x = 10;
+	const first = await createModelPrefab(input, { parent, physics, position: [2, 0, 0], rotation: [0, Math.PI / 2, 0] });
+	const second = await createModelPrefab(input, { parent, physics, position: [-2, 0, 0] });
+	const attached = new Group();
+	first.sockets.mount.add(attached);
+	assert.deepEqual(new Box3().setFromObject(first.model, true).getSize(new Vector3()).toArray().map(Math.round), [2, 2, 4]);
+	assert.ok(attached.getWorldPosition(new Vector3()).distanceTo(new Vector3(12, 2, -1)) < 1e-8);
+	assert.equal(second.sockets.mount.children.length, 0);
+	const ray = (x, z, filter) => physics.raycast(new Vector3(x, 8, z), new Vector3(0, -1, 0), 10, null, filter);
+	assert.equal(ray(12, -2.7).body, first.colliders.crate);
+	assert.equal(ray(12, 0, { collisionMask: 2 }), null);
+	assert.equal(ray(12, 0, { includeSensors: true, collisionMask: 1 }).body, first.colliders.crate);
+	first.root.scale.set(2, 1, 1);
+	parent.position.x = 11;
+	first.syncColliders();
+	second.syncColliders();
+	const hit = ray(13, 0, { includeSensors: true, collisionMask: 2 });
+	assert.equal(hit.body, first.colliders.trigger);
+	assert.ok(Math.abs(hit.point.y - 5) < 1e-8);
+	first.dispose();
+	first.dispose();
+	assert.equal(attached.parent, null);
+	assert.equal(ray(13, 0), null);
+	assert.equal(ray(10, 0).body, second.colliders.crate);
+	assert.equal(second.root.parent, parent);
+	second.dispose();
+	assert.equal(parent.children.length, 0);
+	assert.equal(ray(10, 0), null);
+});
+
+test('prefab отклоняет ссылки без версии, отсутствующие модели и ошибки конфигурации', async t => {
+	const { root, save } = await fixture(t);
+	await save('model', 'crate@1', { type: 'box' });
+	for (const [model, prefab, error] of [
+		['crate', {}, /точная ссылка/],
+		['crate@2', {}, /нет записи каталога/i],
+		['crate@1', { sockets: { mount: { position: [1, 2] } } }, /sockets.*position/],
+		['crate@1', { colliders: { base: { shape: 'aabb', halfExtents: [1, 0, 1] } } }, /colliders.*halfExtents/],
+		['crate@1', { colliders: { base: { shape: 'sphere', radius: 1, collisionMask: -1 } } }, /colliders.*collisionMask/],
+		['crate@1', { animations: { signal: { clip: 'Signal' } } }, /animations.*только для glTF/]
+	]) {
+		await save('prefab', 'bad@1', undefined, { model, prefab });
+		await assert.rejects(readCatalogModel('prefab:bad@1', root), error);
 	}
 });
 

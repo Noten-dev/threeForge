@@ -74,7 +74,7 @@ try {
 	page.on('pageerror', e => errors.push(e.message));
 	page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 	page.on('console', m => { if (m.type() === 'warning') warnings.push(m.text()); });
-	await page.route('**/models-test.html', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><style>body{margin:0}</style><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>` }));
+	await page.route('**/models-test.html', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><style>body{margin:0}</style><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>` }));
 	const origin = `http://127.0.0.1:${server.address().port}`;
 	await page.goto(origin + '/models-test.html');
 	const result = await page.evaluate(async () => {
@@ -183,10 +183,11 @@ try {
 	assert.deepEqual(gallery, { count: 9, chestParts: 3 });
 	await page.locator('canvas').first().screenshot({ path: `${out}/showcase.png` });
 	await page.evaluate(() => window.__dispose());
-	const beacon = ['--catalog', 'field-beacon@1'];
-	const [inspection, catalogPreview] = await Promise.all([
+	const beacon = ['--catalog', 'prefab:field-beacon@1'];
+	const [inspection, catalogPreview, prefabInput] = await Promise.all([
 		catalogTool('model-recipe', ...beacon),
-		catalogTool('model-preview', ...beacon, '--out', join(out, 'field-beacon'))
+		catalogTool('model-preview', ...beacon, '--out', join(out, 'field-beacon')),
+		catalogTool('model-catalog', 'export-prefab', 'field-beacon@1')
 	]);
 	assert.equal(inspection.tree.name, 'FieldBeacon');
 	assert.equal(inspection.meshes, 6);
@@ -196,10 +197,54 @@ try {
 	assert.deepEqual(rounded(inspection.bounds.min), [2.8, 0, -3.2]);
 	assert.deepEqual(rounded(inspection.bounds.size), [2.4, 2.8, 2.4]);
 	assert.deepEqual(inspection.animations.map(({ name }) => name), ['Signal']);
+	assert.deepEqual(inspection.prefab.sockets.top.position, [4, 2.8, -2]);
 	const catalogImages = await Promise.all(Object.entries(catalogPreview.images).map(async ([view, file]) =>
 		[view, 'data:image/png;base64,' + await readFile(file, 'base64')]));
 	const variantImage = await verifyCatalogVariant();
 	await page.goto(origin + '/models-test.html');
+	const prefab = await page.evaluate(async input => {
+		const { createModelPrefab, PhysicsWorld } = await import('/src/threeForge.js');
+		const { Group, Vector3 } = await import('three');
+		const parent = new Group(), physics = new PhysicsWorld();
+		const [a, b] = await Promise.all([
+			createModelPrefab(input, { parent, physics }),
+			createModelPrefab(input, { parent, physics, position: [8, 0, 0] })
+		]);
+		const lensA = a.model.getObjectByName('Lens'), lensB = b.model.getObjectByName('Lens');
+		const initial = lensB.quaternion.clone();
+		let disposals = 0;
+		lensA.geometry.addEventListener('dispose', () => disposals++);
+		a.animator.play('signal');
+		b.animator.play('signal');
+		a.animator.update(0.6);
+		const isolated = lensA.quaternion.angleTo(initial) > 0.1 && lensB.quaternion.angleTo(initial) < 1e-6;
+		const socket = b.sockets.top.getWorldPosition(new Vector3()).toArray();
+		const shared = lensA.geometry === lensB.geometry;
+		a.dispose();
+		const afterFirst = [disposals, parent.children.length, physics.bodies.length];
+		b.animator.update(0.6);
+		const survived = lensB.quaternion.angleTo(initial) > 0.1;
+		let badClip = '';
+		try {
+			await createModelPrefab({ ...input, prefab: { ...input.prefab, animations: { signal: { clip: 'Missing' } } } }, { parent, physics });
+		} catch (error) { badClip = error.message; }
+		const afterError = [disposals, parent.children.length, physics.bodies.length];
+		b.dispose();
+		const afterLast = [disposals, parent.children.length, physics.bodies.length];
+		const reloaded = await createModelPrefab(input, { parent, physics });
+		const freshGeometry = reloaded.model.getObjectByName('Lens').geometry !== lensA.geometry;
+		reloaded.dispose();
+		return { isolated, socket, shared, afterFirst, survived, badClip, afterError, afterLast, freshGeometry };
+	}, prefabInput);
+	assert.equal(prefab.isolated, true);
+	assert.deepEqual(prefab.socket, [12, 2.8, -2]);
+	assert.equal(prefab.shared, true);
+	assert.deepEqual(prefab.afterFirst, [0, 1, 1]);
+	assert.equal(prefab.survived, true);
+	assert.match(prefab.badClip, /клип.*Missing/);
+	assert.deepEqual(prefab.afterError, [0, 1, 1]);
+	assert.deepEqual(prefab.afterLast, [1, 0, 0]);
+	assert.equal(prefab.freshGeometry, true);
 	const previews = await page.evaluate(async ({ importedImages, variantImage }) => {
 		const { createModelPreview } = await import('/src/tools/dev/model-preview-render.js');
 		const { createModel } = await import('/src/threeForge.js');

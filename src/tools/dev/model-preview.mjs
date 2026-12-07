@@ -4,7 +4,7 @@ import { validateModelRecipe } from '../../threeForge.js';
 import { readModelInput } from './model-input.mjs';
 import { renderModelImages } from './model-preview-images.mjs';
 
-const usage = 'npm run model:preview -- (recipe.json | --preset rover | --catalog id@версия) --out directory';
+const usage = 'npm run model:preview -- (recipe.json | --preset rover | --catalog id@версия | --catalog prefab:id@версия) --out directory';
 try {
 	const args = process.argv.slice(2);
 	const outArg = args.at(-1);
