@@ -4,6 +4,8 @@ import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { createDevServer } from './serve.mjs';
 const out = process.env.SHOWCASE_OUTPUT || '/tmp/threeforge-showcase';
+// SwiftShader can take longer than Playwright's default to capture a rendered frame.
+const screenshotTimeout = 120_000;
 await mkdir(out, { recursive: true });
 const server = createDevServer();
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
@@ -53,7 +55,7 @@ try {
 	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('WaterSurface');
 	await page.getByRole('listbox', { name: 'Экспорты API' }).selectOption('WaterSurface');
 	assert.equal(await page.locator('#api-explorer h3').textContent(), 'WaterSurface');
-	await page.screenshot({ path: `${out}/laboratory-api.png` });
+	await page.screenshot({ path: `${out}/laboratory-api.png`, timeout: screenshotTimeout });
 	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('no-such-api-xyz');
 	assert.equal(await page.locator('#api-explorer article').textContent(), '');
 	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('');
@@ -109,7 +111,7 @@ try {
 	await page.waitForFunction(() => window.__showcase.context.audio.ctx?.state === 'running');
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.evaluate(() => window.__dbg.engine.frame(1 / 60));
-	await page.screenshot({ path: `${out}/mobile-api.png` });
+	await page.screenshot({ path: `${out}/mobile-api.png`, timeout: screenshotTimeout });
 	assert.ok(await page.locator('#api-explorer').evaluate(el => el.getBoundingClientRect().right <= innerWidth));
 	const lifecycle = await page.evaluate(async () => {
 		const { engine, renderer, camera, scene } = window.__showcase.context;
@@ -141,7 +143,7 @@ try {
 	await page.waitForFunction(() => window.__dbg.world.streamer.chunks.size > 8, null, { timeout: 120000 });
 	assert.equal(await page.evaluate(() => window.__showcase.context.ctl.gravity), 14);
 	await page.evaluate(() => { window.__dbg.engine.stop(); window.__dbg.engine.frame(1 / 60); });
-	await page.screenshot({ path: `${out}/overview.png` });
+	await page.screenshot({ path: `${out}/overview.png`, timeout: screenshotTimeout });
 	assert.equal(await page.evaluate(() => window.__showcase.context.renderer.getContext().getError()), 0);
 	await page.evaluate(() => window.__dispose());
 	assert.deepEqual(errors, []);
