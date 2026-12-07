@@ -15532,6 +15532,16 @@ function validateModelPrefab(prefab, kind) {
 
 let _tfPrefabGLTFCache;
 
+async function _tfLoadModelVisual(source, cache) {
+	if (source.kind === 'recipe') {
+		const scene = createModel(source.recipe);
+		return { scene, dispose: scene.dispose };
+	}
+	const asset = await (cache ?? (_tfPrefabGLTFCache ??= createGLTFCache())).load(source.url);
+	try { return asset.instantiate(source.scene); }
+	finally { asset.dispose(); }
+}
+
 function _tfPrefabSphereScale(e) {
 	// Верхняя граница максимального растяжения, в том числе при shear от родителя.
 	const xx = e[0] ** 2 + e[1] ** 2 + e[2] ** 2;
@@ -15565,19 +15575,6 @@ async function createModelPrefab(input, { physics, parent, position, rotation, c
 	const sockets = Object.create(null), colliders = Object.create(null);
 	const bodies = [];
 	let disposed = false;
-	async function loadVisual(source) {
-		if (source.kind === 'recipe') {
-			const scene = createModel(source.recipe);
-			visuals.push(scene);
-			return scene;
-		}
-		const asset = await (cache ?? (_tfPrefabGLTFCache ??= createGLTFCache())).load(source.url);
-		try {
-			const instance = asset.instantiate(source.scene);
-			visuals.push(instance);
-			return instance;
-		} finally { asset.dispose(); }
-	}
 	function updateLOD(camera) {
 		if (!lod || disposed) return 0;
 		lod.updateWorldMatrix(true, false);
@@ -15618,8 +15615,9 @@ async function createModelPrefab(input, { physics, parent, position, rotation, c
 		}
 	}
 	try {
-		const primary = await loadVisual(input);
-		model = kind === 'gltf' ? primary.scene : primary;
+		const primary = await _tfLoadModelVisual(input, cache);
+		visuals.push(primary);
+		model = primary.scene;
 		if (prefab.animations) animator = primary.createAnimator(prefab.animations);
 		root.name = model.name;
 		if (position) root.position.fromArray(position);
@@ -15629,8 +15627,9 @@ async function createModelPrefab(input, { physics, parent, position, rotation, c
 			lod.autoUpdate = false; // Камеры отражений и других проходов не должны менять выбранную детализацию.
 			lod.addLevel(model, 0);
 			for (const { distance, hysteresis, model: source } of prefab.lod) {
-				const visual = await loadVisual(source);
-				const scene = source.kind === 'gltf' ? visual.scene : visual;
+				const visual = await _tfLoadModelVisual(source, cache);
+				visuals.push(visual);
+				const { scene } = visual;
 				lod.addLevel(scene, distance, hysteresis);
 				scene.visible = false;
 			}
@@ -15654,6 +15653,192 @@ async function createModelPrefab(input, { physics, parent, position, rotation, c
 		parent?.add(root);
 		syncColliders();
 		return { root, model, sockets, colliders, animator, updateLOD, syncColliders, dispose };
+	} catch (error) {
+		dispose();
+		throw error;
+	}
+}
+
+/** @typedef {{position?: number[], rotation?: number[], scale?: number}} ModelBatchPlacement */
+/** @typedef {{root: THREE.Group, updateLOD: (camera: THREE.Camera) => number, dispose: () => void}} ModelPrefabBatch */
+
+function _tfBatchPlacement(placement, i, position, euler, rotation, scale) {
+	const error = field => new Error(`createModelPrefabBatch: placements[${i}]${field}: ожидается статическая поза XYZ и положительный равномерный масштаб`);
+	if (!placement || typeof placement !== 'object' || Array.isArray(placement)) throw error('');
+	const tuple = v => Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);
+	const { position: p, rotation: r, scale: s = 1 } = placement;
+	if (p !== undefined && !tuple(p)) throw error('.position');
+	if (r !== undefined && !tuple(r)) throw error('.rotation');
+	if (!Number.isFinite(s) || s <= 0) throw error('.scale');
+	if (p) position.fromArray(p);
+	else position.set(0, 0, 0);
+	if (r) rotation.setFromEuler(euler.fromArray(r));
+	else rotation.identity();
+	return new Matrix4().compose(position, rotation, scale.setScalar(s));
+}
+
+function _tfReadBatchParts(scene, index) {
+	const parts = [];
+	const x = new Vector3(), y = new Vector3(), z = new Vector3();
+	scene.updateMatrixWorld(true);
+	scene.traverseVisible(node => {
+		const fail = reason => { throw new Error(`createModelPrefabBatch: LOD ${index}, ${node.name || node.type}: ${reason}`); };
+		if (!node.isMesh) {
+			if (node.isLight || node.isCamera || node.isLine || node.isPoints || node.isSprite || node.isLOD) {
+				fail('поддерживаются только статические меши');
+			}
+			return;
+		}
+		if (node.isSkinnedMesh || node.isInstancedMesh || node.isBatchedMesh || node.morphTargetInfluences !== undefined) {
+			fail('не поддерживаются skin, morph и вложенные батчи');
+		}
+		const unsupported = material => material.transparent || material.transmission > 0;
+		if (Array.isArray(node.material) ? node.material.some(unsupported) : unsupported(node.material)) {
+			fail('не поддерживаются прозрачные и пропускающие свет материалы');
+		}
+		const matrix = node.matrixWorld;
+		x.setFromMatrixColumn(matrix, 0).normalize();
+		y.setFromMatrixColumn(matrix, 1).normalize();
+		z.setFromMatrixColumn(matrix, 2).normalize();
+		const determinant = matrix.determinant();
+		if (!Number.isFinite(determinant) || determinant === 0 || Math.abs(x.dot(y)) > 1e-6 ||
+			Math.abs(x.dot(z)) > 1e-6 || Math.abs(y.dot(z)) > 1e-6) {
+			fail('трансформ меша содержит shear или вырожденный масштаб');
+		}
+		parts.push({ node, mirror: determinant < 0, mesh: null });
+	});
+	if (parts.length === 0) throw new Error(`createModelPrefabBatch: LOD ${index}: нет видимых мешей`);
+	return parts;
+}
+
+/**
+ * Инстансинг статических копий одной модели каталога. Уровень LOD выбирается для каждой позы.
+ * @param {ModelSource & {prefab: ModelPrefab}} input
+ * @param {object} options
+ * @param {ModelBatchPlacement[]} options.placements Локальные позы (XYZ, Euler XYZ, равномерный масштаб).
+ * @param {THREE.Object3D} [options.parent] Родитель всей группы.
+ * @param {ReturnType<typeof createGLTFCache>} [options.cache] Кэш glTF; по умолчанию общий.
+ * @returns {Promise<ModelPrefabBatch>}
+ */
+async function createModelPrefabBatch(input, { placements, parent, cache } = {}) {
+	const { prefab, kind } = input;
+	const { ok, errors } = validateModelPrefab(prefab, kind);
+	if (!ok) throw new Error('createModelPrefabBatch: ' + errors.join('; '));
+	if (prefab.animations && Object.keys(prefab.animations).length !== 0) {
+		throw new Error('createModelPrefabBatch: именованные состояния анимации несовместимы со статическим батчем');
+	}
+	if (!Array.isArray(placements) || placements.length === 0) {
+		throw new Error('createModelPrefabBatch: placements должен быть непустым массивом');
+	}
+	const position = new Vector3(), euler = new THREE.Euler(), quaternion = new Quaternion(), scale = new Vector3();
+	const matrices = Array.from(placements, (pose, i) => _tfBatchPlacement(pose, i, position, euler, quaternion, scale));
+	const lod = prefab.lod;
+	const root = new Group();
+	const levels = [];
+	const active = new Uint32Array(matrices.length);
+	const members = [];
+	const matrix = new Matrix4();
+	const reflection = new Matrix4().makeScale(-1, 1, 1);
+	const cameraPosition = new Vector3();
+	let disposed = false;
+	function rebuild(level, index) {
+		members.length = 0;
+		for (let i = 0; i < active.length; i++) if (active[i] === index) members.push(i);
+		const count = members.length;
+		for (const part of level.parts) {
+			const { node, mirror } = part;
+			let mesh = part.mesh;
+			if (!mesh && count > 0) {
+				mesh = part.mesh = new InstancedMesh(node.geometry, node.material, matrices.length);
+				mesh.name = node.name;
+				mesh.layers.mask = node.layers.mask;
+				mesh.renderOrder = node.renderOrder;
+				mesh.castShadow = node.castShadow;
+				mesh.receiveShadow = node.receiveShadow;
+				mesh.frustumCulled = node.frustumCulled;
+				mesh.customDepthMaterial = node.customDepthMaterial;
+				mesh.customDistanceMaterial = node.customDistanceMaterial;
+				// Отрицательный знак остаётся на самом меше: three выбирает winding по matrixWorld.
+				if (mirror) {
+					mesh.matrixAutoUpdate = false;
+					mesh.matrix.copy(reflection);
+				}
+				if (lod) mesh.instanceMatrix.setUsage(DYNAMIC_DRAW);
+				root.add(mesh);
+			}
+			if (!mesh) continue;
+			mesh.count = count;
+			mesh.visible = count > 0;
+			if (count === 0) {
+				mesh.boundingBox?.makeEmpty();
+				mesh.boundingSphere.makeEmpty();
+				continue;
+			}
+			for (let slot = 0; slot < count; slot++) {
+				matrix.multiplyMatrices(matrices[members[slot]], node.matrixWorld);
+				if (mirror) matrix.premultiply(reflection);
+				mesh.setMatrixAt(slot, matrix);
+			}
+			mesh.instanceMatrix.clearUpdateRanges();
+			mesh.instanceMatrix.addUpdateRange(0, count * 16);
+			mesh.instanceMatrix.needsUpdate = true;
+			if (mesh.boundingBox) mesh.computeBoundingBox();
+			mesh.computeBoundingSphere();
+		}
+		level.dirty = false;
+	}
+	function updateLOD(camera) {
+		if (!lod || disposed) return 0;
+		root.updateWorldMatrix(true, false);
+		camera.updateWorldMatrix(true, false);
+		cameraPosition.setFromMatrixPosition(camera.matrixWorld);
+		const zoomSquared = camera.zoom ** 2;
+		let changed = 0;
+		for (let i = 0; i < matrices.length; i++) {
+			position.setFromMatrixPosition(matrices[i]).applyMatrix4(root.matrixWorld);
+			const squared = position.distanceToSquared(cameraPosition);
+			const previous = active[i];
+			let next = 0;
+			while (next < lod.length) {
+				const level = levels[next + 1];
+				const threshold = previous === next + 1 ? level.leaveSquared : level.enterSquared;
+				if (squared < threshold * zoomSquared) break;
+				next++;
+			}
+			if (next === previous) continue;
+			active[i] = next;
+			levels[previous].dirty = levels[next].dirty = true;
+			changed++;
+		}
+		if (changed > 0) for (let i = 0; i < levels.length; i++) if (levels[i].dirty) rebuild(levels[i], i);
+		return changed;
+	}
+	function dispose() {
+		if (disposed) return;
+		disposed = true;
+		root.removeFromParent();
+		root.clear();
+		for (const level of levels) {
+			for (const { mesh } of level.parts) mesh?.dispose();
+			level.visual.dispose();
+		}
+		levels.length = matrices.length = members.length = 0;
+	}
+	try {
+		for (let i = 0; i <= (lod?.length ?? 0); i++) {
+			const config = i === 0 ? null : lod[i - 1];
+			const visual = await _tfLoadModelVisual(config ? config.model : input, cache);
+			const level = { visual, parts: [], dirty: false, enterSquared: 0, leaveSquared: 0 };
+			levels.push(level);
+			level.parts = _tfReadBatchParts(visual.scene, i);
+			if (config) {
+				level.enterSquared = config.distance ** 2;
+				level.leaveSquared = (config.distance * (1 - (config.hysteresis ?? 0))) ** 2;
+			} else root.name = visual.scene.name;
+		}
+		rebuild(levels[0], 0);
+		parent?.add(root);
+		return { root, updateLOD, dispose };
 	} catch (error) {
 		dispose();
 		throw error;
@@ -19772,7 +19957,7 @@ export {
 	createTreeGeometry, createRockGeometry, createBushGeometry, createGrassGeometry,
 	createSwordGeometry, createFistGeometry, createFlowerGeometry, scatterProps, createModel,
 	createModelSchema, validateModelRecipe, getModelPresets, getModelPreset, TF_MODEL_PRESETS,
-	createGLTFCache, createModelPrefab, validateModelPrefab,
+	createGLTFCache, createModelPrefab, createModelPrefabBatch, validateModelPrefab,
 	createDetailMaterial, TF_DETAIL_DEFAULTS, TF_DETAIL_TYPES, TerrainDetailManager,
 	TF_WATER_WAVES_GLSL, TF_WATER_REFLECTION_GLSL, TF_WATER_VERT, TF_WATER_FRAG, TF_WATER_DEFAULT_WAVES,
 	createShoreHeightTexture, WaterSurface, PlanarReflection,

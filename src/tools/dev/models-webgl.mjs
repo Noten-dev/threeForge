@@ -287,6 +287,77 @@ try {
 	assert.equal(prefab.hit, true);
 	assert.equal(prefab.importedFar, true);
 	assert.match(prefab.badLOD, /нет сцены 9/);
+	const batch = await page.evaluate(async input => {
+		const { createModelPrefab, createModelPrefabBatch } = await import('/src/threeForge.js');
+		const { HemisphereLight, OrthographicCamera, Scene, WebGLRenderer } = await import('three');
+		const { animations, ...prefab } = input.prefab;
+		const lod = prefab.lod.map(({ model, ...level }) => ({
+			...level, model: { ...model, recipe: { ...model.recipe, scale: [-1, 1, 1] } }
+		}));
+		const descriptor = { ...input, prefab: { ...prefab, lod } };
+		const placements = Array.from({ length: 12 }, (_, i) => ({
+			position: [(i % 6) * 5, 0, Math.floor(i / 6) * 12], rotation: [0, i * 0.23, 0]
+		}));
+		const scene = new Scene();
+		scene.add(new HemisphereLight(0xffffff, 0x778897, 2));
+		const loose = await Promise.all(placements.map(pose => createModelPrefab(descriptor, { ...pose, parent: scene })));
+		const batch = await createModelPrefabBatch(descriptor, { placements, parent: scene });
+		const source = loose[0].model.getObjectByName('Lens').geometry;
+		let disposalCount = 0;
+		source.addEventListener('dispose', () => disposalCount++);
+		const sharesGeometry = batch.root.getObjectByName('Lens').geometry === source;
+		const camera = new OrthographicCamera(-18, 18, 12, -12, 0.1, 100);
+		camera.position.set(12.5, 30, 26);
+		camera.lookAt(12.5, 0, 6);
+		const selector = new OrthographicCamera();
+		selector.position.set(0, 0, -6);
+		const renderer = new WebGLRenderer();
+		const width = 256, height = 192;
+		renderer.setSize(width, height);
+		const gl = renderer.getContext();
+		const raster = new Uint8Array(width * height * 4);
+		const compare = () => {
+			batch.root.visible = false;
+			for (const instance of loose) instance.root.visible = true;
+			renderer.render(scene, camera);
+			const separate = new Uint8Array(raster.length);
+			gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, separate);
+			const reference = [renderer.info.render.calls, renderer.info.render.triangles];
+			batch.root.visible = true;
+			for (const instance of loose) instance.root.visible = false;
+			renderer.render(scene, camera);
+			gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raster);
+			let different = 0, coverage = 0;
+			for (let i = 0; i < raster.length; i += 4) {
+				if (raster[i] + raster[i + 1] + raster[i + 2] > 0) coverage++;
+				if (Math.abs(raster[i] - separate[i]) + Math.abs(raster[i + 1] - separate[i + 1]) + Math.abs(raster[i + 2] - separate[i + 2]) > 12) different++;
+			}
+			return { reference, instanced: [renderer.info.render.calls, renderer.info.render.triangles], different, coverage };
+		};
+		const near = compare();
+		selector.position.z = -20;
+		const changed = batch.updateLOD(selector);
+		const expectedChanged = loose.reduce((sum, instance) => sum + instance.updateLOD(selector), 0);
+		const mixed = compare();
+		const glError = gl.getError();
+		for (const instance of loose) instance.dispose();
+		const keptByBatch = disposalCount === 0;
+		batch.dispose();
+		renderer.dispose();
+		return { near, mixed, changed, expectedChanged, sharesGeometry, keptByBatch, disposalCount, glError };
+	}, prefabInput);
+	assert.deepEqual(batch.near.reference, [72, 2304]);
+	assert.deepEqual(batch.near.instanced, [6, 2304]);
+	assert.equal(batch.changed, batch.expectedChanged);
+	assert.ok(batch.changed > 0 && batch.changed < 12);
+	assert.deepEqual(batch.mixed.instanced, [10, batch.mixed.reference[1]]);
+	for (const result of [batch.near, batch.mixed]) {
+		assert.ok(result.coverage > 500 && result.different < 40, JSON.stringify(result));
+	}
+	assert.equal(batch.sharesGeometry, true);
+	assert.equal(batch.keptByBatch, true);
+	assert.equal(batch.disposalCount, 1);
+	assert.equal(batch.glError, 0);
 	const previews = await page.evaluate(async ({ importedImages, variantImage }) => {
 		const { createModelPreview } = await import('/src/tools/dev/model-preview-render.js');
 		const { createModel } = await import('/src/threeForge.js');
@@ -328,7 +399,7 @@ try {
 	const { side, front } = previews.recipe;
 	assert.ok(side.maxX - side.minX > 1.8 * (front.maxX - front.minX));
 	assert.deepEqual(errors, []);
-	console.log('Models WebGL OK:', { ...result, merge }, `screenshots: ${out}`);
+	console.log('Models WebGL OK:', { ...result, merge, batch: { near: batch.near, mixed: batch.mixed } }, `screenshots: ${out}`);
 } finally {
 	if (browser) await browser.close();
 	await new Promise(resolve => server.close(resolve));

@@ -155,6 +155,8 @@ scene.add(model);
 `await TF.createModelPrefab(input, { parent: scene, physics })`.
 Для LOD задайте `prefab.lod`, проверьте число треугольников через `model:inspect`
 и вызывайте `instance.updateLOD(camera)` перед рендером с основной камерой.
+Для повторяющегося декора используйте `TF.createModelPrefabBatch(input, { placements, parent: scene })`:
+один батч на модель и пространственный чанк. См. [статический батч](MODELS.md#батч-статических-копий).
 Пример и правила владения — [prefab из каталога](MODELS.md#prefab-игровой-объект-из-каталога).
 
 

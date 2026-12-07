@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Box3, Group, PerspectiveCamera, Vector3 } from 'three';
-import { createModel, createModelPrefab, getModelPreset, getModelPresets, PhysicsWorld, validateModelPrefab } from '../../threeForge.js';
+import { Box3, Group, Matrix4, PerspectiveCamera, Vector3 } from 'three';
+import { createModel, createModelPrefab, createModelPrefabBatch, getModelPreset, getModelPresets, PhysicsWorld, validateModelPrefab } from '../../threeForge.js';
 import { createCatalogVariant, readCatalogModel, readCatalogRecipe, searchModelCatalog } from './model-catalog-data.mjs';
 
 function run(tool, ...args) {
@@ -120,6 +120,65 @@ test('LOD использует мировые позиции, zoom и гисте
 	instance.dispose();
 	instance.dispose();
 	assert.equal(disposals, 3);
+	assert.equal(parent.children.length, 0);
+});
+
+test('батч выбирает LOD для отдельных поз и не обновляет буферы в зоне гистерезиса', async () => {
+	const rootParent = new Group();
+	rootParent.position.set(100, 0, 0);
+	const input = { kind: 'recipe', recipe: { parts: [{ name: 'mirror', type: 'box', scale: [-1, 1, 1], position: [1, 0, 0] }] },
+		prefab: { lod: [{ distance: 10, hysteresis: 0.25, model: { kind: 'recipe', recipe: { name: 'low', type: 'box' } } }] } };
+	const placements = [{}, { position: [12, 0, 0], rotation: [0, Math.PI / 2, 0], scale: 2 }];
+	const batch = await createModelPrefabBatch(input, { placements, parent: rootParent });
+	const near = batch.root.getObjectByName('mirror');
+	batch.root.updateWorldMatrix(true, true);
+	const matrix = new Matrix4();
+	near.getMatrixAt(1, matrix);
+	assert.ok(matrix.determinant() > 0);
+	assert.ok(new Vector3().setFromMatrixPosition(matrix.premultiply(near.matrixWorld)).distanceTo(new Vector3(112, 0, -2)) < 1e-6);
+	const camera = new PerspectiveCamera();
+	camera.position.x = 100;
+	assert.equal(batch.updateLOD(camera), 1);
+	const [far] = batch.root.children.filter(node => node !== near);
+	assert.deepEqual([near.count, far.count], [1, 1]);
+	const versions = [near.instanceMatrix.version, far.instanceMatrix.version];
+	camera.position.x = 104;
+	assert.equal(batch.updateLOD(camera), 0);
+	assert.deepEqual([near.instanceMatrix.version, far.instanceMatrix.version], versions);
+	camera.zoom = 2;
+	assert.equal(batch.updateLOD(camera), 1);
+	assert.deepEqual([near.count, far.count, far.visible], [2, 0, false]);
+	const bounds = new Box3().setFromObject(batch.root);
+	assert.ok(bounds.containsPoint(new Vector3(112, 0, -2)));
+	rootParent.position.x = 150;
+	assert.equal(batch.updateLOD(camera), 2);
+	assert.deepEqual([near.count, far.count, near.visible], [0, 2, false]);
+	let released = 0;
+	for (const mesh of [near, far]) {
+		mesh.addEventListener('dispose', () => released++);
+		mesh.geometry.addEventListener('dispose', () => released++);
+	}
+	batch.dispose();
+	batch.dispose();
+	assert.equal(released, 4);
+	assert.equal(rootParent.children.length, 0);
+});
+
+test('батч отклоняет несовместимую модель, не публикуя частично собранный корень', async () => {
+	const parent = new Group();
+	const input = { kind: 'recipe', recipe: { type: 'box' }, prefab: {} };
+	for (const placements of [[], [null], [{ scale: 0 }], [{ rotation: [0, Infinity, 0] }]]) {
+		await assert.rejects(createModelPrefabBatch(input, { placements, parent }), /placements/);
+	}
+	const placements = [{}];
+	const lod = [{ distance: 10, model: { kind: 'recipe', recipe: { type: 'box', material: { transparent: true, opacity: 0.5 } } } }];
+	await assert.rejects(createModelPrefabBatch({ ...input, prefab: { lod } }, { placements, parent }), /LOD 1.*прозрачные/);
+	await assert.rejects(createModelPrefabBatch({ ...input, recipe: {
+		scale: [2, 1, 1], parts: [{ type: 'box', rotation: [0, Math.PI / 4, 0] }]
+	} }, { placements, parent }), /shear/);
+	await assert.rejects(createModelPrefabBatch({ kind: 'gltf', url: '/missing.glb', prefab: {
+		animations: { move: { clip: 'Move' } }
+	} }, { placements, parent }), /состояния анимации/);
 	assert.equal(parent.children.length, 0);
 });
 

@@ -106,7 +106,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 1.55: гигиена шейдерных патчей** (4): `tfAddProgramCacheKey`, `tfRecordPatch`, `tfChainOnBeforeCompile`, `cloneMaterialPatched`
 - **часть 1.58: Gameplay Kit** (12): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`, `createModel`
 - **модели v2: рецепты и инструменты агента** (5): `createModelSchema`, `validateModelRecipe`, `getModelPresets`, `getModelPreset`, `TF_MODEL_PRESETS`
-- **импорт моделей и prefab** (3): `createGLTFCache`, `createModelPrefab`, `validateModelPrefab`
+- **импорт моделей и prefab** (4): `createGLTFCache`, `createModelPrefab`, `createModelPrefabBatch`, `validateModelPrefab`
 - **часть 1.6: источники света, LightManager, emissive** (14): `DirectionalLight`, `SpotLight`, `LightManager`, `LIGHT_FLICKER`, `tfFlickerValue`, `createLightRig`, `installEmissivePatch`, `applyEmissiveOptions`, `EmissiveManager`, `TF_EMISSIVE_GLSL`, `TF_EMISSIVE_TIME`, `createEmissiveTexture`, `createEmissiveMaterial`, `EMISSIVE_TEXTURE_KINDS`
 - **часть 1.75: туман** (5): `FogManager`, `installFogPatch`, `TF_FOG_GLSL`, `FOG_PRESETS`, `FOG_PRESET_ORDER`
 - **часть 1.9: частицы и погода** (41): `ParticleManager`, `ParticleField`, `ParticleSystem`, `WeatherManager`, `createParticleAtlas`, `createParticleMaterial`, `TFInstancedBufferGeometry`, `TF_TILE_PAD`, `TF_TILE_SCALE`, `TF_TILE_PAD_UV`, `TF_PARTICLES_GLSL_COMMON_VERT`, `TF_PARTICLES_SPRITE_VERT`, `TF_PARTICLES_STREAK_VERT`, `TF_PARTICLES_CPU_VERT`, `TF_PARTICLES_FRAG`, `TF_PSTRIDE`, `TF_P_POS`, `TF_P_VEL`, `TF_P_AGE`, `TF_P_INVLIFE`, `TF_P_SIZE0`, `TF_P_SIZE1`, `TF_P_ROT0`, `TF_P_ROTV`, `TF_P_C0`, `TF_P_C1`, `TF_P_ALPHA`, `TF_P_FADEIN`, `TF_P_DRAG`, `TF_P_GSCALE`, `TF_P_TILE`, `TF_P_STRETCH`, `TF_P_WINDF`, `TF_P_TURBA`, `TF_P_TURBF`, `TF_QUALITY_MUL`, `TF_QUALITY_ORDER`, `TF_QUALITY_TIERS`, `WEATHER_MODES`, `WEATHER_ORDER`, `defaultFogUniforms`
@@ -718,6 +718,24 @@ scene.add(swords.group);
 | `syncColliders()` | Вызовите перед шагом физики после изменения корня или его родителей. Поворот бокса пересчитывает мировой AABB, сфера при неравномерном масштабе охватывает исходную форму. Физика не меняет `root`. |
 | `animator` | Независимый `GLTFAnimator` модели уровня `0` или `null`. Вызывающий запускает состояния и обновляет контроллер; LOD не ставит его на паузу. |
 | `dispose()` | Снимает тела и корень, освобождает все визуальные уровни и контроллер. Отсоединяет прикреплённые к сокетам объекты, не освобождая их ресурсы. Повторный вызов безопасен. |
+
+### createModelPrefabBatch(input, options)
+
+`await createModelPrefabBatch(input, { placements, parent?, cache? })` рендерит
+статические копии одного prefab с общей геометрией и материалами. `input` — тот же
+дескриптор, что у `createModelPrefab`. `placements` — непустой массив локальных
+поз `{ position?, rotation?, scale? }` (XYZ, Euler XYZ в радианах, положительный
+равномерный масштаб). Позы читаются при создании и не меняются по отдельности.
+
+| Поле батча | Контракт |
+|---|---|
+| `root` | Общий корень. Каждый занятый LOD отправляет один instanced draw call на меш или группу материала в каждом применимом проходе. |
+| `updateLOD(camera)` | Перед рендером выбирает LOD отдельно для каждой копии по положению её начала в мире и возвращает число переключений. Уровни без копий не рисуются. |
+| `dispose()` | Отсоединяет корень и освобождает буферы экземпляров и ссылки на модели. Повторный вызов безопасен. |
+
+Батч не создаёт физические тела, сокеты или контроллеры анимации. Поддерживаются
+статические меши без skin/morph, shear и сортируемой прозрачности. Подробности и
+пример — [MODELS.md](MODELS.md#батч-статических-копий).
 
 ### validateModelPrefab(prefab, kind)
 
