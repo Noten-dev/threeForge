@@ -40,21 +40,31 @@
 
 ## Проверки перед PR
 
-После `npm ci` запустите `npm test`: Node-регрессии (включая физику, ввод и стриминг),
+На Node.js 20.6+ выполните `npm ci --engine-strict`, затем `npm test`: Node-регрессии (включая физику, ввод и стриминг),
 smoke двигателя, теней и зон Showcase, проверка актуальности `API.json`.
 Браузер и GLSL-валидатор для этого набора не нужны.
 
-GitHub Actions запускает три независимые проверки на каждом PR и при push в `main`:
+GitHub Actions запускает проверки на PR, при push в `main`, на тегах `v*`,
+по понедельникам и вручную перед выпуском. Для локальных WebGL-проверок
+сначала выполните `npx playwright install --with-deps chromium`.
 
 | Проверка | Та же команда локально |
 |---|---|
-| `Node regressions` | `npm test` |
+| `Node minimum`, `Node regressions` | `npm test` на Node.js 20.6.0 и 24 соответственно |
 | `GLSL validation` | `npm run shaders` |
-| `Showcase WebGL` | `npx playwright install --with-deps chromium`, затем `npm run test:showcase:webgl` |
+| `Showcase WebGL` | `npm run test:showcase:webgl` |
+| `Lighting WebGL` | `npm run test:lighting` |
+| `glTF WebGL` | `npm run test:gltf:webgl` |
+| `Last Signal WebGL` | `npm run test:last-signal:webgl` |
+| `Echo Forge WebGL` | `npm run test:echo:webgl` |
+| `Models WebGL` | `npm run test:models:webgl` |
+| `Weather WebGL` | `npm run test:weather:webgl` |
+| `Sunset WebGL` | `npm run test:sunset` |
 
-Чтобы ошибки действительно блокировали слияние, добавьте все три проверки в
-required status checks правила защиты `main` на GitHub. При сбое WebGL workflow
-прикладывает уже сохранённые скриншоты, если они есть.
+Для блокировки слияния выберите нужные проверки в required status checks
+правила защиты `main`. При сбое workflow прикладывает журнал и доступные кадры.
+На Linux x64 `shaders` проверяет SHA-256 загружаемого архива до распаковки.
+Для запуска без сети укажите локальный бинарник через `GLSLANG_PATH`.
 
 ## Демо «Forge Showcase»
 

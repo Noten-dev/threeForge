@@ -7,6 +7,7 @@
  *
  * Запуск: npm run shaders   (или node tools/dev/validate-shaders.mjs)
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const GLSLANG_URL = 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-linux-x86_64-release.tar.gz';
+const GLSLANG_SHA256 = '2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce';
 
 /** Резолв бинаря glslang: GLSLANG_PATH → tools/dev/bin/glslang → автозагрузка. */
 async function resolveGlslang() {
@@ -28,12 +30,16 @@ async function resolveGlslang() {
 	console.log('glslang не найден — скачиваю 16.6.0 в tools/dev/bin/ …');
 	const res = await fetch(GLSLANG_URL);
 	if (!res.ok) throw new Error('не удалось скачать glslang: HTTP ' + res.status);
+	const archive = Buffer.from(await res.arrayBuffer());
+	if (createHash('sha256').update(archive).digest('hex') !== GLSLANG_SHA256) {
+		throw new Error('Не совпадает SHA-256 архива glslang; установка отменена.');
+	}
 	const binDir = path.dirname(local);
 	fs.mkdirSync(binDir, { recursive: true });
 	const staging = fs.mkdtempSync(path.join(binDir, '.glslang-'));
 	try {
 		execFileSync('tar', ['-xz', '-C', staging, '--strip-components=1', 'bin/glslang'],
-			{ input: Buffer.from(await res.arrayBuffer()), stdio: 'pipe' });
+			{ input: archive, stdio: 'pipe' });
 		const executable = path.join(staging, 'glslang');
 		fs.chmodSync(executable, 0o755);
 		// Publish only an executable, complete file, even when two runs install it.

@@ -214,6 +214,9 @@ section('GK7: ViewModel');
 		target: null,
 		calls: [],
 		getDrawingBufferSize(out) { return out.set(32, 32); },
+		getRenderTarget() { return this.target; },
+		getActiveCubeFace() { return 0; },
+		getActiveMipmapLevel() { return 0; },
 		setRenderTarget(target) { this.target = target; },
 		render(scene) { this.calls.push({ scene, target: this.target, autoClear: this.autoClear }); }
 	};

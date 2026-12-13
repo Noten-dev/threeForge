@@ -96,8 +96,10 @@ try {
 		const weather = window.__dbg.engine.systems.map(entry => entry.system).find(system => system.rainField);
 		if (weather.getSettings().wind.speed !== null || weather.getSettings().snow.size[1] !== 0.3) throw new Error('Showcase controls did not update weather');
 		weather.setMode('snow', true);
+		// Capture the selected mode without queuing more SwiftShader frames during the screenshot.
+		window.__dbg.engine.stop().frame(1 / 60);
 	});
-	await page.locator('canvas').first().screenshot({ path: `${out}/showcase-snow.png` });
+	await page.locator('canvas').first().screenshot({ path: `${out}/showcase-snow.png`, timeout: 120000 });
 	await page.evaluate(() => window.__dispose());
 	assert.deepEqual(errors, []);
 	console.log('Weather WebGL OK:', visibility, `screenshots: ${out}`);

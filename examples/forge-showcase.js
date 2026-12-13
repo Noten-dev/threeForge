@@ -18,7 +18,9 @@ export async function mountShowcase() {
 		delete window.__showcase;
 		delete window.__currentZone;
 	});
-	scope.listen(window, 'pagehide', scope.dispose, { once: true });
+	scope.listen(window, 'pagehide', event => {
+		if (!event.persisted) scope.dispose();
+	});
 	try {
 		return await buildShowcase(scope);
 	} catch (error) {

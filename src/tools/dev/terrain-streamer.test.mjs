@@ -44,6 +44,12 @@ function reply(pool, cx, seg) {
 	worker.respond(worker.requests.shift());
 }
 
+function failBuild(worker) {
+	const request = worker.requests.shift();
+	assert.equal(request?.cmd, 'build');
+	worker.onmessage({ data: { id: request.id, cmd: 'error', error: 'test build failure' } });
+}
+
 function advanceTo(streamer, worker, cx, seg) {
 	for (let i = 0; i <= (2 * streamer.viewDistance + 1) ** 2; i++) {
 		streamer.update();
@@ -164,4 +170,63 @@ test('synchronous streaming rebuilds the settled LOD after the focus moves', asy
 	for (let i = 0; i < 9; i++) streamer.update();
 	assert.equal(streamer.getChunkAt(4, 4).seg, 2);
 	assert.equal(vertexHeight(streamer, 4, 4), Math.fround(world.height(4, 4)));
+});
+
+test('a failed chunk retries without moving the camera and returns to worker streaming', async t => {
+	const { streamer, pool, focus } = await setup(t, { workers: 1, viewDistance: 0 });
+	streamer.update();
+	failBuild(pool[0]);
+	streamer.update();
+	reply(pool, 0, 4);
+	assert.ok(streamer.getChunkAt(0, 0));
+	focus.x = 8;
+	streamer.update();
+	reply(pool, 1, 4);
+	assert.ok(streamer.getChunkAt(8, 0));
+});
+
+test('repeated build errors fall back to one synchronous build without disabling the pool', async t => {
+	const { streamer, pool, world, focus } = await setup(t, { workers: 1, viewDistance: 0 });
+	for (let i = 0; i < 2; i++) {
+		streamer.update();
+		failBuild(pool[0]);
+	}
+	for (let i = 0; i < 5; i++) streamer.update();
+	assert.equal(vertexHeight(streamer, 4, 4), Math.fround(world.height(4, 4)));
+	assert.equal(streamer.stats.built, 1);
+	assert.equal(streamer.stats.inFlight + streamer.stats.queued, 0);
+	focus.x = 8;
+	streamer.update();
+	reply(pool, 1, 4);
+});
+
+test('a brush edit supersedes an in-flight retry', async t => {
+	const { streamer, pool, world } = await setup(t, { workers: 1, viewDistance: 0 });
+	streamer.update();
+	failBuild(pool[0]);
+	streamer.update();
+	world.editHeight(4, 4, 2, 5);
+	reply(pool, 0, 4);
+	assert.equal(streamer.getChunkAt(0, 0), undefined);
+	streamer.update();
+	reply(pool, 0, 4);
+	assert.equal(vertexHeight(streamer, 4, 4), Math.fround(world.height(4, 4)));
+});
+
+test('teleport discards a pending fallback and a late error from a retry', async t => {
+	const { streamer, pool, focus } = await setup(t, { workers: 1, viewDistance: 0 });
+	streamer.update();
+	failBuild(pool[0]);
+	streamer.update();
+	failBuild(pool[0]);
+	focus.x = 80;
+	streamer.update();
+	failBuild(pool[0]);
+	streamer.update();
+	focus.x = 160;
+	failBuild(pool[0]);
+	streamer.update();
+	reply(pool, 20, 4);
+	assert.equal(streamer.chunks.size, 1);
+	assert.ok(streamer.getChunkAt(160, 0));
 });

@@ -139,7 +139,9 @@ const Engine = class extends EventDispatcher {
 	 * @returns {this}
 	 */
 	step(h = this.fixedTimeStep) {
-		this._simulate(h);
+		if (!(h > 0) || !Number.isFinite(h)) return this;
+		this._fixedStep(h);
+		this.stats.simSteps = 1;
 		this._frame(h, 1);
 		return this;
 	}
@@ -190,6 +192,7 @@ const Engine = class extends EventDispatcher {
 
 		const t0 = _tfNow();
 		if (!this.paused) this._simulate(dt * this.timeScale);
+		else this.stats.simSteps = 0;
 		const alpha = this.interpolation ? this._accumulator / this.fixedTimeStep : 1;
 		this._frame(dt, alpha);
 		const t1 = _tfNow();
@@ -207,6 +210,18 @@ const Engine = class extends EventDispatcher {
 		return this;
 	}
 
+	_fixedStep(h) {
+		this.simTime += h;
+		const systems = this.systems;
+		for (let i = 0; i < systems.length; i++) {
+			const sys = systems[i].system;
+			if (sys.fixedUpdate) {
+				if (this.profile) this._profRun(sys, i, 'fixed', () => sys.fixedUpdate(h, this));
+				else sys.fixedUpdate(h, this);
+			}
+		}
+	}
+
 	_simulate(dt) {
 		this._accumulator += dt;
 		this.stats.simSteps = 0;
@@ -216,15 +231,7 @@ const Engine = class extends EventDispatcher {
 			// Different render cadences can sum to just under the same tick
 			// boundary because of rounding. Do not lose that fixed update.
 			if (!(this._accumulator >= h * (1 - 1e-12))) break;
-			this.simTime += h;
-			const systems = this.systems;
-			for (let i = 0; i < systems.length; i++) {
-				const sys = systems[i].system;
-				if (sys.fixedUpdate) {
-					if (this.profile) this._profRun(sys, i, 'fixed', () => sys.fixedUpdate(h, this));
-					else sys.fixedUpdate(h, this);
-				}
-			}
+			this._fixedStep(h);
 			this._accumulator = Math.max(0, this._accumulator - h);
 			steps++;
 		}
@@ -8270,7 +8277,7 @@ const AudioManager = class {
 
 		this._voices++;
 		osc.onended = () => {
-			this._voices--;
+			if (this.ctx === ctx) this._voices--;
 			osc.disconnect();
 			gain.disconnect();
 			if (panner !== null) panner.disconnect();
@@ -8291,10 +8298,13 @@ const AudioManager = class {
 			console.warn('AudioManager: WebAudio недоступен, loadBuffer("' + name + '") пропущен');
 			return null;
 		}
+		const ctx = this.ctx;
 		try {
 			const response = await fetch(url);
 			const arrayBuffer = await response.arrayBuffer();
-			const audioBuffer = await this.ctx.decodeAudioData(arrayBuffer);
+			if (this.ctx !== ctx) return null;
+			const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
+			if (this.ctx !== ctx) return null;
 			this.registerBuffer(name, audioBuffer);
 			return audioBuffer;
 		} catch (err) {
@@ -8353,7 +8363,7 @@ const AudioManager = class {
 		const teardown = () => {
 			if (stopped) return;
 			stopped = true;
-			this._voices--;
+			if (this.ctx === ctx) this._voices--;
 			source.disconnect();
 			gain.disconnect();
 			if (panner !== null) panner.disconnect();
@@ -9399,6 +9409,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		this._historyValid = false;
 		this._jitterNdc = new THREE.Vector2();
 		this._projClean = new THREE.Matrix4();
+		this._invProjClean = new THREE.Matrix4();
 		this._projJittered = new THREE.Matrix4();
 		this._invProjJittered = new THREE.Matrix4();
 		this._curViewProjClean = new THREE.Matrix4();
@@ -9798,6 +9809,19 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		const scene = this.scene;
 		const camera = this.camera;
 		if (renderer === undefined || renderer === null || scene === null || camera === null) return;
+		const target = renderer.getRenderTarget();
+		const face = renderer.getActiveCubeFace();
+		const mip = renderer.getActiveMipmapLevel();
+		try {
+			this._renderFrame(renderer, scene, camera);
+		} catch (error) {
+			this.resetHistory();
+			renderer.setRenderTarget(target, face, mip);
+			throw error;
+		}
+	}
+
+	_renderFrame(renderer, scene, camera) {
 		if (renderer.info.autoReset === false) renderer.info.reset();
 		const tm = renderer.toneMapping | 0;
 		if (tm !== this._toneMode) {
@@ -9851,42 +9875,31 @@ const PostPipeline = class extends THREE.EventDispatcher {
 			this._projJittered.elements[9] += this._jitterNdc.y;
 			this._invProjJittered.copy(this._projJittered).invert();
 			this._curViewProjJittered.multiplyMatrices(this._projJittered, camera.matrixWorldInverse);
+			this._invProjClean.copy(camera.projectionMatrixInverse);
 			camera.projectionMatrix.copy(this._projJittered);
 			camera.projectionMatrixInverse.copy(this._invProjJittered);
 		}
 
-		// Вода не может читать depth attachment того же framebuffer, куда
-		// сейчас рисуется. Отдельная глубина суши нужна только при refraction.
-		if (this._refractionSurfaces.size > 0) this._renderRefractionDepth(scene, camera);
+		let t0;
+		try {
+			// Вода не может читать глубину того же framebuffer, куда рисуется.
+			if (this._refractionSurfaces.size > 0) this._renderRefractionDepth(scene, camera);
+			if (this.quality === 'high' && (aoOn || this.debug === 'normals')) {
+				t0 = this.profile ? _tfNow() : 0;
+				this._renderPrepass(scene, camera, this.normalRT, this.normalMat);
+				if (this.profile) this.stats.msNormals = _tfNow() - t0;
+			}
 
-		if (this.quality === 'high' && (aoOn || this.debug === 'normals')) {
-			const t0 = this.profile ? _tfNow() : 0;
-			this._hideForPrepass(scene);
-			const prevOverride = scene.overrideMaterial;
-			renderer.getClearColor(_ppClearColor);
-			const prevAlpha = renderer.getClearAlpha();
-			const prevShadowAuto = renderer.shadowMap.autoUpdate;
-			renderer.setClearColor(0x000000, 0);
-			renderer.shadowMap.autoUpdate = false;
-			scene.overrideMaterial = this.normalMat;
-			renderer.setRenderTarget(this.normalRT);
+			t0 = this.profile ? _tfNow() : 0;
+			renderer.setRenderTarget(this.sceneRT);
 			renderer.render(scene, camera);
-			scene.overrideMaterial = prevOverride;
-			renderer.shadowMap.autoUpdate = prevShadowAuto;
-			renderer.setClearColor(_ppClearColor, prevAlpha);
-			this._restoreAfterPrepass();
-			if (this.profile) this.stats.msNormals = _tfNow() - t0;
-		}
-
-		let t0 = this.profile ? _tfNow() : 0;
-		renderer.setRenderTarget(this.sceneRT);
-		renderer.render(scene, camera);
-		this._renderScenePasses(renderer, scene, camera);
-		if (this.profile) this.stats.msScene = _tfNow() - t0;
-
-		if (taaOn) {
-			camera.projectionMatrix.copy(this._projClean);
-			camera.projectionMatrixInverse.copy(this._projClean).invert();
+			this._renderScenePasses(renderer, scene, camera);
+			if (this.profile) this.stats.msScene = _tfNow() - t0;
+		} finally {
+			if (taaOn) {
+				camera.projectionMatrix.copy(this._projClean);
+				camera.projectionMatrixInverse.copy(this._invProjClean);
+			}
 		}
 
 		if (aoOn) {
@@ -9922,24 +9935,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 			if (this.rtVelocity.depthTexture !== this.sceneRT.depthTexture) {
 				this.rtVelocity.depthTexture = this.sceneRT.depthTexture;
 			}
-			renderer.getClearColor(_ppClearColor);
-			const prevAlpha = renderer.getClearAlpha();
-			const prevShadowAuto = renderer.shadowMap.autoUpdate;
-			const prevOverride = scene.overrideMaterial;
-			const prevMask = camera.layers.mask;
-			const prevAutoDepth = renderer.autoClearDepth;
-			renderer.setClearColor(0x000000, 0);
-			renderer.shadowMap.autoUpdate = false;
-			renderer.autoClearDepth = false;
-			camera.layers.set(TF_VELOCITY_LAYER);
-			scene.overrideMaterial = this.velocityMat;
-			renderer.setRenderTarget(this.rtVelocity);
-			renderer.render(scene, camera);
-			scene.overrideMaterial = prevOverride;
-			camera.layers.mask = prevMask;
-			renderer.shadowMap.autoUpdate = prevShadowAuto;
-			renderer.autoClearDepth = prevAutoDepth;
-			renderer.setClearColor(_ppClearColor, prevAlpha);
+			this._renderPrepass(scene, camera, this.rtVelocity, this.velocityMat);
 			if (this.profile) this.stats.msVelocity = _tfNow() - t0;
 		}
 
@@ -10090,6 +10086,35 @@ const PostPipeline = class extends THREE.EventDispatcher {
 			if (this.debug !== 'none' || !taaOn) this.stats.msComposite = _tfNow() - t0;
 			this.stats.ms = _tfNow() - tAll;
 			this.stats.passes = renderer.info.render.calls;
+		}
+	}
+
+	_renderPrepass(scene, camera, target, material) {
+		const renderer = this.renderer;
+		const velocity = material === this.velocityMat;
+		const override = scene.overrideMaterial, mask = camera.layers.mask;
+		const shadowAuto = renderer.shadowMap.autoUpdate, autoDepth = renderer.autoClearDepth;
+		const alpha = renderer.getClearAlpha();
+		renderer.getClearColor(_ppClearColor);
+		try {
+			if (velocity) {
+				renderer.autoClearDepth = false;
+				camera.layers.set(TF_VELOCITY_LAYER);
+			} else {
+				this._hideForPrepass(scene);
+			}
+			renderer.setClearColor(0x000000, 0);
+			renderer.shadowMap.autoUpdate = false;
+			scene.overrideMaterial = material;
+			renderer.setRenderTarget(target);
+			renderer.render(scene, camera);
+		} finally {
+			scene.overrideMaterial = override;
+			camera.layers.mask = mask;
+			renderer.shadowMap.autoUpdate = shadowAuto;
+			renderer.autoClearDepth = autoDepth;
+			renderer.setClearColor(_ppClearColor, alpha);
+			if (!velocity) this._restoreAfterPrepass();
 		}
 	}
 
@@ -11778,6 +11803,10 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 			this._assemble(job, msg.arrays);
 		} else {
 			console.warn('ThreeForge: TerrainStreamer — воркер не собрал чанк:', msg.error);
+			// Retry only current work. A focus/LOD change will rebuild this queue.
+			if (job.retried) job.sync = true;
+			else job.retried = true;
+			this._queue.unshift(job);
 		}
 	}
 
@@ -11830,7 +11859,7 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 				this._queue.shift();
 				continue;
 			}
-			if (!this._dirty.has(job.key) && this.workers > 0 && this._checkWorkerHealth()) {
+			if (!job.sync && !this._dirty.has(job.key) && this.workers > 0 && this._checkWorkerHealth()) {
 				if (this._countBuildsInFlight() >= this.maxInFlight) break;
 				const entry = this._freeWorker();
 				if (entry === null) break;

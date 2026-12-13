@@ -43,10 +43,18 @@ for (const node of ast.body) {
 }
 const sections = [...docs.matchAll(/^### (.+)\n([\s\S]*?)(?=^#{1,3} |$(?![\s\S]))/gm)]
 	.map(m => ({ heading: m[1], text: m[2].trim() }));
+// Grouped exports use a table row, a list item or a named paragraph instead of a heading.
+const entries = new Map();
+for (const match of docs.matchAll(/^(?:\| |- )`(\w+)(?=\(|`)[^\n]*(?:\n  [^\n]+)*/gm)) {
+	entries.set(match[1], match[0]);
+}
+for (const match of docs.matchAll(/^`(\w+)`: [^\n]+(?:\n[^\n]+)*/gm)) {
+	entries.set(match[1], match[0]);
+}
 function reference(name) {
 	const section = sections.find(s => s.heading === name) || sections.find(s => new RegExp('\\b' + name + '(?:$|\\b)').test(s.heading));
 	if (section) return section.text;
-	return docs.split('\n').filter(line => line.startsWith('|') && line.includes('`' + name + '`')).join('\n');
+	return entries.get(name);
 }
 const examples = new Map();
 const files = [...new Set(features.map(f => f.source))];
@@ -79,6 +87,7 @@ const exports = ast.body.filter(n => n.type === 'ExportNamedDeclaration').flatMa
 	const kind = node.type === 'ClassExpression' ? 'class' : /Function/.test(node.type) ? 'function'
 		: node.type === 'ObjectExpression' ? 'object' : node.type === 'TemplateLiteral' ? 'glsl' : 'constant';
 	const ref = reference(name);
+	if (!ref) throw new Error(`В src/API.md отсутствует справка для ${name}`);
 	const narrative = ref.split(/\n\s*\n/).find(p => p && !/^[*|>#`-]/.test(p) && !p.includes('@param')) || jsdoc(declaration).split('\n\n')[0];
 	const entry = { name, kind, feature, purpose: narrative || (kind === 'glsl' ? 'Строка GLSL: ' : 'Данные/помощник: ') + name + '. ' + group.purpose,
 		source: { file: engineFile, line: declaration.loc.start.line },

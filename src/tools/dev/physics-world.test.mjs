@@ -196,6 +196,23 @@ test('engine waits for a complete fixed step and bounds catch-up after a stall',
 	engine.dispose();
 });
 
+test('manual steps run once without consuming frame backlog or fractional time', t => {
+	const h = 1 / 64;
+	const engine = new Engine({ fixedTimeStep: h, maxSubSteps: 2 });
+	t.after(() => engine.dispose());
+	const ticks = [], counts = [];
+	engine.addSystem({
+		fixedUpdate: delta => ticks.push(delta),
+		update: () => counts.push(engine.stats.simSteps)
+	});
+	engine.frame(6 * h).pause().frame(h).step().frame(h).resume();
+	assert.deepEqual(ticks, [h, h, h]);
+	assert.deepEqual(counts, [2, 0, 1, 0]);
+	engine.frame(h / 2).step(3 * h).frame(h / 2);
+	assert.deepEqual(ticks, [h, h, h, h, 3 * h, h]);
+	assert.equal(engine.simTime, 8 * h);
+});
+
 function watchContacts(world) {
 	const events = [];
 	for (const type of ['contactenter', 'contactstay', 'contactexit']) {

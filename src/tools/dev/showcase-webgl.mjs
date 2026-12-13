@@ -109,6 +109,87 @@ try {
 	assert.equal(combinations, 0);
 	await page.locator('[data-action="audio"]').click();
 	await page.waitForFunction(() => window.__showcase.context.audio.ctx?.state === 'running');
+	const recovered = await page.evaluate(() => {
+		const { THREE, TF } = window.__showcase.context;
+		const renderer = new THREE.WebGLRenderer();
+		renderer.setSize(32, 32);
+		renderer.setClearColor(0x102030, 0.6);
+		const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+		camera.position.z = 3;
+		const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ color: 0xff0000 }));
+		scene.add(mesh);
+		const target = new THREE.WebGLRenderTarget(8, 8);
+		const post = new TF.PostPipeline({ renderer, scene, camera, quality: 'high', taa: { enabled: true },
+			prepassExclude: [mesh] });
+		post.trackObject(mesh);
+		const projection = camera.projectionMatrix.clone(), inverse = camera.projectionMatrixInverse.clone();
+		const mask = camera.layers.mask, render = renderer.render;
+		const gl = renderer.getContext(), pixel = new Uint8Array(4);
+		const passed = [];
+		try {
+			for (const pass of ['normalRT', 'rtVelocity', 'scenePassHook']) {
+				const fault = new Error(pass);
+				renderer.setRenderTarget(target);
+				if (pass === 'scenePassHook') post.scenePassHook = () => { throw fault; };
+				else renderer.render = function (...args) {
+					if (this.getRenderTarget() === post[pass]) throw fault;
+					return render.apply(this, args);
+				};
+				let caught;
+				try { post.render(); } catch (error) { caught = error; }
+				renderer.render = render;
+				post.scenePassHook = null;
+				if (caught !== fault || renderer.getRenderTarget() !== target || !mesh.visible ||
+					!camera.projectionMatrix.equals(projection) || !camera.projectionMatrixInverse.equals(inverse) ||
+					camera.layers.mask !== mask || scene.overrideMaterial !== null || !renderer.shadowMap.autoUpdate ||
+					!renderer.autoClearDepth || renderer.getClearAlpha() !== 0.6 ||
+					renderer.getClearColor(new THREE.Color()).getHex() !== 0x102030) {
+					throw new Error(`State not restored after ${pass}: ${caught}`);
+				}
+				post.render();
+				gl.readPixels(16, 16, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+				if (pixel[0] <= pixel[1] || gl.getError()) throw new Error(`Bad frame after ${pass}: ${pixel}`);
+				passed.push(pass);
+			}
+			return passed;
+		} finally {
+			post.dispose(); target.dispose(); mesh.geometry.dispose(); mesh.material.dispose();
+			renderer.dispose(); renderer.forceContextLoss();
+		}
+	});
+	assert.deepEqual(recovered, ['normalRT', 'rtVelocity', 'scenePassHook']);
+	const audioSession = await page.evaluate(async () => {
+		const { TF } = window.__showcase.context;
+		const audio = new TF.AudioManager({ maxVoices: 2, masterVolume: 0 }).unlock();
+		try {
+			const ctx = audio.ctx;
+			audio.registerBuffer('old', ctx.createBuffer(1, 100, ctx.sampleRate));
+			const old = audio.play('old', { loop: true });
+			let oscillator;
+			const create = ctx.createOscillator.bind(ctx);
+			ctx.createOscillator = () => (oscillator = create());
+			audio.playTone({ duration: 10 });
+			let release;
+			const decoding = new Promise(resolve => {
+				ctx.decodeAudioData = () => new Promise(done => { release = done; resolve(); });
+			});
+			const sample = ctx.createBuffer(1, 10, ctx.sampleRate);
+			const pending = audio.loadBuffer('late', 'data:audio/wav;base64,AAAA');
+			await decoding;
+			audio.dispose();
+			audio.unlock();
+			release(sample);
+			const ignored = await pending === null && audio.play('late') === null;
+			audio.registerBuffer('current', sample);
+			const a = audio.play('current', { loop: true }), b = audio.play('current', { loop: true });
+			old.stop();
+			oscillator.onended();
+			const limited = !!a && !!b && audio.play('current') === null;
+			a.stop();
+			return { ignored, limited, available: !!audio.play('current') };
+		} finally { audio.dispose(); }
+	});
+	assert.deepEqual(audioSession, { ignored: true, limited: true, available: true });
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.evaluate(() => window.__dbg.engine.frame(1 / 60));
 	await page.screenshot({ path: `${out}/mobile-api.png`, timeout: screenshotTimeout });
@@ -145,7 +226,20 @@ try {
 	await page.evaluate(() => { window.__dbg.engine.stop(); window.__dbg.engine.frame(1 / 60); });
 	await page.screenshot({ path: `${out}/overview.png`, timeout: screenshotTimeout });
 	assert.equal(await page.evaluate(() => window.__showcase.context.renderer.getContext().getError()), 0);
-	await page.evaluate(() => window.__dispose());
+	// Playwright disables BFCache by default. Exercise both browser transition paths explicitly.
+	const restored = await page.evaluate(() => {
+		const app = window.__showcase;
+		window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+		window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+		return window.__ready && window.__showcase === app && document.querySelectorAll('canvas').length === 1;
+	});
+	assert.equal(restored, true);
+	await page.keyboard.press('Digit2');
+	assert.equal(await page.evaluate(() => window.__currentZone), 'core');
+	await page.evaluate(() => { window.__showcase.show('WaterSurface', true); window.__dbg.engine.frame(1 / 60); });
+	assert.equal(await page.evaluate(() => window.__currentZone), 'lab');
+	await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })));
+	assert.equal(await page.locator('canvas').count(), 0);
 	assert.deepEqual(errors, []);
 
 	// Fail a real zone midway through build(), after water, controls, and a system were added.
