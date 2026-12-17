@@ -12,7 +12,7 @@ const orderArgs = argv.filter(arg => arg.startsWith('--vegetation-order='));
 if (args.size !== argv.length || argv.some(arg => !validArgs.includes(arg) && !/^--vegetation-order=[0-3]$/.test(arg)) ||
 	(vegetation && !args.has('--study')) || orderArgs.length > 1 || (orderArgs.length > 0 && !vegetation) ||
 	(vegetation && !args.has('--quick') && orderArgs.length !== 1) ||
-	(startupMode !== null && (args.has('--study') || args.has('--startup:cold') && args.has('--startup:warm')))) {
+	(startupMode !== null && (args.has('--study') || args.has('--startup=cold') && args.has('--startup=warm')))) {
 	throw new Error('Usage: npm run perf:showcase -- [--quick] [--gpu] [--1080p] [--study [--vegetation --vegetation-order=0|1|2|3] | --startup=cold|--startup=warm] (vegetation order defaults to 0 with --quick)');
 }
 const vegetationOrder = orderArgs.length ? Number(orderArgs[0].at(-1)) : 0;

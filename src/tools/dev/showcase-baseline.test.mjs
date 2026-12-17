@@ -23,11 +23,19 @@ function series(samples, triangles, gpuP95 = 3) {
 		drawCalls: { p50: 30, p95: 32 }, triangles: { p50: triangles, p95: triangles } };
 }
 
-function aggregate(t, orderNumbers) {
+function runReports(t, reports) {
 	const dir = mkdtempSync(join(tmpdir(), 'showcase-baseline-'));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
-	const files = orderNumbers.map((order, i) => {
+	const files = reports.map((report, i) => {
 		const file = join(dir, `${i}.json`);
+		writeFileSync(file, JSON.stringify(report));
+		return file;
+	});
+	return spawnSync(process.execPath, [baseline, ...files], { encoding: 'utf8' });
+}
+
+function aggregate(t, orderNumbers) {
+	return runReports(t, orderNumbers.map(order => {
 		const vegetation = orders[order].map(variant => {
 			const triangles = { globalGrow: 1000, globalRebuild: 801, spatialGrow: 800, spatialRebuild: 750 }[variant];
 			return { variant, chunks: 289, large: series(60, triangles), returned: series(60, triangles),
@@ -36,11 +44,9 @@ function aggregate(t, orderNumbers) {
 				checks: ['large', ...pumpPhases].map(label => ({ label, changedFraction: 0 })),
 				settledStreaming: pumpPhases.map(label => ({ label, elapsedMs: 90, pumpCpuMs: 2, workerMessageCpuMs: 10 })) };
 		});
-		writeFileSync(file, JSON.stringify({ schemaVersion: 3, mode: 'vegetation', vegetationOrder: order,
-			config: { backend: 'hardware', samplesPerZone: 60, transitionMinFrames: 12 }, vegetation }));
-		return file;
-	});
-	return spawnSync(process.execPath, [baseline, ...files], { encoding: 'utf8' });
+		return { schemaVersion: 3, mode: 'vegetation', vegetationOrder: order,
+			config: { backend: 'hardware', samplesPerZone: 60, transitionMinFrames: 12 }, vegetation };
+	}));
 }
 
 test('exactly 20% can pass, but a transition-only regression fails the gate', t => {
@@ -59,4 +65,32 @@ test('apparently valid individual reports cannot substitute for a balanced serie
 	const result = aggregate(t, [0, 1, 2, 2]);
 	assert.equal(result.status, 1);
 	assert.match(result.stderr, /requires equal counts for --vegetation-order=0,1,2,3/);
+});
+
+test('startup separates gameplay from movement, rejects incomplete and mismatched trials', t => {
+	function phase(max) {
+		const leg = series(60, 1000);
+		leg.firstSubmitMs = 5;
+		leg.cpuFrameMs.max = leg.gpuRenderMs.max = leg.frameIntervalMs.max = max;
+		return leg;
+	}
+	const reports = [10, 4, 50, 8, 12, 6].map((delay, i) => ({
+		schemaVersion: 3, mode: 'startup',
+		config: { backend: 'hardware', samplesPerZone: 60, startupFrames: 60, startup: i % 2 ? 'warm' : 'cold' },
+		startup: { warmup: Boolean(i % 2), handsDrawn: 60, horizontalDistance: 1,
+			firstGameplay: phase(32), firstMovement: phase(delay + 20), readyMs: 200, navigationToReadyMs: 220,
+			firstGameplayToWMs: 1100, lastGameplayFrameToWMs: 100, wToFirstMovementSubmitMs: delay }
+	}));
+	const result = runReports(t, reports);
+	assert.equal(result.status, 0, result.stderr);
+	const { cold, warm } = JSON.parse(result.stdout);
+	assert.equal(cold.wToFirstMovementSubmitMs.median, 12);
+	assert.equal(warm.firstMovement.cpuFrameMs.max.median, 26);
+	assert.equal(warm.firstGameplay.cpuFrameMs.max.median, 32);
+	assert.match(runReports(t, reports.slice(1)).stderr, /equal counts/);
+	reports[0].startup.handsDrawn = 0;
+	assert.match(runReports(t, reports).stderr, /Missing hands/);
+	reports[0].startup.handsDrawn = 60;
+	reports[0].startup.firstMovement.gpuRenderMs.status = 'disjoint';
+	assert.match(runReports(t, reports).stderr, /Invalid GPU timer/);
 });

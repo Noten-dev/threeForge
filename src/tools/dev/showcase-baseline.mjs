@@ -6,8 +6,14 @@ const files = process.argv.slice(2);
 assert.ok(files.length >= 3 && files.length === new Set(files).size,
 	'Usage: node src/tools/dev/showcase-baseline.mjs run1.json run2.json run3.json […]');
 const runs = files.map(file => JSON.parse(readFileSync(file, 'utf8')));
-const { mode, config, environment, graphics, variants } = runs[0];
-assert.ok(mode === 'baseline' || mode === 'vegetation', `Unsupported hardware report: ${mode}`);
+const { mode, config: firstConfig, environment, graphics, variants } = runs[0];
+assert.ok(['baseline', 'vegetation', 'startup'].includes(mode), `Unsupported hardware report: ${mode}`);
+function sharedConfig(config) {
+	if (mode !== 'startup') return config;
+	const { startup, ...common } = config;
+	return common;
+}
+const config = sharedConfig(firstConfig);
 assert.equal(config.samplesPerZone, 60, 'Aggregate full hardware series, not --quick smoke checks');
 const strategies = ['globalGrow', 'globalRebuild', 'spatialGrow', 'spatialRebuild'];
 const transitionLabels = ['afterBoundary', 'teleport', 'return'];
@@ -19,10 +25,18 @@ for (const run of runs) {
 	} else assert.ok(run.schemaVersion === 2 || run.schemaVersion === 3, 'Unsupported baseline schema');
 	assert.equal(run.mode, mode);
 	assert.equal(run.config.backend, 'hardware');
-	assert.deepEqual(run.config, config);
+	assert.deepEqual(sharedConfig(run.config), config);
 	assert.deepEqual(run.environment, environment);
 	assert.deepEqual(run.graphics, graphics);
-	if (mode === 'baseline') {
+	if (mode === 'startup') {
+		assert.equal(run.schemaVersion, 3);
+		assert.equal(config.startupFrames, 60);
+		assert.ok(['cold', 'warm'].includes(run.config.startup));
+		assert.equal(run.startup.warmup, run.config.startup === 'warm');
+		assert.ok(run.startup.handsDrawn > 0 && run.startup.horizontalDistance > 0, 'Missing hands or movement');
+		validateSeries(run.startup.firstGameplay);
+		validateSeries(run.startup.firstMovement);
+	} else if (mode === 'baseline') {
 		assert.deepEqual(run.route.map(v => v.zone), config.route.map(v => v.zone));
 		assert.deepEqual(run.variants.map(v => v.variant), variants.map(v => v.variant));
 		assert.deepEqual(run.variants.map(v => v.chunks), variants.map(v => v.chunks));
@@ -124,6 +138,28 @@ function vegetation() {
 	return { orderCounts, settledStreamingScope: runs[0].settledStreamingScope, variants };
 }
 
+function startup() {
+	const result = {};
+	for (const name of ['cold', 'warm']) {
+		const group = runs.filter(run => run.config.startup === name).map(run => run.startup);
+		assert.ok(group.length >= 3 && group.length * 2 === runs.length,
+			'Startup requires equal counts of cold and warm runs, at least three each');
+		const summary = result[name] = { runs: group.length };
+		for (const key of ['readyMs', 'navigationToReadyMs', 'firstGameplayToWMs', 'lastGameplayFrameToWMs', 'wToFirstMovementSubmitMs']) {
+			summary[key] = metric(group.map(run => run[key]));
+		}
+		for (const phase of ['firstGameplay', 'firstMovement']) {
+			const legs = group.map(run => run[phase]);
+			const stats = summary[phase] = summarize(legs);
+			stats.firstSubmitMs = metric(legs.map(leg => leg.firstSubmitMs));
+			for (const key of ['frameIntervalMs', 'cpuFrameMs', 'gpuRenderMs']) {
+				stats[key].max = metric(legs.map(leg => leg[key].max));
+			}
+		}
+	}
+	return result;
+}
+
 function baseline() {
 	const disposed = {};
 	for (const key of ['geometries', 'textures']) {
@@ -144,4 +180,4 @@ function baseline() {
 }
 
 console.log(JSON.stringify({ schemaVersion: 3, mode, runs: runs.length, config, environment, graphics,
-	...(mode === 'vegetation' ? vegetation() : baseline()) }, null, 2));
+	...({ vegetation, baseline, startup }[mode]()) }, null, 2));
