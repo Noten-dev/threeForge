@@ -176,6 +176,7 @@ try {
 	await writeFile(path.join(out, 'report.json'), JSON.stringify({ browser: browser.version(), three: 'r186',
 		warmupFrames: 5, snapshots, ...results, shadows, environment, errors }, null, 2));
 	console.log(`WebGL lighting: ${results.checks} post, ${shadows.checks} shadow, ${environment.checks} IBL checks; ` +
+		`budget=1: max wait ${Math.max(...shadows.budget.map(frame => frame.shadowWaitFrames))} frames; ` +
 		`${results.failures.length + shadows.failures.length + environment.failures.length} failures; ${out}`);
 	assert.deepEqual(errors, [], 'Ошибки WebGL/страницы');
 	assert.deepEqual(results.failures, [], 'Несовпадение прямого рендера и постобработки');

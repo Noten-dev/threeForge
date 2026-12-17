@@ -351,6 +351,20 @@ const _ibSphere = new Sphere();
 const _ibQuatIdentity = new Quaternion();
 const _ibUnitScale = new Vector3(1, 1, 1);
 
+function _ibUploadRange(attribute, min, max, stride) {
+	const start = min * stride;
+	const end = (max + 1) * stride;
+	const pending = attribute.updateRanges[0];
+	if (pending === undefined) attribute.addUpdateRange(start, end - start);
+	else {
+		// Отсечённая страница могла ещё не передать изменения на GPU.
+		const mergedEnd = Math.max(end, pending.start + pending.count);
+		pending.start = Math.min(start, pending.start);
+		pending.count = mergedEnd - pending.start;
+	}
+	attribute.needsUpdate = true;
+}
+
 const InstancedBatcher = class {
 	constructor(options) {
 		this.geometry = options.geometry;
@@ -364,9 +378,15 @@ const InstancedBatcher = class {
 		this.frustumCulled = options.frustumCulled !== false;
 		this.pages = [];
 		this.count = 0;
+		this._pageGroups = options.groupPages === true ? new Map() : null;
+		this._freePages = this._pageGroups !== null ? [] : null;
+		this._rebuildPageBounds = options.rebuildPageBounds === true;
 		this._geometryRadius = 0;
 		if (this.geometry.boundingSphere === null) this.geometry.computeBoundingSphere();
 		if (this.geometry.boundingSphere !== null) this._geometryRadius = this.geometry.boundingSphere.radius;
+		this._localBounds = options.boundsPadding !== undefined && this.geometry.boundingSphere !== null
+			? this.geometry.boundingSphere.clone() : null;
+		if (this._localBounds !== null) this._localBounds.radius += options.boundsPadding;
 	}
 
 	_allocatePage() {
@@ -387,6 +407,7 @@ const InstancedBatcher = class {
 			mesh,
 			used: 0,
 			handles: new Array(this.pageSize).fill(null),
+			boundsDirty: false,
 			dirtyMin: Infinity,
 			dirtyMax: -1,
 			colorDirtyMin: Infinity,
@@ -397,12 +418,25 @@ const InstancedBatcher = class {
 		return page;
 	}
 
-	add(matrix, color = null) {
-		let page = null;
-		for (let i = 0; i < this.pages.length; i++) {
-			if (this.pages[i].used < this.pageSize) { page = this.pages[i]; break; }
+	add(matrix, color = null, group = null) {
+		const groups = this._pageGroups;
+		let pages = this.pages;
+		if (groups !== null) {
+			pages = groups.get(group);
+			if (pages === undefined) groups.set(group, pages = []);
 		}
-		if (page === null) page = this._allocatePage();
+		let page = null;
+		for (let i = 0; i < pages.length; i++) {
+			if (pages[i].used < this.pageSize) { page = pages[i]; break; }
+		}
+		if (page === null) {
+			page = this._freePages?.pop() ?? this._allocatePage();
+			if (groups !== null) {
+				page.group = group;
+				page.mesh.visible = true;
+				pages.push(page);
+			}
+		}
 
 		const slot = page.used++;
 		const handle = { pool: this, page, slot, alive: true };
@@ -410,7 +444,7 @@ const InstancedBatcher = class {
 
 		page.mesh.setMatrixAt(slot, matrix);
 		this._markDirty(page, slot);
-		this._growBounds(page, matrix);
+		this._growBounds(page, matrix, slot);
 
 		if (this.useColor) {
 			if (color !== null) _ibColor.set(color);
@@ -433,7 +467,7 @@ const InstancedBatcher = class {
 		if (!this._validHandle(handle)) return this;
 		handle.page.mesh.setMatrixAt(handle.slot, matrix);
 		this._markDirty(handle.page, handle.slot);
-		if (growBounds === true) this._growBounds(handle.page, matrix);
+		if (growBounds === true) this._growBounds(handle.page, matrix, handle.slot);
 		return this;
 	}
 
@@ -490,6 +524,18 @@ const InstancedBatcher = class {
 
 		page.used = last;
 		mesh.count = page.used;
+		if (last === 0 && this._pageGroups !== null) {
+			const pages = this._pageGroups.get(page.group);
+			pages.splice(pages.indexOf(page), 1);
+			if (pages.length === 0) this._pageGroups.delete(page.group);
+			page.group = null;
+			mesh.visible = false;
+			mesh.boundingSphere.makeEmpty();
+			page.boundsDirty = false;
+			this._freePages.push(page);
+		} else if (this._rebuildPageBounds) {
+			page.boundsDirty = true;
+		}
 		handle.alive = false;
 		this.count--;
 		return this;
@@ -505,8 +551,18 @@ const InstancedBatcher = class {
 		if (slot > page.colorDirtyMax) page.colorDirtyMax = slot;
 	}
 
-	_growBounds(page, matrix) {
+	_growBounds(page, matrix, slot) {
 		if (this.boundsMode !== 'grow') return;
+		if (this._localBounds !== null) {
+			// Ограничиваем именно записанную Float32-матрицу, которую использует GPU.
+			if (slot !== undefined) {
+				page.mesh.getMatrixAt(slot, _ibMat4);
+				matrix = _ibMat4;
+			}
+			_ibSphere.copy(this._localBounds).applyMatrix4(matrix);
+			page.mesh.boundingSphere.union(_ibSphere);
+			return;
+		}
 		const e = matrix.elements;
 		_ibPos.set(e[12], e[13], e[14]);
 		const sx = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
@@ -525,17 +581,14 @@ const InstancedBatcher = class {
 		for (let i = 0; i < this.pages.length; i++) {
 			const page = this.pages[i];
 			const mesh = page.mesh;
+			if (page.boundsDirty) this._computePageBounds(page);
 			if (page.dirtyMax >= page.dirtyMin) {
-				mesh.instanceMatrix.clearUpdateRanges();
-				mesh.instanceMatrix.addUpdateRange(page.dirtyMin * 16, (page.dirtyMax - page.dirtyMin + 1) * 16);
-				mesh.instanceMatrix.needsUpdate = true;
+				_ibUploadRange(mesh.instanceMatrix, page.dirtyMin, page.dirtyMax, 16);
 				page.dirtyMin = Infinity;
 				page.dirtyMax = -1;
 			}
 			if (mesh.instanceColor !== null && page.colorDirtyMax >= page.colorDirtyMin) {
-				mesh.instanceColor.clearUpdateRanges();
-				mesh.instanceColor.addUpdateRange(page.colorDirtyMin * 3, (page.colorDirtyMax - page.colorDirtyMin + 1) * 3);
-				mesh.instanceColor.needsUpdate = true;
+				_ibUploadRange(mesh.instanceColor, page.colorDirtyMin, page.colorDirtyMax, 3);
 				page.colorDirtyMin = Infinity;
 				page.colorDirtyMax = -1;
 			}
@@ -543,19 +596,17 @@ const InstancedBatcher = class {
 		return this;
 	}
 
-	computeBounds() {
-		for (let i = 0; i < this.pages.length; i++) {
-			const page = this.pages[i];
-			page.mesh.boundingSphere.radius = -1;
-			for (let s = 0; s < page.used; s++) {
-				page.mesh.getMatrixAt(s, _ibMat4);
-				this._growBounds(page, _ibMat4);
-			}
-			if (page.used === 0) {
-				page.mesh.boundingSphere.center.set(0, 0, 0);
-				page.mesh.boundingSphere.radius = -1;
-			}
+	_computePageBounds(page) {
+		page.mesh.boundingSphere.makeEmpty();
+		for (let s = 0; s < page.used; s++) {
+			page.mesh.getMatrixAt(s, _ibMat4);
+			this._growBounds(page, _ibMat4);
 		}
+		page.boundsDirty = false;
+	}
+
+	computeBounds() {
+		for (let i = 0; i < this.pages.length; i++) this._computePageBounds(this.pages[i]);
 		return this;
 	}
 
@@ -565,6 +616,10 @@ const InstancedBatcher = class {
 	 * @returns {this}
 	 */
 	clear() {
+		if (this._pageGroups !== null) {
+			this._pageGroups.clear();
+			this._freePages.length = 0;
+		}
 		for (let i = 0; i < this.pages.length; i++) {
 			const page = this.pages[i];
 			for (let s = 0; s < page.used; s++) {
@@ -580,6 +635,12 @@ const InstancedBatcher = class {
 			page.dirtyMin = Infinity;
 			page.dirtyMax = -1;
 			page.colorDirtyMin = Infinity;
+			page.boundsDirty = false;
+			if (this._pageGroups !== null) {
+				page.group = null;
+				page.mesh.visible = false;
+				this._freePages.push(page);
+			}
 			page.colorDirtyMax = -1;
 		}
 		this.count = 0;
@@ -607,6 +668,10 @@ const InstancedBatcher = class {
 		}
 		this.pages.length = 0;
 		this.count = 0;
+		if (this._pageGroups !== null) {
+			this._pageGroups.clear();
+			this._freePages.length = 0;
+		}
 	}
 };
 
@@ -2205,6 +2270,82 @@ const _lmRankCompare = (a, b) => {
 const _lmCamPos = new Vector3();
 const _lmSphere = new Sphere();
 
+const _lmSlotRank = (a, b) => a.active !== b.active ? (a.active ? -1 : 1) : _lmRankCompare(a, b);
+const _lmOldestRequest = (a, b) => a.waitSince - b.waitSince;
+
+// Индекс нужен только там, где карта может пережить кадр без перерисовки.
+// После подключения обходим лишь добавленные/удалённые ветки, а не всю сцену.
+class LightShadowCasters {
+	constructor(scene, slots) {
+		this.slots = slots;
+		this.casters = new Map();
+		const added = event => event.child.traverse(attach);
+		const removed = event => event.child.traverse(detach);
+		const attach = object => {
+			object.addEventListener('childadded', added);
+			object.addEventListener('childremoved', removed);
+			this.track(object);
+		};
+		const detach = object => {
+			object.removeEventListener('childadded', added);
+			object.removeEventListener('childremoved', removed);
+			const state = this.casters.get(object);
+			if (state?.visible) this.dirty(state.bounds);
+			this.casters.delete(object);
+		};
+		scene.traverse(attach);
+		this.dispose = () => scene.traverse(detach);
+	}
+
+	track(object) {
+		if (!object.castShadow || !(object.isMesh || object.isLine || object.isPoints)) return;
+		if (!this.casters.has(object)) this.casters.set(object, {
+			object, visible: false, matrix: new Matrix4(), bounds: new Sphere()
+		});
+	}
+
+	dirty(bounds) {
+		for (let i = 0; i < this.slots.length; i++) {
+			const slot = this.slots[i];
+			const light = slot.light;
+			const radius = bounds.radius + light.distance;
+			if (bounds.center.distanceToSquared(light.position) <= radius * radius) slot.owner = null;
+		}
+	}
+
+	update(layers) {
+		for (const state of this.casters.values()) {
+			const object = state.object;
+			let visible = object.castShadow && (object.layers.mask & layers) !== 0 && object.material.visible !== false;
+			for (let p = object; visible && p !== null; p = p.parent) visible = p.visible;
+			if (!visible) {
+				if (state.visible) this.dirty(state.bounds);
+				state.visible = false;
+				continue;
+			}
+			object.updateWorldMatrix(true, false, true);
+			const geometry = object.geometry;
+			const version = geometry.attributes.position?.version;
+			const instances = object.instanceMatrix?.version;
+			if (state.visible && state.matrix.equals(object.matrixWorld) && state.geometry === geometry &&
+				state.version === version && state.instances === instances && state.count === object.count) continue;
+
+			// Старый объём тоже важен: объект мог выйти из радиуса источника.
+			if (state.visible) this.dirty(state.bounds);
+			const source = object.boundingSphere !== undefined ? object : geometry;
+			if (source.boundingSphere === null) source.computeBoundingSphere();
+			state.bounds.copy(source.boundingSphere).applyMatrix4(object.matrixWorld);
+			this.dirty(state.bounds);
+			state.matrix.copy(object.matrixWorld);
+			state.visible = true;
+			state.geometry = geometry;
+			state.version = version;
+			state.instances = instances;
+			state.count = object.count;
+		}
+	}
+}
+
 const LightManager = class extends EventDispatcher {
 	constructor(options = {}) {
 		super();
@@ -2231,16 +2372,20 @@ const LightManager = class extends EventDispatcher {
 		this.time = 0;
 		this._frame = 0;
 		this.entries = [];
-		this.stats = { pointActive: 0, spotActive: 0, pointSlots: 0, spotSlots: 0, shadowUpdates: 0, ms: 0, culled: 0 };
+		this.stats = { pointActive: 0, spotActive: 0, pointSlots: 0, spotSlots: 0, shadowUpdates: 0,
+			shadowInitializations: 0, shadowPending: 0, shadowWaitFrames: 0, ms: 0, culled: 0 };
 		this._pointSlots = [];
 		this._spotSlots = [];
+		this._shadowSlots = [];
+		this._casters = null;
+		this._casterFrame = -1;
 		this._shadowQueue = [];
 		this._frustum = new Frustum();
 		this._pv = new Matrix4();
 		this._hasFrustum = false;
 		this._sorted = [];
 		this._candidates = [];
-		this._warned = { shadowBudget: false, oversubscribed: false };
+		this._warned = { oversubscribed: false };
 		this._slotsBuilt = false;
 		this._slotOptions = Object.assign({}, options);
 		if (this.scene !== null) this._buildSlots();
@@ -2257,10 +2402,16 @@ const LightManager = class extends EventDispatcher {
 	 * @param {number} [maxPoint] Активных точечных источников.
 	 * @param {number} [maxSpot] Активных прожекторов.
 	 * @param {{pointShadowSlots?:number, spotShadowSlots?:number,
-	 *   pointShadowMapSize?:number, spotShadowMapSize?:number}} [o]
+	 *   pointShadowMapSize?:number, spotShadowMapSize?:number, shadowRate?:number, shadowBudget?:number}} [o]
 	 * @returns {this}
 	 */
 	setBudget(maxPoint, maxSpot, o = {}) {
+		const rebuild = maxPoint != null && maxPoint !== this.maxPointLights ||
+			maxSpot != null && maxSpot !== this.maxSpotLights ||
+			o.pointShadowSlots !== undefined && o.pointShadowSlots !== this.pointShadowSlots ||
+			o.spotShadowSlots !== undefined && o.spotShadowSlots !== this.spotShadowSlots ||
+			o.pointShadowMapSize !== undefined && o.pointShadowMapSize !== this._slotOptions.pointShadowMapSize ||
+			o.spotShadowMapSize !== undefined && o.spotShadowMapSize !== this._slotOptions.spotShadowMapSize;
 		if (maxPoint !== undefined && maxPoint !== null) {
 			this.maxPointLights = Math.max(0, maxPoint | 0);
 		}
@@ -2280,17 +2431,13 @@ const LightManager = class extends EventDispatcher {
 		this.pointShadowSlots = Math.min(this.pointShadowSlots, this.maxPointLights);
 		this.spotShadowSlots = Math.min(this.spotShadowSlots, this.maxSpotLights);
 		Object.assign(this._slotOptions, o);
-		if (this.scene === null) return this;
-		this._disposeSlots(this._pointSlots);
-		this._disposeSlots(this._spotSlots);
-		this._pointSlots.length = 0;
-		this._spotSlots.length = 0;
+		if (!rebuild || this.scene === null) return this;
+		this._disposeSlots();
 		for (let i = 0; i < this.entries.length; i++) {
 			this.entries[i].slot = -1;
 			this.entries[i].blend = 0;
 			this.entries[i].active = false;
 		}
-		this._slotsBuilt = false;
 		this._warned.oversubscribed = false;
 		return this._buildSlots();
 	}
@@ -2299,16 +2446,12 @@ const LightManager = class extends EventDispatcher {
 	setScene(scene) {
 		if (this.scene === scene) return this;
 		if (this.scene !== null && this._slotsBuilt === true) {
-			this._disposeSlots(this._pointSlots);
-			this._disposeSlots(this._spotSlots);
-			this._pointSlots.length = 0;
-			this._spotSlots.length = 0;
+			this._disposeSlots();
 			for (let i = 0; i < this.entries.length; i++) {
 				this.entries[i].slot = -1;
 				this.entries[i].blend = 0;
 				this.entries[i].active = false;
 			}
-			this._slotsBuilt = false;
 		}
 		this.scene = scene !== undefined && scene !== null ? scene : null;
 		if (this.scene !== null) this._buildSlots();
@@ -2332,7 +2475,7 @@ const LightManager = class extends EventDispatcher {
 				l.shadow.needsUpdate = true;
 			}
 			this.scene.add(l);
-			this._pointSlots.push({ light: l, shadowCapable: i < this.pointShadowSlots, entry: null });
+			this._addSlot(this._pointSlots, l);
 		}
 		for (let i = 0; i < spotTotal; i++) {
 			const l = new SpotLight(0xffffff, 0, this.defaultRange, Math.PI / 6, 0.2, 2);
@@ -2346,9 +2489,15 @@ const LightManager = class extends EventDispatcher {
 			}
 			this.scene.add(l);
 			if (l.target !== undefined && l.target !== null) this.scene.add(l.target);
-			this._spotSlots.push({ light: l, shadowCapable: i < this.spotShadowSlots, entry: null });
+			this._addSlot(this._spotSlots, l);
 		}
 		return this;
+	}
+
+	_addSlot(slots, light) {
+		const slot = { light, shadowCapable: light.castShadow, entry: null, owner: null, waitSince: 0 };
+		slots.push(slot);
+		if (slot.shadowCapable) this._shadowSlots.push(slot);
 	}
 
 	/**
@@ -2402,7 +2551,7 @@ const LightManager = class extends EventDispatcher {
 			shadowRate: options.shadowRate !== undefined ? Math.max(0, Number(options.shadowRate) || 0) : this.defaultShadowRate,
 			_shadowRateExplicit: options.shadowRate !== undefined,
 			_lastShadowTime: -1e9,
-			_shadowWants: false,
+			_shadowSlot: false,
 			flicker: this._resolveFlicker(options.flicker),
 			phase: options.phase !== undefined ? options.phase : Math.random(),
 			group: options.group !== undefined ? options.group : 'default',
@@ -2417,7 +2566,6 @@ const LightManager = class extends EventDispatcher {
 			flickerValue: 1,
 			_want: false,
 			_dayMul: 1,
-			_usedMark: -1,
 			position: new Vector3().copy(src.position),
 			targetPosition: new Vector3(0, 0, -1),
 			distanceToCamera: 0
@@ -2434,7 +2582,8 @@ const LightManager = class extends EventDispatcher {
 		if (i !== -1) this.entries.splice(i, 1);
 		if (entry.slot >= 0) {
 			const slots = entry.type === 'spot' ? this._spotSlots : this._pointSlots;
-			if (slots[entry.slot] !== undefined && slots[entry.slot].entry === entry) slots[entry.slot].entry = null;
+			const slot = slots[entry.slot];
+			if (slot?.entry === entry) slot.entry = slot.owner = null;
 			entry.slot = -1;
 		}
 		entry.blend = 0;
@@ -2474,9 +2623,8 @@ const LightManager = class extends EventDispatcher {
 	}
 
 	/**
-	 * Частота обновления теневой карты источника (Гц; 0 = каждый кадр).
-	 * Для статичных факелов/ламп достаточно 5–15 Гц —shadow map рендерится
-	 * реже, артефакты устаревания не видны (свет не двигается).
+	 * Частота фонового обновления карты (Гц; 0 = каждый кадр).
+	 * Изменения света или отбрасывающих тень объектов не ждут таймера.
 	 */
 	setShadowRate(light, hz) {
 		const e = this._entry(light);
@@ -2484,6 +2632,17 @@ const LightManager = class extends EventDispatcher {
 			e.shadowRate = Math.max(0, Number(hz) || 0);
 			e._shadowRateExplicit = true;
 		}
+		return this;
+	}
+
+	/**
+	 * Перерисовать тени через общую очередь, например после процедурной деформации.
+	 * Если castShadow включён уже в сцене, передайте этот меш для отслеживания.
+	 * @param {THREE.Mesh} [caster] Меш в текущей сцене.
+	 */
+	invalidateShadows(caster) {
+		if (caster && this._casters) this._casters.track(caster);
+		for (let i = 0; i < this._shadowSlots.length; i++) this._shadowSlots[i].owner = null;
 		return this;
 	}
 
@@ -2543,7 +2702,7 @@ const LightManager = class extends EventDispatcher {
 		const cam = (camera !== undefined && camera !== null &&
 			(camera.isCamera === true || camera.isObject3D === true)) ? camera : this.camera;
 		if (cam !== null && cam !== undefined) {
-			cam.updateMatrixWorld();
+			cam.updateWorldMatrix(true, false);
 			this._pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
 			this._frustum.setFromProjectionMatrix(this._pv);
 			this._hasFrustum = true;
@@ -2559,20 +2718,20 @@ const LightManager = class extends EventDispatcher {
 			const e = entries[i];
 			const src = e.light;
 			if (e.follow !== null) {
-				e.follow.updateMatrixWorld(true);
+				e.follow.updateWorldMatrix(true, false);
 				e.position.setFromMatrixPosition(e.follow.matrixWorld);
 			} else if (src.parent !== null && src.parent !== undefined) {
-				src.updateMatrixWorld(true);
+				src.updateWorldMatrix(true, false);
 				e.position.setFromMatrixPosition(src.matrixWorld);
 			} else {
 				e.position.copy(src.position);
 			}
 			if (src.isSpotLight === true) {
 				if (e.followTarget !== null) {
-					e.followTarget.updateMatrixWorld(true);
+					e.followTarget.updateWorldMatrix(true, false);
 					e.targetPosition.setFromMatrixPosition(e.followTarget.matrixWorld);
 				} else if (src.target !== undefined && src.target !== null) {
-					src.target.updateMatrixWorld(true);
+					src.target.updateWorldMatrix(true, false);
 					e.targetPosition.setFromMatrixPosition(src.target.matrixWorld);
 				}
 			}
@@ -2633,14 +2792,13 @@ const LightManager = class extends EventDispatcher {
 		this._frame++;
 		const pointActive = this._assignSlots(this._pointSlots, 'point');
 		const spotActive = this._assignSlots(this._spotSlots, 'spot');
-		const shadowUpdates = this._grantShadowUpdates();
+		this._grantShadowUpdates(cam?.layers.mask ?? 1);
 
 		this.stats.culled = culled;
 		this.stats.pointActive = pointActive;
 		this.stats.spotActive = spotActive;
 		this.stats.pointSlots = this._pointSlots.length;
 		this.stats.spotSlots = this._spotSlots.length;
-		this.stats.shadowUpdates = shadowUpdates;
 		this.stats.entries = entries.length;
 		if (this.profile === true) this.stats.ms = _tfNow() - t0;
 		return this;
@@ -2661,47 +2819,36 @@ const LightManager = class extends EventDispatcher {
 			}
 			cand.push(e);
 		}
-		cand.sort((a, b) => {
-			if (a.active !== b.active) return a.active ? -1 : 1;
-			return b.score - a.score;
-		});
-
-		const frame = this._frame;
-		for (let i = 0; i < slots.length; i++) {
-			const s = slots[i];
-			if (s.entry !== null && cand.indexOf(s.entry) === -1) s.entry = null;
-		}
-		for (let i = 0; i < slots.length; i++) {
-			if (slots[i].entry !== null) slots[i].entry._usedMark = frame;
-		}
-
-		let ci = 0;
-		for (let i = 0; i < slots.length; i++) {
-			const s = slots[i];
-			if (s.shadowCapable !== true || s.entry !== null) continue;
-			while (ci < cand.length && (cand[ci]._usedMark === frame || cand[ci].shadow !== true)) ci++;
-			if (ci >= cand.length) break;
-			s.entry = cand[ci];
-			cand[ci].slot = i;
-			cand[ci]._usedMark = frame;
-			ci++;
-		}
-		ci = 0;
-		for (let i = 0; i < slots.length; i++) {
-			const s = slots[i];
-			if (s.entry !== null) continue;
-			while (ci < cand.length && cand[ci]._usedMark === frame) ci++;
-			if (ci >= cand.length) break;
-			s.entry = cand[ci];
-			cand[ci].slot = i;
-			cand[ci]._usedMark = frame;
-			ci++;
-		}
+		cand.sort(_lmSlotRank);
+		const shadowCount = type === 'point' ? this.pointShadowSlots : this.spotShadowSlots;
+		const fixedMapSize = type === 'point' ? this._slotOptions.pointShadowMapSize : this._slotOptions.spotShadowMapSize;
+		// Сначала определяем право на теневой слот, затем сохраняем совместимые
+		// назначения. Угасающий свет не блокирует активный; перестановка двух
+		// лидеров внутри одного класса слотов не портит обе карты.
+		let reserved = 0;
 		for (let i = 0; i < cand.length; i++) {
-			if (cand[i]._usedMark !== frame && cand[i].slot >= 0) cand[i].slot = -1;
+			const e = cand[i];
+			e._shadowSlot = e.active && e.shadow && reserved < shadowCount;
+			if (e._shadowSlot) reserved++;
+			if (i >= slots.length) {
+				e.blend = 0;
+				e.active = false;
+			}
+			if (e.slot < 0) continue;
+			if (i >= slots.length || slots[e.slot].shadowCapable !== e._shadowSlot) {
+				slots[e.slot].entry = null;
+				e.slot = -1;
+			}
 		}
-		for (let i = 0; i < cand.length; i++) {
-			if (cand[i].slot < 0) { cand[i].blend = 0; cand[i].active = false; }
+		for (let pass = 0; pass < 2; pass++) {
+			let next = 0;
+			for (let i = 0; i < cand.length && i < slots.length; i++) {
+				const e = cand[i];
+				if (e.slot >= 0 || e._shadowSlot !== (pass === 0)) continue;
+				while (slots[next].entry !== null) next++;
+				slots[next].entry = e;
+				e.slot = next++;
+			}
 		}
 
 		let active = 0;
@@ -2711,17 +2858,36 @@ const LightManager = class extends EventDispatcher {
 			const e = s.entry;
 			if (e === null) {
 				L.intensity = 0;
-				if (L.shadow !== undefined && L.shadow !== null) {
-					L.shadow.autoUpdate = false;
-					L.shadow.needsUpdate = s.shadowCapable && L.shadow.map === null;
-				}
+				s.owner = null;
 				continue;
 			}
 			const src = e.light;
 			if (e.active === true) active++;
+			const distance = src.distance > 0 ? src.distance : e.range;
+			if (s.shadowCapable && e._shadowSlot) {
+				const sh = L.shadow, source = src.shadow;
+				// Явный размер слота/пресет важнее настроек логического света.
+				// Смену размера карты источника откладываем до выдачи гранта.
+				s.resize = fixedMapSize === undefined && !sh.mapSize.equals(source.mapSize);
+				if (s.owner !== e || s.resize || !L.position.equals(e.position) || L.distance !== distance ||
+					sh.camera.near !== source.camera.near || (L.isSpotLight &&
+					(!L.target.position.equals(e.targetPosition) || L.angle !== src.angle ||
+					sh.focus !== source.focus || sh.aspect !== source.aspect))) s.owner = null;
+				if (sh.camera.near !== source.camera.near) {
+					sh.camera.near = source.camera.near;
+					sh.camera.updateProjectionMatrix();
+				}
+				if (L.isSpotLight) {
+					sh.focus = source.focus;
+					sh.aspect = source.aspect;
+				}
+				sh.bias = source.bias;
+				sh.normalBias = source.normalBias;
+				sh.radius = source.radius;
+			}
 			L.position.copy(e.position);
 			L.color.copy(src.color);
-			L.distance = src.distance > 0 ? src.distance : e.range;
+			L.distance = distance;
 			if (src.decay !== undefined) L.decay = src.decay;
 			const dayMul = e._dayMul !== undefined ? e._dayMul : 1;
 			L.intensity = src.intensity * e.blend * e.flickerValue * dayMul * this.globalIntensity;
@@ -2731,110 +2897,81 @@ const LightManager = class extends EventDispatcher {
 				L.target.position.copy(e.targetPosition);
 				L.target.updateMatrixWorld(true);
 			}
-			if (s.shadowCapable === true && L.shadow !== undefined && L.shadow !== null) {
-				this._syncShadow(L, src, e);
-			} else if (L.shadow !== undefined && L.shadow !== null) {
-				L.shadow.autoUpdate = false;
-				L.shadow.needsUpdate = false;
-			}
 		}
 		return active;
 	}
 
-	_syncShadow(L, src, e) {
-		const sh = L.shadow;
-		const ssh = src.shadow;
-		const on = e.shadow === true && e.blend > 0.02 && e.active === true;
-		if (ssh !== undefined && ssh !== null) {
-			if (sh.mapSize.x !== ssh.mapSize.x || sh.mapSize.y !== ssh.mapSize.y) {
-				sh.mapSize.copy(ssh.mapSize);
-				if (sh.map !== null && sh.map !== undefined) { sh.map.dispose(); sh.map = null; }
-			}
-			sh.bias = ssh.bias;
-			sh.normalBias = ssh.normalBias;
-			sh.radius = ssh.radius;
-			if (ssh.intensity !== undefined) sh.intensity = ssh.intensity;
-			if (sh.camera !== undefined && sh.camera !== null && ssh.camera !== undefined && ssh.camera !== null) {
-				if (sh.camera.near !== ssh.camera.near) { sh.camera.near = ssh.camera.near; sh.camera.updateProjectionMatrix(); }
-				if (L.isSpotLight === true && sh.camera.far !== ssh.camera.far) {
-					sh.camera.far = ssh.camera.far;
-					sh.camera.updateProjectionMatrix();
-				}
-				if (L.isSpotLight === true && sh.camera.fov !== undefined && ssh.camera.fov !== undefined &&
-					sh.camera.fov !== ssh.camera.fov) {
-					sh.camera.fov = ssh.camera.fov;
-					sh.camera.updateProjectionMatrix();
-				}
+	_grantShadowUpdates(layers) {
+		const slots = this._shadowSlots;
+		const queue = this._shadowQueue;
+		const budget = this.shadowBudget;
+		let active = 0, throttled = false;
+		for (let i = 0; i < slots.length; i++) {
+			const e = slots[i].entry;
+			if (e?._shadowSlot && e.blend > 0.02) {
+				active++;
+				if (e.shadowRate > 0) throttled = true;
 			}
 		}
-		// v2.7: вместо autoUpdate «каждый кадр» — планирование (rate + бюджет):
-		// _syncShadow лишь помечает ЗАПРОС обновления, реальные гранты
-		// раздаёт _grantShadowUpdates() (round-robin по времени ожидания).
-		sh.autoUpdate = false;
-		if (on !== true) { sh.intensity = 0; sh.needsUpdate = sh.map === null; e._shadowWants = false; return; }
-		const first = (sh.map === null || sh.map === undefined);
-		const rate = e.shadowRate > 0 ? e.shadowRate : 0;
-		const due = first === true || rate <= 0 || (this.time - e._lastShadowTime) >= 1 / rate;
-		e._shadowWants = due;
-		if (due !== true) sh.needsUpdate = false;
-	}
+		if (throttled || (budget > 0 && active > budget)) {
+			if (this._casters === null) this._casters = new LightShadowCasters(this.scene, slots);
+			// После серии кадров без лимита снимки объектов могли устареть.
+			if (this._casterFrame !== this._frame - 1) this.invalidateShadows();
+			this._casters.update(layers);
+			this._casterFrame = this._frame;
+		}
 
-	_grantShadowUpdates() {
-		const wants = this._shadowQueue;
-		wants.length = 0;
-		const collect = (slots) => {
-			for (let i = 0; i < slots.length; i++) {
-				const s = slots[i];
-				if (s.entry !== null && s.entry._shadowWants === true) wants.push(s);
-			}
-		};
-		collect(this._pointSlots);
-		collect(this._spotSlots);
-		const time = this.time;
-		if (this.shadowBudget > 0 && wants.length > this.shadowBudget) {
-			wants.sort((a, b) => {
-				const fa = (a.light.shadow.map === null || a.light.shadow.map === undefined) ? 1 : 0;
-				const fb = (b.light.shadow.map === null || b.light.shadow.map === undefined) ? 1 : 0;
-				if (fa !== fb) return fb - fa;
-				const wa = time - a.entry._lastShadowTime;
-				const wb = time - b.entry._lastShadowTime;
-				if (Math.abs(wa - wb) > 1e-9) return wb - wa;
-				return b.entry.score - a.entry.score;
-			});
-		}
-		let granted = 0;
-		for (let i = 0; i < wants.length; i++) {
-			const s = wants[i];
-			const e = s.entry;
-			// Первая карта обязательна даже сверх бюджета: r186 использует
-			// shadow sampler для каждого castShadow-слота. Без карты подставляется
-			// обычная texture, что даёт GL_INVALID_OPERATION на освещённых мешах.
-			const uninitialized = s.light.shadow.map === null || s.light.shadow.map === undefined;
-			if (!uninitialized && this.shadowBudget > 0 && granted >= this.shadowBudget) {
-				s.light.shadow.needsUpdate = false;
+		let initializations = 0, wait = 0;
+		for (let i = 0; i < slots.length; i++) {
+			const s = slots[i], e = s.entry, sh = s.light.shadow;
+			// r186 требует корректный samplerShadow даже у пустого слота.
+			// Инициализация не отнимает грант у очереди повторных обновлений.
+			const first = sh.map === null;
+			if (first) initializations++;
+			if (sh.needsUpdate) s.owner = null; // предыдущий рендер пропущен
+			sh.needsUpdate = first;
+			if (!e?._shadowSlot || e.blend <= 0.02) {
+				s.owner = null;
+				s.waitSince = 0;
+				sh.intensity = 0;
 				continue;
 			}
+			if (first) {
+				if (s.resize) sh.mapSize.copy(e.light.shadow.mapSize);
+				s.owner = e;
+				s.waitSince = 0;
+				e._lastShadowTime = this.time;
+			}
+			// Не показывать чужую или устаревшую карту, пока она ждёт бюджета.
+			sh.intensity = s.owner === e ? e.light.shadow.intensity : 0;
+			if (first) continue;
+			if (s.owner !== e || e.shadowRate === 0 || this.time - e._lastShadowTime >= 1 / e.shadowRate) {
+				if (!s.waitSince) s.waitSince = this._frame;
+				wait = Math.max(wait, this._frame - s.waitSince);
+				queue.push(s);
+			} else s.waitSince = 0;
+		}
+		const grants = budget > 0 ? Math.min(queue.length, budget) : queue.length;
+		if (grants < queue.length) queue.sort(_lmOldestRequest);
+		for (let i = 0; i < grants; i++) {
+			const s = queue[i], e = s.entry;
+			if (s.resize) {
+				const sh = s.light.shadow;
+				sh.map.dispose();
+				sh.map = null;
+				sh.mapSize.copy(e.light.shadow.mapSize);
+			}
+			s.owner = e;
+			s.waitSince = 0;
 			s.light.shadow.needsUpdate = true;
-			e._lastShadowTime = time;
-			e._shadowWants = false;
-			granted++;
+			s.light.shadow.intensity = e.light.shadow.intensity;
+			e._lastShadowTime = this.time;
 		}
-		wants.length = 0;
-		return granted;
-	}
-
-	_countShadowUpdates() {
-		return this._countShadowIn(this._pointSlots) + this._countShadowIn(this._spotSlots);
-	}
-
-	_countShadowIn(slots) {
-		let n = 0;
-		for (let i = 0; i < slots.length; i++) {
-			const L = slots[i].light;
-			if (L.castShadow === true && L.shadow !== undefined && L.shadow !== null &&
-				(L.shadow.autoUpdate === true || L.shadow.needsUpdate === true)) n++;
-		}
-		return n;
+		this.stats.shadowUpdates = grants + initializations;
+		this.stats.shadowInitializations = initializations;
+		this.stats.shadowPending = queue.length - grants;
+		this.stats.shadowWaitFrames = wait;
+		queue.length = 0;
 	}
 
 	getStats() {
@@ -2862,27 +2999,35 @@ const LightManager = class extends EventDispatcher {
 	_clearSlots(slots) {
 		for (let i = 0; i < slots.length; i++) {
 			slots[i].light.intensity = 0;
-			slots[i].entry = null;
+			slots[i].entry = slots[i].owner = null;
+			slots[i].waitSince = 0;
 			const sh = slots[i].light.shadow;
 			if (sh !== undefined && sh !== null) {
 				sh.autoUpdate = false;
-				sh.needsUpdate = false;
+				sh.needsUpdate = slots[i].shadowCapable && sh.map === null;
+				sh.intensity = 0;
 			}
 		}
 		return this;
 	}
 
 	dispose() {
-		this._disposeSlots(this._pointSlots);
-		this._disposeSlots(this._spotSlots);
-		this._pointSlots.length = 0;
-		this._spotSlots.length = 0;
-		this._slotsBuilt = false;
+		this._disposeSlots();
+		this._sorted.length = this._candidates.length = 0;
 		this.entries.length = 0;
 		return this;
 	}
 
-	_disposeSlots(slots) {
+	_disposeSlots() {
+		this._casters?.dispose();
+		this._casters = null;
+		this._shadowSlots.length = 0;
+		this._removeLights(this._pointSlots);
+		this._removeLights(this._spotSlots);
+		this._slotsBuilt = false;
+	}
+
+	_removeLights(slots) {
 		for (let i = 0; i < slots.length; i++) {
 			const L = slots[i].light;
 			if (this.scene !== null) {
@@ -2890,8 +3035,8 @@ const LightManager = class extends EventDispatcher {
 				if (L.target !== undefined && L.target !== null) this.scene.remove(L.target);
 			}
 			if (L.dispose !== undefined) L.dispose();
-			slots[i].entry = null;
 		}
+		slots.length = 0;
 	}
 };
 
@@ -3004,8 +3149,9 @@ function applyShadowQuality(preset, targets = {}) {
 				if (e._shadowRateExplicit !== true) e.shadowRate = lights.defaultShadowRate;
 			}
 		}
-		const resizeSlots = (slots, mapSize) => {
+		const resizeSlots = (slots, mapSize, key) => {
 			if (mapSize === undefined) return;
+			lights._slotOptions[key] = mapSize;
 			for (let i = 0; i < slots.length; i++) {
 				const s = slots[i];
 				if (s.shadowCapable !== true) continue;
@@ -3018,8 +3164,8 @@ function applyShadowQuality(preset, targets = {}) {
 				}
 			}
 		};
-		resizeSlots(lights._pointSlots, p.pointMapSize);
-		resizeSlots(lights._spotSlots, p.spotMapSize);
+		resizeSlots(lights._pointSlots, p.pointMapSize, 'pointShadowMapSize');
+		resizeSlots(lights._spotSlots, p.spotMapSize, 'spotShadowMapSize');
 	}
 	return Object.assign({}, p);
 }
@@ -9432,6 +9578,12 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		this.rtRaysA = null;
 		this.rtRaysB = null;
 		this.rtPost = null;
+		this._onContextLost = () => {
+			// Detach the old renderer's disposal callbacks before three replaces its
+			// GL caches. Keep the targets and their texture bindings for the next draw.
+			this._releaseBuffers();
+			this.resetHistory();
+		};
 
 		if (options.width !== undefined && options.height !== undefined) {
 			this.setSize(options.width, options.height);
@@ -9470,6 +9622,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		this._prevAutoReset = this.renderer.info.autoReset;
 		engine.postPipeline = this;
 		this.renderer.info.autoReset = false;
+		this.renderer.domElement?.addEventListener?.('webglcontextlost', this._onContextLost);
 		if (this.fog !== null) {
 			this._prevFogCS = this.fog.shaderColorSpace;
 			this.fog.setShaderColorSpace('linear');
@@ -9482,6 +9635,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		if (engine === null) return this;
 		engine.postPipeline = null;
 		this.renderer.info.autoReset = this._prevAutoReset;
+		this.renderer.domElement?.removeEventListener?.('webglcontextlost', this._onContextLost);
 		if (this.fog !== null) this.fog.setShaderColorSpace(this._prevFogCS);
 		this._engine = null;
 		return this;
@@ -10235,14 +10389,9 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		list.length = 0;
 	}
 
-	dispose() {
-		this.detach();
+	_releaseBuffers() {
 		if (this.rtBloomA !== null) { this.rtBloomA.dispose(); this.rtBloomB.dispose(); }
-		this.bloomBrightMat.dispose();
-		this.bloomBlurMat.dispose();
 		if (this.refractionDepthRT !== null) this.refractionDepthRT.dispose();
-		for (const surface of this._refractionSurfaces) surface.bindPostPipeline(null);
-		this._refractionSurfaces.clear();
 		if (this.sceneRT !== null) {
 			this.sceneRT.dispose();
 			if (this.sceneRT.depthTexture !== null && this.sceneRT.depthTexture !== undefined) {
@@ -10262,6 +10411,16 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		if (this.rtRaysA !== null) this.rtRaysA.dispose();
 		if (this.rtRaysB !== null) this.rtRaysB.dispose();
 		if (this.rtPost !== null) this.rtPost.dispose();
+		this._quad.geometry.dispose();
+	}
+
+	dispose() {
+		this.detach();
+		this._releaseBuffers();
+		for (const surface of this._refractionSurfaces) surface.bindPostPipeline(null);
+		this._refractionSurfaces.clear();
+		this.bloomBrightMat.dispose();
+		this.bloomBlurMat.dispose();
 		for (const pair of this._tracked) pair[0].layers.disable(TF_VELOCITY_LAYER);
 		this._tracked.clear();
 		this.aoMat.dispose();
@@ -10275,7 +10434,6 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		this.raysBrightMat.dispose();
 		this.raysBlurMat.dispose();
 		this.finalMat.dispose();
-		this._quad.geometry.dispose();
 	}
 };
 
@@ -15988,6 +16146,15 @@ const _tdColor = new Color();
 const _tdEuler = new THREE.Euler();
 const _tdFocus = new Vector3();
 
+function _tdBoundsPadding(material) {
+	// У чувствительных к порядку материалов сохраняем исходные страницы и ключ сортировки.
+	if (material.transparent || material.transmission > 0 || !material.depthTest || !material.depthWrite) return null;
+	// GPU-смещение может вывести вершины за CPU-сферу; не сужаем её.
+	if (material.displacementMap) return null;
+	// TF_SWAY_VERT двигает вершины в локальных XZ до преобразования инстанса.
+	return Math.hypot(1, 0.55) * Math.abs(material.__tfSwayUniforms?.tfSwayParams.value.x ?? 0);
+}
+
 const TerrainDetailManager = class extends EventDispatcher {
 	/**
 	 * @param {object} options
@@ -16007,6 +16174,12 @@ const TerrainDetailManager = class extends EventDispatcher {
 	 * @param {object} [options.materials] {tree, ...} — свои материалы.
 	 * @param {object|false} [options.sway] {tree:{...}, ...} — оверрайд ветра;
 	 *   false — ветер выключен везде.
+	 * @param {'global'|'spatial'} [options.pageGrouping='global'] Пространственные
+	 *   страницы по участкам 2×2 чанка.
+	 * @param {boolean} [options.rebuildPageBounds=false] Пересчитать границы затронутых
+	 *   страниц после удаления инстансов, перед рендером. Обе опции оставляют
+	 *   глобальные растущие страницы для прозрачности, transmission, отключённого
+	 *   теста/записи глубины и displacementMap.
 	 * @param {number} [options.budgetMs=3] бюджет заселения на кадр.
 	 * @param {Function} [options.scatter] своя функция рассеивания
 	 *   (chunkX, chunkZ, size, count) → items (формат Terrain.scatter).
@@ -16030,6 +16203,8 @@ const TerrainDetailManager = class extends EventDispatcher {
 		this.scatterCount = options.scatterCount !== undefined ? options.scatterCount : 420;
 		this.seed = options.seed !== undefined ? options.seed : (this.terrain.seed !== undefined ? this.terrain.seed : 0);
 		this.budgetMs = options.budgetMs !== undefined ? options.budgetMs : 3;
+		this._spatialPages = options.pageGrouping === 'spatial';
+		this._rebuildPageBounds = options.rebuildPageBounds === true;
 		this.scatterFn = options.scatter !== undefined && options.scatter !== null
 			? options.scatter
 			: (cx, cz, size, count) => this.terrain.scatter(cx, cz, size, count);
@@ -16080,6 +16255,17 @@ const TerrainDetailManager = class extends EventDispatcher {
 					installSwayPatch(material, Object.assign({ timeUniform: this._timeUniform }, sway));
 				}
 			}
+			let boundsPadding;
+			if (this._spatialPages || this._rebuildPageBounds) {
+				if (Array.isArray(material)) {
+					boundsPadding = 0;
+					for (const mat of material) {
+						const padding = _tdBoundsPadding(mat);
+						if (padding === null) { boundsPadding = null; break; }
+						boundsPadding = Math.max(boundsPadding, padding);
+					}
+				} else boundsPadding = _tdBoundsPadding(material);
+			}
 			this.batchers[type] = new InstancedBatcher({
 				geometry, material,
 				pageSize: cfg.pageSize,
@@ -16088,6 +16274,9 @@ const TerrainDetailManager = class extends EventDispatcher {
 				castShadow: cfg.castShadow === true,
 				receiveShadow: false,
 				bounds: 'grow',
+				groupPages: this._spatialPages && boundsPadding !== null,
+				rebuildPageBounds: this._rebuildPageBounds && boundsPadding !== null,
+				boundsPadding: boundsPadding ?? undefined,
 				frustumCulled: true
 			});
 		}
@@ -16107,6 +16296,9 @@ const TerrainDetailManager = class extends EventDispatcher {
 			for (const chunk of this.streamer.chunks.values()) this._onChunkBuilt(chunk);
 		}
 	}
+
+	get pageGrouping() { return this._spatialPages ? 'spatial' : 'global'; }
+	get rebuildPageBounds() { return this._rebuildPageBounds; }
 
 	_onChunkBuilt(chunk) {
 		const key = chunk.cx + ',' + chunk.cz;
@@ -16209,6 +16401,7 @@ const TerrainDetailManager = class extends EventDispatcher {
 	 */
 	_addTypes(cx, cz, rec, ring, items, addSet) {
 		let added = 0;
+		const group = this._spatialPages ? Math.floor(cx / 2) + ',' + Math.floor(cz / 2) : null;
 		for (let i = 0; i < items.length; i++) {
 			const it = items[i];
 			const type = it.type;
@@ -16237,7 +16430,7 @@ const TerrainDetailManager = class extends EventDispatcher {
 			else if (type === 'tree') _tdColor.setRGB(v * 0.92, v * 1.05, v * 0.86);
 			else if (type === 'bush') _tdColor.setRGB(v * 0.9, v * 1.07, v * 0.84);
 			else _tdColor.setRGB(v * (0.85 + 0.3 * rnd()), v * 1.08, v * 0.8);
-			const handle = batcher.add(_tdMat4, _tdColor);
+			const handle = batcher.add(_tdMat4, _tdColor, group);
 			if (rec[type] === null) rec[type] = [];
 			rec[type].push(handle);
 			this.stats[type]++;
@@ -16666,6 +16859,12 @@ const PlanarReflection = class {
 		this._onBeforeRender = null;
 		this._prevOnBeforeRender = null;
 		this._warned = false;
+		this._onContextLost = () => {
+			this._far = null;
+			this.renderTarget?.dispose();
+			const map = this._water.uniforms?.uReflectionMap;
+			if (map) map.value = null;
+		};
 		this._mirrorCamera = new PerspectiveCamera();
 		this._normal = new Vector3();
 		this._reflectorWorldPosition = new Vector3();
@@ -16693,6 +16892,8 @@ const PlanarReflection = class {
 		if (scene === undefined || scene === null || typeof scene.traverse !== 'function') {
 			throw new Error('PlanarReflection.attach — нужен scene (Object3D)');
 		}
+		this._far = null;
+		if (this._water !== null) this._unhook();
 		if (renderer === undefined || renderer === null || typeof renderer.getSize !== 'function') {
 			console.warn('ThreeForge: PlanarReflection.attach — renderer не передан/не WebGLRenderer; ' +
 				'отражение не отрисуется (нужен renderer, затем повторный attach)');
@@ -16701,8 +16902,6 @@ const PlanarReflection = class {
 			this._renderer = null;
 			return this;
 		}
-		this._far = null;
-		if (this._water !== null) this._unhook();
 		this._water = water;
 		this._scene = scene;
 		this._renderer = renderer;
@@ -16723,10 +16922,12 @@ const PlanarReflection = class {
 			self.render(camera, self._water !== null ? self._water.time : 0);
 		};
 		water.onBeforeRender = this._onBeforeRender;
+		this._renderer.domElement?.addEventListener?.('webglcontextlost', this._onContextLost);
 		this._hooked = true;
 	}
 
 	_unhook() {
+		this._renderer?.domElement?.removeEventListener?.('webglcontextlost', this._onContextLost);
 		if (this._hooked && this._water !== null && this._water !== undefined &&
 			this._water.onBeforeRender === this._onBeforeRender) {
 			this._water.onBeforeRender = this._prevOnBeforeRender;
@@ -17394,7 +17595,8 @@ const WaterSurface = class extends Mesh {
  * Материал: material — Material-инстанс | false (чистый vertexColors) |
  *   объект опций createTerrainMaterial; textures — false | объект опций
  *   генерации {size, seed, mode, contrast} | готовые наборы {grass, rock, ...}.
- * Детали: details — false | объект опций TerrainDetailManager.
+ * Детали: details — false | объект опций TerrainDetailManager, включая
+ *   pageGrouping ('global'/'spatial') и rebuildPageBounds (по умолчанию false).
  * Вода: water — false | объект опций WaterSurface (follow по умолчанию camera).
  * autoPhysics — false отключает автопривязку heightfield (default true).
  * Правки: edits — true | {enabled, cellSize}; включает system.editHeight/clearEdits.

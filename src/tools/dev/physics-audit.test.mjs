@@ -11,6 +11,42 @@ test('deep sphere-box contact preserves bounce over solver iterations', () => {
 	assert.ok(ball.velocity.y > 4.9, `bounce velocity: ${ball.velocity.y}`);
 });
 
+for (const shape of ['sphere', 'box']) {
+	// A centre travelling along +X overlaps the wall only for -1/8 < x < 1/8.
+	function shoot(speed, steps = 1) {
+		const world = new PhysicsWorld({ gravity: new Vector3(), recordContacts: true, contactEvents: true });
+		world.addBody({ shape: 'box', mass: 0, halfExtents: new Vector3(1 / 32, 2, 2), restitution: 0 });
+		const body = world.addBody({
+			shape, radius: 3 / 32, halfExtents: new Vector3().setScalar(3 / 32),
+			position: new Vector3(-1 / 4, 0, 0), velocity: new Vector3(speed, 0, 0),
+			linearDamping: 0, restitution: 0
+		});
+		let entered = false;
+		world.addEventListener('contactenter', () => { entered = true; });
+		for (let i = 0; i < steps; i++) world.step(1 / (60 * steps));
+		return { x: body.position.x, vx: body.velocity.x, entered, resolved: world.contacts.length > 0 };
+	}
+
+	test(`${shape}: crossing the thin wall midplane changes the direction of discrete resolution`, () => {
+		// The integrated centre lands 1/64 before or after x = 0, still inside the wall.
+		const near = shoot(15 - 60 / 64);
+		assert.ok(near.resolved && near.entered && near.x < -1 / 64);
+		assert.equal(near.vx, 0);
+		const far = shoot(15 + 60 / 64);
+		assert.ok(far.resolved && far.entered && far.x > 1 / 64);
+		assert.equal(far.vx, 15 + 60 / 64, 'the nearest exit is already on the far side');
+	});
+
+	test(`${shape}: thin-wall tangency emits an event but a complete crossing goes unnoticed`, () => {
+		assert.deepEqual(shoot(7.5), { x: -1 / 8, vx: 7.5, entered: true, resolved: false });
+		assert.deepEqual(shoot(22.5), { x: 1 / 8, vx: 22.5, entered: true, resolved: false });
+		assert.deepEqual(shoot(30), { x: 1 / 4, vx: 30, entered: false, resolved: false });
+		const split = shoot(30, 5);
+		assert.ok(split.entered && split.x < 0, 'shorter steps sample the incoming side');
+		assert.equal(split.vx, 0);
+	});
+}
+
 test('wakeRegion only wakes overlapping dynamic bodies and clear releases hash references', () => {
 	const world = new PhysicsWorld();
 	const near = world.addBody({ position: new Vector3(1, 0, 0) });

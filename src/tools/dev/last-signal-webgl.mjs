@@ -55,6 +55,38 @@ try {
 		assert.equal((await snapshot()).target, site, JSON.stringify(await snapshot()));
 		await page.keyboard.press('KeyE');
 	}
+	async function recover() {
+		await frame();
+		const before = await snapshot();
+		const { environment, error } = await page.evaluate(() => {
+			const graphics = window.__lastSignal.graphics();
+			const gl = document.querySelector('#viewport canvas').getContext('webgl2');
+			const ext = gl.getExtension('WEBGL_lose_context');
+			if (!ext) throw new Error('WEBGL_lose_context unavailable');
+			window.restoreGraphics = () => ext.restoreContext();
+			ext.loseContext();
+			return graphics;
+		});
+		assert.equal(error, 0);
+		const dialog = page.getByRole('dialog', { name: 'Восстановление WebGL' });
+		await dialog.waitFor();
+		assert.equal(await page.evaluate(() => window.__ready), false);
+		assert.equal(await dialog.getByRole('button', { name: /Перезапустить/ }).isVisible(), true);
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('KeyM');
+		assert.equal(await dialog.isVisible(), true);
+		await page.evaluate(() => { window.restoreGraphics(); delete window.restoreGraphics; });
+		await page.waitForFunction(() => window.__ready, null, { timeout: 120000 });
+		assert.equal(await dialog.count(), 0);
+		const { environment: next, ...gpu } = await page.evaluate(() => window.__lastSignal.graphics());
+		assert.notEqual(next, environment, 'IBL must be recaptured before the next 3 s interval');
+		assert.deepEqual(gpu, { running: false, ibl: true, sun: true, reflection: before.reflections, error: 0 });
+		const { chunks, ...after } = await snapshot();
+		assert.ok(chunks >= before.chunks);
+		delete before.chunks;
+		if (before.screen === 'playing') before.screen = 'pause';
+		assert.deepEqual(after, before);
+	}
 	await frame(.4, false);
 	await capture('01-cordon');
 	await page.locator('#start').click();
@@ -80,6 +112,7 @@ try {
 	await use('gate');
 	assert.equal((await snapshot()).screen, 'choice');
 	await capture('04-choice');
+	await recover();
 	await page.locator('#choose-clear').click();
 	await frame(2.2, false);
 	await walk(5, -14.8);
@@ -109,6 +142,12 @@ try {
 	await walk(19, -19.3);
 	await use('mark');
 	assert.equal((await snapshot()).mark, true);
+	await page.locator('#pause-button').click();
+	await page.locator('#quality').selectOption('low');
+	await page.locator('#resume').click();
+	await recover();
+	await page.locator('#quality').selectOption('high');
+	await page.locator('#resume').click();
 	await walk(12, -34);
 	await walk(-6.5, -32);
 	await use('relay');
@@ -128,6 +167,16 @@ try {
 	await mobile.waitForFunction(() => window.__ready);
 	await mobile.locator('#start').tap();
 	await mobile.waitForFunction(() => document.querySelector('#objective').textContent.includes('отметку'));
+	await mobile.evaluate(() => {
+		const gl = document.querySelector('#viewport canvas').getContext('webgl2');
+		const ext = gl.getExtension('WEBGL_lose_context');
+		window.restoreGraphics = () => ext.restoreContext();
+		ext.loseContext();
+	});
+	await mobile.getByRole('dialog', { name: 'Восстановление WebGL' }).waitFor();
+	await mobile.evaluate(() => window.restoreGraphics());
+	await mobile.waitForFunction(() => window.__ready, null, { timeout: 120000 });
+	await mobile.locator('#resume').tap();
 	const forward = mobile.locator('[data-move="KeyW"]');
 	const bounds = await forward.boundingBox();
 	assert.ok(bounds, 'кнопка ходьбы видна на сенсорном экране');

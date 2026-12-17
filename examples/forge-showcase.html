@@ -33,6 +33,27 @@
 	}
 	canvas { display: block; }
 
+	#startup {
+		position: fixed;
+		inset: 0;
+		z-index: 10000;
+		display: grid;
+		place-items: center;
+		background: var(--bg);
+	}
+	#startup[hidden] { display: none; }
+	.startup-card {
+		width: min(24rem, calc(100vw - 5rem));
+		padding: 1.5rem;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		background: #0c1220;
+		color: var(--text-bright);
+	}
+	.startup-card h1 { margin: 0; font-size: 1.2rem; }
+	.startup-card p { margin: 0.8rem 0; font-size: 0.9rem; }
+	.startup-card progress { width: 100%; accent-color: var(--accent-bright); }
+
 	/* ---------------------------------------------------------------- бейдж */
 	#note {
 		position: fixed;
@@ -270,6 +291,13 @@
 <link rel="stylesheet" href="/examples/forge-showcase/api-explorer.css">
 </head>
 <body>
+<section id="startup" aria-labelledby="startup-title">
+	<div class="startup-card">
+		<h1 id="startup-title">Forge Showcase</h1>
+		<p id="startup-status" role="status">Загружаем движок…</p>
+		<progress id="startup-progress" value="0" max="4" aria-label="Подготовка Showcase"></progress>
+	</div>
+</section>
 <div id="note">ThreeForge · Forge Showcase · витрина движка</div>
 <div id="ui-panel" class="ui-panel"></div>
 

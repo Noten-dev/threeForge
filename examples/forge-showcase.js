@@ -2,8 +2,19 @@ import * as THREE from 'three';
 import * as TF from 'threeforge';
 import { createApiExplorer } from './forge-showcase/api-explorer.js';
 import { createScope } from './forge-showcase/scope.js';
+import { webglSession } from './webgl-recovery.js';
 
 let activeScope = null;
+const loading = document.getElementById('startup');
+const loadingStatus = document.getElementById('startup-status');
+const loadingProgress = document.getElementById('startup-progress');
+
+function showStartupError() {
+	loading.hidden = false;
+	loadingProgress.hidden = true;
+	loadingStatus.textContent = 'Не удалось подготовить сцену. Перезагрузите страницу, чтобы повторить.';
+}
+
 window.__dispose = () => activeScope?.dispose();
 
 export async function mountShowcase() {
@@ -26,6 +37,7 @@ export async function mountShowcase() {
 	} catch (error) {
 		if (scope.disposed) return;
 		scope.dispose();
+		showStartupError();
 		throw error;
 	}
 }
@@ -38,6 +50,39 @@ async function buildShowcase(scope) {
 	const CAM_PARAM = params.get('cam');
 	const CAM_MODE = CAM_PARAM === 'wide' || CAM_PARAM === 'close' ? CAM_PARAM : null;
 	const ZONE_PARAM = params.get('zone');
+	const warmup = params.get('warmup') !== '0';
+	const holdStartup = params.get('startupHold') === '1';
+	const startup = { warmup, stages: [], terrain: null, readyMs: null, readyAt: null, beginGameplay };
+	const startupAt = performance.now();
+	let stageAt = startupAt;
+	let cancelFrame;
+	loading.hidden = false;
+	loadingProgress.hidden = false;
+	loadingProgress.value = 0;
+	loadingProgress.max = warmup ? 4 : 3;
+	loadingStatus.textContent = 'Собираем сцену…';
+	scope.defer(() => {
+		cancelFrame?.();
+		loading.hidden = true;
+	});
+
+	function nextFrame() {
+		return new Promise(resolve => {
+			const id = requestAnimationFrame(() => { cancelFrame = null; resolve(); });
+			cancelFrame = () => { cancelAnimationFrame(id); resolve(); };
+		});
+	}
+
+	function completeStage(name, nextStatus) {
+		const now = performance.now();
+		startup.stages.push({ name, durationMs: now - stageAt, elapsedMs: now - startupAt });
+		stageAt = now;
+		loadingProgress.value = startup.stages.length;
+		loadingStatus.textContent = nextStatus;
+	}
+
+	await nextFrame();
+	if (scope.disposed) return;
 
 	// Все зоны строятся в одной сцене. Ошибки импорта/сборки доступны
 	// в __showcase.errors и не позволяют выставить __ready=true.
@@ -138,6 +183,8 @@ async function buildShowcase(scope) {
 		streamer: { chunkSize: 64, viewDistance: 5, workers: 2, budgetMs: 6 },
 		water: { size: 1100 },
 		details: {
+			...(params.get('detailPages') === 'spatial' ? { pageGrouping: 'spatial' } : {}),
+			...(params.get('detailBounds') === '1' ? { rebuildPageBounds: true } : {}),
 			types: { flower: { density: 1.6, budget: 26000, emissive: 0x39325a } }
 		}
 	});
@@ -178,7 +225,8 @@ async function buildShowcase(scope) {
 	// ---------------------------------------------------------------- ввод
 	const input = new TF.InputManager(renderer.domElement);
 	scope.own(input);
-	input.connect();
+	input.setEnabled(false);
+	renderer.domElement.inert = true;
 	input.bind('jump', 'Space');
 	input.bind('sprint', 'ShiftLeft');
 	input.bindAxis('moveX', 'KeyA', 'KeyD');
@@ -197,7 +245,7 @@ async function buildShowcase(scope) {
 	scope.defer(() => ctl.detach());
 
 	if (!SHOT) {
-		scope.listen(renderer.domElement, 'click', () => ctl.lock());
+		scope.listen(renderer.domElement, 'click', () => { if (input.enabled) ctl.lock(); });
 		scope.defer(() => {
 			if (document.pointerLockElement === renderer.domElement) ctl.unlock();
 		});
@@ -237,10 +285,13 @@ async function buildShowcase(scope) {
 	engine.addSystem(audio, 100);
 	if (!SHOT) {
 		const unlock = () => {
+			if (!input.enabled) return;
+			window.removeEventListener('pointerdown', unlock);
+			window.removeEventListener('click', unlock);
 			try { audio.unlock(); } catch (err) { console.warn('[forge-showcase] audio unlock:', err); }
 		};
-		scope.listen(window, 'pointerdown', unlock, { once: true });
-		scope.listen(window, 'click', unlock, { once: true });
+		scope.listen(window, 'pointerdown', unlock);
+		scope.listen(window, 'click', unlock);
 	}
 
 	// ---------------------------------------------------------------- HUD
@@ -312,6 +363,7 @@ async function buildShowcase(scope) {
 	}
 
 	const panel = ensurePanel();
+	panel.inert = true;
 
 	function addSection(id, title, owner = scope) {
 		const section = document.createElement('section');
@@ -334,6 +386,7 @@ async function buildShowcase(scope) {
 	function registerButton(el, fn, owner = scope) {
 		if (!el) return el;
 		owner.listen(el, 'click', (event) => {
+			if (!input.enabled) return;
 			try { fn(event); } catch (err) { console.warn('[forge-showcase] button:', err); }
 		});
 		return el;
@@ -346,6 +399,7 @@ async function buildShowcase(scope) {
 		};
 		sync();
 		owner.listen(el, 'change', () => {
+			if (!input.enabled) return;
 			try { set(!!el.checked); } catch (err) { console.warn('[forge-showcase] toggle set:', err); }
 		});
 		return el;
@@ -712,7 +766,8 @@ async function buildShowcase(scope) {
 		shadowButtons.set(preset, button);
 		shadowRow.appendChild(button);
 	}
-	setShadowPresetActive('high');
+	const requestedShadow = params.get('shadow');
+	const initialShadow = shadowButtons.has(requestedShadow) ? requestedShadow : 'high';
 
 	const helperLabel = document.createElement('label');
 	helperLabel.className = 'ui-check';
@@ -769,6 +824,7 @@ async function buildShowcase(scope) {
 	engine.addSystem({ update: () => input.endFrame() }, 200);
 
 	// ---------------------------------------------------------------- загрузка зон
+	completeStage('scene', 'Загружаем зоны и справочник…');
 	window.__currentZone = null;
 	const entries = await loadZones();
 	if (scope.disposed) return;
@@ -852,9 +908,146 @@ async function buildShowcase(scope) {
 	}
 
 	if (params.get('api')) explorer.show(params.get('api'), true);
+	const explorerPanel = document.getElementById('api-explorer');
+	const explorerToggle = document.getElementById('api-toggle');
+	explorerPanel.inert = explorerToggle.inert = true;
+	TF.applyShadowQuality(initialShadow, { rig, lights });
+	setShadowPresetActive(initialShadow);
+	completeStage('zones', 'Готовим рельеф и растительность у точки старта…');
+
+	// Синхронизируем положение и состояние рендера, не вызывая игровой кадр.
+	ctl.update(0);
+	rig.update(0);
+	fog.update(0);
+	sky.sky?.update(0);
+	for (const layer of sky.cloudLayers) layer.update(0);
+	lights.update(0);
+	world.water.update(0);
+
+	const gl = renderer.getContext();
+	const usable = zoneErrors.length === 0;
+	let graphicsRevision = 0, graphicsReady = false, gameplayStarted = false, rewarming = false;
+	// Stop frames and detach recovery listeners before releasing any zone.
+	const session = scope.own(webglSession({
+		engine, input, viewScene: vm.scene,
+		onLost() {
+			graphicsRevision++;
+			graphicsReady = false;
+		},
+		async onRestored() {
+			if (gameplayStarted || startup.readyAt === null || rewarming) return;
+			rewarming = true;
+			loadingStatus.textContent = 'Восстанавливаем изображение…';
+			try {
+				await prepareGraphics();
+				if (scope.disposed) return;
+				graphicsReady = true;
+				if (holdStartup) window.__ready = usable;
+				else beginGameplay();
+				loadingStatus.textContent = 'Сцена готова.';
+			} catch (error) {
+				if (scope.disposed) return;
+				showStartupError();
+				console.error('[forge-showcase] прогрев после восстановления WebGL:', error);
+			} finally {
+				rewarming = false;
+			}
+		}
+	}));
+	session.observe();
+
+	async function prepareTerrain() {
+		const { streamer, details } = world;
+		const radius = streamer.viewDistance;
+		// Только ближайшие чанки. Полный обзор продолжает загружаться в игре.
+		streamer.viewDistance = Math.min(1, radius);
+		try {
+			const targetChunks = (2 * streamer.viewDistance + 1) ** 2;
+			const deadline = performance.now() + 1500;
+			do {
+				await nextFrame();
+				if (scope.disposed) return;
+				streamer.update();
+				details.update(0);
+			} while ((streamer.chunks.size < targetChunks || details.stats.queued > 0) && performance.now() < deadline);
+			return { targetChunks, readyChunks: streamer.chunks.size, pendingDetails: details.stats.queued };
+		} finally {
+			if (!scope.disposed) streamer.viewDistance = radius;
+		}
+	}
+
+	async function prepareGraphics() {
+		while (!scope.disposed) {
+			if (gl.isContextLost()) { await nextFrame(); continue; }
+			if (!warmup) return;
+			const revision = graphicsRevision;
+			post.render();
+			if (!SHOT) {
+				// Прогреть первое появление рук, не показывая их в готовом кадре.
+				const wasVisible = vm.visible;
+				vm.visible = true;
+				renderer.setRenderTarget(post.sceneRT);
+				try {
+					vm.renderPass(renderer, camera);
+				} finally {
+					renderer.setRenderTarget(null);
+					vm.visible = wasVisible;
+				}
+			}
+			post.resetHistory();
+			if (gl.isContextLost()) continue;
+			const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+			if (!fence) {
+				if (gl.isContextLost()) continue;
+				throw new Error('Не удалось создать GPU fence для прогрева');
+			}
+			try {
+				gl.flush();
+				while (!scope.disposed && revision === graphicsRevision && !gl.isContextLost()) {
+					const result = gl.clientWaitSync(fence, 0, 0);
+					if (result === gl.ALREADY_SIGNALED || result === gl.CONDITION_SATISFIED) {
+						const error = gl.getError();
+						if (gl.isContextLost()) break;
+						if (error !== gl.NO_ERROR) throw new Error(`WebGL error: ${error}`);
+						return;
+					}
+					if (result === gl.WAIT_FAILED && !gl.isContextLost()) throw new Error('GPU fence: WAIT_FAILED');
+					await nextFrame();
+				}
+			} finally {
+				if (!scope.disposed && revision === graphicsRevision && !gl.isContextLost()) gl.deleteSync(fence);
+			}
+		}
+	}
+
+	function beginGameplay() {
+		if (scope.disposed || !graphicsReady || gl.isContextLost() || gameplayStarted) return false;
+		gameplayStarted = true;
+		session.start({ usable });
+		input.setEnabled(true);
+		panel.inert = explorerPanel.inert = explorerToggle.inert = renderer.domElement.inert = false;
+		loading.hidden = true;
+		return true;
+	}
+
+	const terrain = await prepareTerrain();
+	if (scope.disposed) return;
+	startup.terrain = terrain;
+	completeStage('terrain', warmup ? 'Прогреваем тени, материалы и эффекты…' : 'Сцена готова.');
+	// Дать браузеру показать завершённый этап до первой тяжёлой отрисовки.
+	if (warmup) {
+		await nextFrame();
+		if (scope.disposed) return;
+		await nextFrame();
+	}
+	await prepareGraphics();
+	if (scope.disposed) return;
+	if (warmup) completeStage('render', 'Сцена готова.');
+	graphicsReady = true;
 
 	// ---------------------------------------------------------------- клавиши 1..7
 	scope.listen(window, 'keydown', (event) => {
+		if (!input.enabled) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		const target = event.target;
 		if (target !== null && target !== undefined) {
@@ -874,10 +1067,6 @@ async function buildShowcase(scope) {
 		else console.warn('[forge-showcase] зона для клавиши ' + index + ' не загружена');
 	});
 
-	// Остановить кадры до освобождения зон и общих менеджеров.
-	scope.defer(() => engine.stop());
-	engine.start();
-
 	window.__dbg = { world, engine, ctl, zone: () => window.__currentZone };
 	window.__showcase = {
 		catalog: explorer.catalog,
@@ -886,9 +1075,13 @@ async function buildShowcase(scope) {
 		zones: zoneEntries.map(entry => entry.meta),
 		errors: zoneErrors,
 		context: ctx,
-		lab: zoneApis.get('lab')
+		lab: zoneApis.get('lab'),
+		startup
 	};
-	window.__ready = zoneErrors.length === 0;
+	startup.readyAt = performance.now();
+	startup.readyMs = startup.readyAt - startupAt;
+	if (holdStartup) window.__ready = usable;
+	else beginGameplay();
 	return window.__showcase;
 }
 

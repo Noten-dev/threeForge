@@ -1,6 +1,6 @@
 /**
  * Smoke-тесты теневого оверхола ThreeForge (логика, без WebGL).
- * Запуск: npm run smoke   (node tools/dev/smoke-shadow.mjs)
+ * Запуск: npm run shadow
  */
 import * as THREE from 'three';
 import { SunLightShadow as RefSunLightShadow } from 'three/addons/lights/SunLightShadow.js';
@@ -188,6 +188,20 @@ section('createLightRig: moonShadow + bindShadowCamera');
 }
 
 // -------------------------------------------------------- 4. LightManager
+// Обрабатываем запросы как WebGLShadowMap: после прохода карта существует,
+// needsUpdate погашен. Реальные глубины и пиксели проверяет test:lighting.
+function shadowFrame(manager) {
+	manager.update(1 / 60);
+	const grants = [];
+	for (const light of manager.scene.children) {
+		if (!light.isLight || !light.castShadow || !light.shadow.needsUpdate) continue;
+		grants.push(light);
+		light.shadow.map ??= new THREE.WebGLRenderTarget(1, 1);
+		light.shadow.needsUpdate = false;
+	}
+	return grants;
+}
+
 section('LightManager: shadowRate / shadowBudget');
 {
 	const scene = new THREE.Scene();
@@ -201,27 +215,24 @@ section('LightManager: shadowRate / shadowBudget');
 
 	// (a) дефолт: каждый кадр
 	{
-		const lm = new TF.LightManager({ scene, camera: cam, maxPointLights: 2, pointShadowSlots: 2 });
+		const lm = new TF.LightManager({ scene, camera: cam, maxPointLights: 2, pointShadowSlots: 2, maxSpotLights: 0 });
 		lm.add(mkLight(0), { shadow: true });
 		lm.add(mkLight(2), { shadow: true });
-		lm.update(1 / 60, cam);
+		shadowFrame(lm);
 		ok(lm.stats.shadowUpdates === 2, 'дефолт: оба слота обновляются', lm.stats.shadowUpdates);
-		// симуляция: рендерер создал карты
-		for (const s of lm._pointSlots) if (s.light.shadow.map === null) s.light.shadow.map = { dispose() {} };
-		lm.update(1 / 60, cam);
+		shadowFrame(lm);
 		ok(lm.stats.shadowUpdates === 2, 'дефолт: каждый кадр (без rate)');
 		lm.dispose();
 	}
 
 	// (b) rate 10 Гц
 	{
-		const lm = new TF.LightManager({ scene, camera: cam, maxPointLights: 1, pointShadowSlots: 1, shadowRate: 10 });
+		const lm = new TF.LightManager({ scene, camera: cam, maxPointLights: 1, maxSpotLights: 0, shadowRate: 10 });
 		const e = lm.add(mkLight(0), { shadow: true });
-		lm.update(1 / 60, cam);
+		shadowFrame(lm);
 		ok(lm.stats.shadowUpdates === 1, 'rate: первый кадр (map==null) — всегда грант');
-		lm._pointSlots[0].light.shadow.map = { dispose() {} };
 		let grants = 0;
-		for (let i = 0; i < 30; i++) { lm.update(1 / 60, cam); grants += lm.stats.shadowUpdates; }
+		for (let i = 0; i < 30; i++) grants += shadowFrame(lm).length;
 		// 0.5 c при 10 Гц → ~5 грантов (±1)
 		ok(grants >= 4 && grants <= 6, 'rate 10 Гц: ~5 грантов за 0.5 с, получено ' + grants);
 		ok(e.shadowRate === 10, 'entry.shadowRate из defaultShadowRate');
@@ -230,28 +241,135 @@ section('LightManager: shadowRate / shadowBudget');
 
 	// (c) budget 1 на три источника — round robin
 	{
-		const lm = new TF.LightManager({ scene, camera: cam, maxPointLights: 3, pointShadowSlots: 3, shadowBudget: 1 });
+		const lm = new TF.LightManager({ scene, camera: cam, maxPointLights: 3, maxSpotLights: 0,
+			pointShadowSlots: 3, shadowBudget: 1 });
 		lm.add(mkLight(0), { shadow: true });
 		lm.add(mkLight(1), { shadow: true });
 		lm.add(mkLight(2), { shadow: true });
-		lm.update(1 / 60, cam);
+		const slots = shadowFrame(lm);
 		ok(lm.stats.shadowUpdates === 3, 'budget=1: все новые карты инициализируются сразу', lm.stats.shadowUpdates);
-		ok(lm._pointSlots.filter(s => s.shadowCapable).every(s => s.light.shadow.needsUpdate), 'нет shadow-слотов без первой карты');
-		for (const s of lm._pointSlots) if (s.light.shadow.map === null) s.light.shadow.map = { dispose() {} };
+		ok(slots.length === 3 && lm.stats.shadowInitializations === 3, 'нет shadow-слотов без первой карты');
 		const who = [];
 		for (let i = 0; i < 6; i++) {
-			lm.update(1 / 60, cam);
-			for (const s of lm._pointSlots) if (s.light.shadow.needsUpdate) who.push(s.light.position.x);
+			const grants = shadowFrame(lm);
+			ok(grants.length === 1 && lm.stats.shadowPending === 2, 'одна карта и два ожидающих');
+			who.push(grants[0]?.position.x);
 		}
 		ok(who.length === 6, '6 кадров → 6 грантов');
-		ok(new Set(who).size === 3, 'round-robin покрывает все три источника', JSON.stringify(who));
-		// Потеря/смена размера карты также требует повторной инициализации.
-		for (const s of lm._pointSlots) s.light.shadow.map = null;
-		lm.update(1 / 60, cam);
-		ok(lm._pointSlots.filter(s => s.shadowCapable).every(s => s.light.shadow.needsUpdate), 'после сброса карт бюджет не блокирует инициализацию');
+		for (let i = 0; i <= 3; i++) ok(new Set(who.slice(i, i + 3)).size === 3,
+			'каждое окно из трёх кадров покрывает все слоты', JSON.stringify(who));
+		ok(lm.stats.shadowWaitFrames === 2, 'максимум два пропущенных кадра');
+		// Восстановление контекста: повторная инициализация даже при лимите.
+		for (const light of slots) { light.shadow.map.dispose(); light.shadow.map = null; }
+		ok(shadowFrame(lm).length === 3, 'после сброса карт бюджет не блокирует инициализацию');
 		lm.dispose();
 	}
 	scene.clear();
+}
+
+section('LightManager: движение, видимость и границы действия при редком обновлении');
+{
+	const scene = new THREE.Scene();
+	const group = new THREE.Group();
+	const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+	mesh.castShadow = true;
+	group.add(mesh);
+	const lm = new TF.LightManager({ scene, maxPointLights: 2, maxSpotLights: 0, pointShadowSlots: 2,
+		shadowRate: 0.1, shadowBudget: 1 });
+	const left = lm.add({ intensity: 1, distance: 5 }, { shadow: true });
+	const right = lm.add({ intensity: 1, distance: 5, position: new THREE.Vector3(20, 0, 0) }, { shadow: true });
+	shadowFrame(lm);
+	const at = x => {
+		const grants = shadowFrame(lm);
+		return grants.length === 1 && grants[0].position.x === x;
+	};
+	scene.add(group);
+	ok(at(0), 'добавлена ветка с отбрасывающим тень объектом');
+	left.light.color.set(0xff0000);
+	lm.setIntensity(left, 2);
+	ok(shadowFrame(lm).length === 0, 'изменение цвета и интенсивности не меняет глубину');
+	mesh.position.x = 1;
+	ok(at(0), 'движение рядом с первым светом не затрагивает второй');
+	group.position.x = 20;
+	ok(at(0) && lm.stats.shadowPending === 1, 'выход из старой области обновляет старую карту');
+	ok(at(20) && lm.stats.shadowWaitFrames === 1, 'вход в новую область обновляет новую карту');
+	group.visible = false;
+	ok(at(20), 'скрытие родителя');
+	group.visible = true;
+	ok(at(20), 'возврат родителя');
+	group.remove(mesh);
+	ok(at(20), 'удаление из вложенной группы');
+	mesh.position.x++;
+	ok(shadowFrame(lm).length === 0, 'удалённый объект не портит карту');
+	right.light.position.x++;
+	ok(at(21), 'движение света обходит shadowRate');
+	right.light.shadow.camera.near = 0.2;
+	ok(at(21), 'сдвиг ближней плоскости обходит shadowRate');
+	lm.setRange(right, 7);
+	ok(at(21), 'изменение глубины освещения');
+	lm.setBudget(null, null, { shadowBudget: 2 });
+	ok(shadowFrame(lm).length === 0, 'смена только бюджета не пересоздаёт карты');
+	lm.invalidateShadows();
+	ok(shadowFrame(lm).length === 2, 'явное обновление после деформации');
+	lm.dispose();
+	mesh.geometry.dispose();
+	mesh.material.dispose();
+}
+
+section('LightManager: смена владельцев и общая очередь point + spot');
+{
+	const scene = new THREE.Scene();
+	const lm = new TF.LightManager({ scene, maxPointLights: 2, maxSpotLights: 1, fadeReserve: 0,
+		pointShadowSlots: 1, spotShadowSlots: 1, shadowRate: 0.1, shadowBudget: 1 });
+	const a = lm.add({ intensity: 2 }, { shadow: true });
+	const b = lm.add({ intensity: 1 }, { shadow: true });
+	const spot = lm.add({ type: 'spot', intensity: 1 }, { shadow: true });
+	const [pointSlot, spotSlot] = shadowFrame(lm);
+	const pointMap = pointSlot.shadow.map;
+	b.light.shadow.intensity = 0.6;
+	lm.setPriority(b, 5);
+	spot.light.target.position.x++;
+	ok(shadowFrame(lm)[0] === pointSlot && b.slot === 0 && a.slot === 1 &&
+		pointSlot.shadow.intensity === 0.6, 'запрос из обычного слота получает теневой');
+	ok(spotSlot.shadow.intensity === 0, 'ожидающий прожектор не показывает старую проекцию');
+	for (let i = 0; i < 10; i++) {
+		lm.setPriority(b, i % 2 ? 5 : 0);
+		spot.light.target.position.x++;
+		const grants = shadowFrame(lm);
+		const granted = i % 2 ? pointSlot : spotSlot;
+		const waiting = i % 2 ? spotSlot : pointSlot;
+		ok(grants.length === 1 && grants[0] === granted && lm.stats.shadowWaitFrames === 1 &&
+			waiting.shadow.intensity === 0 && granted.shadow.intensity > 0,
+			'непрерывные смены владельца/цели не отнимают очередь; кадр ' + i);
+	}
+	ok(pointSlot.shadow.map === pointMap, 'перестановка владельцев не перевыделяет карту');
+	shadowFrame(lm);
+	spot.light.angle *= 0.7;
+	ok(shadowFrame(lm)[0] === spotSlot, 'смена конуса прожектора');
+	lm.setEnabled(b, false);
+	ok(shadowFrame(lm)[0] === pointSlot && a.slot === 0, 'угасающий владелец сразу уступает теневой слот');
+	lm.dispose();
+}
+
+section('LightManager: размер карты активного слота после смены профиля');
+{
+	const lm = new TF.LightManager({ scene: new THREE.Scene(), maxPointLights: 1, maxSpotLights: 1 });
+	const point = lm.add(new TF.PointLight(), { shadow: true });
+	const spot = lm.add(new TF.SpotLight(), { shadow: true });
+	point.light.shadow.mapSize.set(128, 128);
+	spot.light.shadow.mapSize.set(64, 64);
+	const [p, s] = shadowFrame(lm);
+	ok(p.shadow.mapSize.x === 128 && s.shadow.mapSize.x === 64, 'без профиля наследуется размер от источника');
+	for (const name of ['low', 'ultra']) {
+		const preset = TF.applyShadowQuality(name, { lights: lm });
+		shadowFrame(lm);
+		shadowFrame(lm);
+		ok(p.shadow.mapSize.x === preset.pointMapSize && s.shadow.mapSize.x === preset.spotMapSize,
+			'активные слоты сохраняют размер профиля ' + name);
+		ok(point.light.shadow.mapSize.x === 128 && spot.light.shadow.mapSize.x === 64,
+			'размеры исходных источников не изменены');
+	}
+	lm.dispose();
 }
 
 // ------------------------------------------------------------- 5. Пресеты

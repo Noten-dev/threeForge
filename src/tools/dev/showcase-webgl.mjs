@@ -109,7 +109,24 @@ try {
 	assert.equal(combinations, 0);
 	await page.locator('[data-action="audio"]').click();
 	await page.waitForFunction(() => window.__showcase.context.audio.ctx?.state === 'running');
-	const recovered = await page.evaluate(() => {
+	// Copy before the browser presents the frame; a synchronous default-buffer
+	// readback stalls the driver and produces a WebGL performance warning.
+	await page.evaluate(() => {
+		const { THREE } = window.__showcase.context;
+		window.readCenter = async renderer => {
+			const gl = renderer.getContext();
+			const target = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+			try {
+				renderer.initRenderTarget(target);
+				renderer.copyFramebufferToTexture(target.texture,
+					new THREE.Vector2(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1));
+				return await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1, new Uint8Array(4));
+			} finally {
+				target.dispose();
+			}
+		};
+	});
+	const recovered = await page.evaluate(async () => {
 		const { THREE, TF } = window.__showcase.context;
 		const renderer = new THREE.WebGLRenderer();
 		renderer.setSize(32, 32);
@@ -124,7 +141,7 @@ try {
 		post.trackObject(mesh);
 		const projection = camera.projectionMatrix.clone(), inverse = camera.projectionMatrixInverse.clone();
 		const mask = camera.layers.mask, render = renderer.render;
-		const gl = renderer.getContext(), pixel = new Uint8Array(4);
+		const gl = renderer.getContext();
 		const passed = [];
 		try {
 			for (const pass of ['normalRT', 'rtVelocity', 'scenePassHook']) {
@@ -147,7 +164,7 @@ try {
 					throw new Error(`State not restored after ${pass}: ${caught}`);
 				}
 				post.render();
-				gl.readPixels(16, 16, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+				const pixel = await window.readCenter(renderer);
 				if (pixel[0] <= pixel[1] || gl.getError()) throw new Error(`Bad frame after ${pass}: ${pixel}`);
 				passed.push(pass);
 			}
@@ -194,6 +211,66 @@ try {
 	await page.evaluate(() => window.__dbg.engine.frame(1 / 60));
 	await page.screenshot({ path: `${out}/mobile-api.png`, timeout: screenshotTimeout });
 	assert.ok(await page.locator('#api-explorer').evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+	// Lose a populated context between *cached* distant water passes, not on
+	// teleport. Only a fresh draw can provide the first post-restore reflection.
+	const beforeLoss = await page.evaluate(() => {
+		const app = window.__showcase;
+		const { renderer, engine, post, world, ctl, weather } = app.context;
+		app.lab.actions['terrain-raise']();
+		app.show('WeatherManager', true);
+		const pool = app.lab.water.position;
+		ctl.yaw = Math.atan2(ctl.feet.x - pool.x, ctl.feet.z - pool.z);
+		ctl.pitch = -0.05;
+		weather.setMode('rain', true);
+		post.setTAA({ enabled: true });
+		engine.frame(1 / 60);
+		engine.frame(1 / 60);
+		const ext = renderer.getContext().getExtension('WEBGL_lose_context');
+		if (!ext) throw new Error('WEBGL_lose_context unavailable');
+		window.restoreGraphics = () => ext.restoreContext();
+		const state = {
+			feet: ctl.feet.toArray(), height: world.groundHeight(88, -98),
+			history: post.taaResolveMat.uniforms.uHistoryValid.value,
+			reflection: renderer.properties.has(app.lab.water.planarReflection.renderTarget),
+		};
+		ext.loseContext();
+		return state;
+	});
+	assert.equal(beforeLoss.history, 1);
+	assert.ok(beforeLoss.reflection);
+	const recovery = page.getByRole('dialog', { name: 'Восстановление WebGL' });
+	await recovery.waitFor();
+	assert.equal(await page.evaluate(() => window.__ready), false);
+	await page.keyboard.press('Digit2');
+	await page.evaluate(() => { window.restoreGraphics(); delete window.restoreGraphics; });
+	await page.waitForFunction(() => window.__ready, null, { timeout: 120000 });
+	assert.equal(await recovery.count(), 0);
+	const resumed = await page.evaluate(async () => {
+		const { context, lab } = window.__showcase;
+		const { engine, renderer, scene, ctl, world, weather, post } = context;
+		const gl = renderer.getContext();
+		const valid = texture => gl.isTexture(renderer.properties.get(texture).__webglTexture);
+		const lights = [];
+		scene.traverse(o => { if (o.isLight && o.castShadow) lights.push(o); });
+		const first = {
+			feet: ctl.feet.toArray(), height: world.groundHeight(88, -98),
+			collision: Math.abs(world.heightfield.height(88, -98) - world.groundHeight(88, -98)) < 1e-6,
+			zone: window.__currentZone, mode: weather.mode, running: engine.running,
+			shadows: lights.length >= 4 && lights.every(l => l.shadow.map && valid(l.shadow.map.depthTexture)),
+			reflection: valid(lab.water.planarReflection.texture),
+			depth: valid(post.refractionDepthRT.depthTexture), history: post.taaResolveMat.uniforms.uHistoryValid.value,
+		};
+		engine.frame(1 / 60);
+		const pixel = await window.readCenter(renderer);
+		delete window.readCenter;
+		return { ...first, nextHistory: post.taaResolveMat.uniforms.uHistoryValid.value,
+			image: pixel[0] + pixel[1] + pixel[2] > 0, error: gl.getError() };
+	});
+	assert.deepEqual(resumed, {
+		feet: beforeLoss.feet, height: beforeLoss.height, collision: true,
+		zone: 'weather', mode: 'rain', running: false, shadows: true, reflection: true,
+		depth: true, history: 0, nextHistory: 1, image: true, error: 0,
+	});
 	const lifecycle = await page.evaluate(async () => {
 		const { engine, renderer, camera, scene } = window.__showcase.context;
 		const registrations = engine.systems.length;
@@ -292,8 +369,30 @@ export function build(ctx) {
 		released: true, detached: true, noSystem: true, noRefraction: true, noListener: true,
 		ready: false, zones: 5, errors: [{ zone: 'lab', message: fault }]
 	});
+	// No restored frame must mean no automatic resume. Reuse the broken-zone
+	// page so a recovery error cannot mask diagnostics from the normal scene.
+	const failure = 'injected restored frame failure';
+	const retry = rollbackPage.getByRole('dialog', { name: 'Восстановление WebGL' });
+	await rollbackPage.evaluate(() => {
+		const { engine, renderer } = window.__showcase.context;
+		engine.start();
+		const ext = renderer.getContext().getExtension('WEBGL_lose_context');
+		window.restoreGraphics = () => ext.restoreContext();
+		ext.loseContext();
+	});
+	await retry.waitFor();
+	const expected = rollbackPage.waitForEvent('console', message => message.type() === 'error' && message.text().includes(failure));
+	await rollbackPage.evaluate(failure => {
+		window.__showcase.context.post.scenePassHook = () => { throw new Error(failure); };
+		window.restoreGraphics();
+	}, failure);
+	const diagnostic = await expected;
+	assert.match(await retry.textContent(), /Не удалось восстановить изображение/);
+	assert.equal(await retry.getByRole('button', { name: /Перезапустить/ }).isVisible(), true);
+	assert.equal(await rollbackPage.evaluate(() => window.__dbg.engine.running), false);
 	await rollbackPage.evaluate(() => window.__dispose());
-	assert.deepEqual(rollbackErrors, []);
+	assert.equal(await retry.count(), 0);
+	assert.deepEqual(rollbackErrors, [diagnostic.text()]);
 	await rollbackPage.close();
 	console.log('Showcase WebGL OK:', result, `screenshots: ${out}`);
 } catch (error) {

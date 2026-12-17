@@ -36,6 +36,7 @@
     "test:last-signal:webgl": "node src/tools/dev/last-signal-webgl.mjs",
     "docs:build": "node src/tools/dev/build-api-catalog.mjs",
     "docs:check": "node src/tools/dev/build-api-catalog.mjs --check",
+    "test:showcase:startup": "node src/tools/dev/showcase-startup-webgl.mjs",
     "test:showcase:webgl": "node src/tools/dev/showcase-webgl.mjs"
   },
   "dependencies": {
@@ -43,6 +44,7 @@
   },
   "devDependencies": {
     "acorn": "^8.11.0",
+    "meshoptimizer": "1.1.1",
     "playwright": "^1.64.1",
     "playwright-core": "^1.40.0"
   }

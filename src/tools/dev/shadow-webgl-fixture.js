@@ -119,6 +119,83 @@ export function runShadowRegressions(renderer) {
 		return { type, ambient, dusk, dawn, frames };
 	});
 
+	// Red point + blue spot share a single grant. With the light at y=3 and
+	// caster at y=1 the projected center is 1.5 * caster.x - 0.5 * light.x.
+	const budget = [];
+	{
+		const scene = new T.Scene();
+		const camera = new T.OrthographicCamera(-5, 5, 3.75, -3.75, 0.1, 20);
+		camera.position.y = 10;
+		camera.up.set(0, 0, -1);
+		camera.lookAt(0, 0, 0);
+		const floor = plane(new T.PlaneGeometry(12, 12), new T.MeshStandardMaterial({ color: 0xaaaaaa }), 0, 0, 0);
+		floor.receiveShadow = true;
+		const caster = plane(new T.PlaneGeometry(0.8, 0.8), new T.MeshBasicMaterial({
+			side: T.DoubleSide, colorWrite: false, depthWrite: false
+		}), -0.8, 1, 0);
+		caster.castShadow = true;
+		scene.add(floor, caster, new T.AmbientLight(0xffffff, 0.12));
+		const manager = new LightManager({ scene, camera, maxPointLights: 2, maxSpotLights: 1,
+			pointShadowSlots: 1, spotShadowSlots: 1, shadowBudget: 1, shadowRate: 0.1,
+			fadeTime: 0.001, fadeReserve: 0, pointShadowMapSize: 128, spotShadowMapSize: 128 });
+		const point = new T.PointLight(0xff0000, 40, 10);
+		const other = new T.PointLight(0xff0000, 40, 10);
+		const spot = new T.SpotLight(0x0000ff, 40, 10, Math.PI / 3);
+		point.position.set(0, 3, 0);
+		other.position.set(2.4, 3, 0);
+		spot.position.set(0, 3, 0);
+		manager.add(point, { shadow: true });
+		manager.add(other, { shadow: true, enabled: false });
+		manager.add(spot, { shadow: true });
+		const [pointSlot, spotSlot] = scene.children.filter(light => light.isLight && light.castShadow);
+		const draws = new Set();
+		caster.onBeforeShadow = (renderer, object, view, shadowCamera) => draws.add(shadowCamera);
+		function step(label, expected) {
+			draws.clear();
+			manager.update(1 / 60);
+			render(scene, camera, label);
+			const { shadowUpdates, shadowInitializations, shadowWaitFrames, shadowPending } = manager.stats;
+			const frame = { label, shadowUpdates, shadowInitializations, shadowWaitFrames, shadowPending,
+				point: draws.has(pointSlot.shadow.camera), spot: draws.has(spotSlot.shadow.camera),
+				left: sample(camera, -1.2, 0), center: sample(camera, 0, 0), right: sample(camera, 1.2, 0),
+				farRight: sample(camera, 3.6, 0) };
+			budget.push(frame);
+			check(draws.size === shadowUpdates && shadowUpdates - shadowInitializations <= 1 &&
+				shadowWaitFrames <= 1 && frame.point === expected.includes('point') && frame.spot === expected.includes('spot'),
+			`${label}: actual shadow passes, budget and wait`, frame);
+			return frame;
+		}
+		const initial = step('cold maps', 'point+spot');
+		check(initial.left[0] + 45 < initial.right[0] && initial.left[2] + 45 < initial.right[2],
+			'both shadows start on the left', initial);
+		step('static', '');
+		caster.position.x = 0.8;
+		const moved = step('caster moved', 'point');
+		check(moved.right[0] + 45 < moved.left[0] && moved.left[2] > 100 && moved.right[2] > 100,
+			'stationary light follows caster; pending spot has no ghost', moved);
+		manager.setEnabled(point, false).setEnabled(other, true);
+		const pending = step('change point owner', 'spot');
+		check(pending.left[2] > pending.right[2] + 45 && pending.right[0] > 100 && pending.farRight[0] > 100,
+			'older spot wins and the new point never samples the previous owner', pending);
+		const swapped = step('new point projection', 'point');
+		check(swapped.center[0] + 45 < swapped.right[0] && swapped.right[2] + 45 < swapped.center[2],
+			'changed point now projects to the center, spot remains on the right', swapped);
+		images['shadow-budget-swap'] = renderer.domElement.toDataURL();
+		manager.setEnabled(point, true).setEnabled(other, false);
+		const returned = step('return within shadowRate', 'point');
+		check(returned.right[0] + 45 < returned.center[0], 'returning owner cannot reuse another projection', returned);
+		for (let i = 0; i < 6; i++) {
+			caster.position.x *= -1;
+			const frame = step(`moving caster ${i}`, i % 2 ? 'spot' : 'point');
+			const channel = i % 2 ? 2 : 0;
+			const dark = i % 2 ? frame.right : frame.left, bright = i % 2 ? frame.left : frame.right;
+			check(frame.shadowPending === 1 && dark[channel] + 45 < bright[channel] && dark[2 - channel] > 100 &&
+				bright[2 - channel] > 100, 'continuous motion: fresh granted map, no deferred ghost', frame);
+		}
+		manager.dispose();
+		for (const mesh of [floor, caster]) { mesh.geometry.dispose(); mesh.material.dispose(); }
+	}
+
 	const scene = new T.Scene();
 	const camera = new T.PerspectiveCamera(54, width / height, 0.5, 60);
 	const sun = new SunLight(0xffffff, 2);
@@ -274,5 +351,5 @@ export function runShadowRegressions(renderer) {
 	patched.dispose();
 	casterMaterial.dispose();
 	mask.dispose();
-	return { checks, failures, slots, cascades, isolation, settings: { width, height, splitLambda, fade, fogFade }, images };
+	return { checks, failures, slots, budget, cascades, isolation, settings: { width, height, splitLambda, fade, fogFade }, images };
 }

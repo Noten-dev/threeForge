@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveObjectURL } from 'node:buffer';
 import { runInNewContext } from 'node:vm';
-import { Vector3 } from 'three';
-import { createTerrainSystem } from '../../threeForge.js';
+import { BoxGeometry, Color, Matrix4, MeshStandardMaterial, Texture, Vector3 } from 'three';
+import { createTerrainSystem, InstancedBatcher } from '../../threeForge.js';
 
 // Run the actual Blob worker protocol, but deliver replies at controlled times.
 async function setup(t, { workers = 2, viewDistance = 1, lodRings = [
@@ -229,4 +229,155 @@ test('teleport discards a pending fallback and a late error from a retry', async
 	reply(pool, 20, 4);
 	assert.equal(streamer.chunks.size, 1);
 	assert.ok(streamer.getChunkAt(160, 0));
+});
+
+function detailWorld(t, { types, ...options } = {}, x = 0) {
+	const focus = new Vector3(x, 0, 0);
+	const world = createTerrainSystem({
+		material: false, water: false, yOffset: 3,
+		streamer: { focus, workers: 0, chunkSize: 8, viewDistance: 1, budgetMs: Infinity,
+			lodRings: [{ maxDist: 0, segments: 4 }, { maxDist: 1, segments: 2 }] },
+		details: {
+			budgetMs: Infinity,
+			types: { tree: { budget: 7 }, grass: { maxRing: 0 }, flower: { enabled: false },
+				bush: { enabled: false }, rock: { enabled: false }, ...types },
+			scatter: (cx, cz, size) => ['tree', 'grass'].map(type => ({
+				type, position: { x: (cx + 0.5) * size, y: 1, z: (cz + 0.5) * size }, scale: 1, rotationY: 0.7
+			})),
+			...options
+		}
+	});
+	t.after(() => world.dispose());
+	return world;
+}
+
+function detailMeshes(world, type) {
+	const { geometry } = world.details.batchers[type];
+	return world.group.children.filter(mesh => mesh.isInstancedMesh && mesh.geometry === geometry && mesh.count > 0);
+}
+
+function detailInstances(world, type) {
+	const matrix = new Matrix4(), color = new Color(), result = [];
+	for (const mesh of detailMeshes(world, type)) {
+		assert.ok(mesh.visible, 'a page with live instances must render');
+		for (let i = 0; i < mesh.count; i++) {
+			mesh.getMatrixAt(i, matrix);
+			mesh.getColorAt(i, color);
+			result.push([...matrix.elements, ...color.toArray()]);
+		}
+	}
+	return result.sort((a, b) => a[12] - b[12] || a[14] - b[14]);
+}
+
+test('spatial pages preserve vegetation across a chunk boundary and teleport return', t => {
+	const start = -0.25;
+	const baseline = detailWorld(t, {}, start);
+	const spatial = detailWorld(t, { pageGrouping: 'spatial' }, start);
+	function move(x) {
+		for (const world of [baseline, spatial]) {
+			world.focus.x = x;
+			world.update(0);
+		}
+		const trees = detailInstances(spatial, 'tree'), grass = detailInstances(spatial, 'grass');
+		assert.deepEqual(trees, detailInstances(baseline, 'tree'));
+		assert.deepEqual(grass, detailInstances(baseline, 'grass'));
+		assert.equal(trees.length, 7, 'tree budget is shared by all pages');
+		assert.deepEqual(grass.map(item => item[12]), [(Math.floor(x / 8) + 0.5) * 8]);
+		return trees;
+	}
+	const first = move(start);
+	assert.equal(detailMeshes(baseline, 'tree').length, 1);
+	const pages = detailMeshes(spatial, 'tree');
+	assert.ok(pages.length > 1, 'nearby and distant instances can be culled separately');
+	const matrix = new Matrix4();
+	for (const page of pages) {
+		const groups = new Set();
+		for (let i = 0; i < page.count; i++) {
+			page.getMatrixAt(i, matrix);
+			groups.add(`${Math.floor(matrix.elements[12] / 16)},${Math.floor(matrix.elements[14] / 16)}`);
+		}
+		assert.equal(groups.size, 1, 'a page does not cross a spatial cell boundary, including negative chunks');
+	}
+	move(0.25);
+	assert.ok(move(320).every(item => item[12] > 300), 'no live instance from the old region');
+	assert.deepEqual(move(start), first);
+});
+
+test('removal rebuild shrinks global bounds without losing offset or wind-displaced geometry', t => {
+	const geometry = new BoxGeometry(2, 2, 2).translate(6, 3, -4);
+	geometry.computeBoundingSphere();
+	t.after(() => geometry.dispose());
+	const options = { geometries: { tree: geometry }, types: { tree: { maxRing: 8 } },
+		sway: { tree: { strength: -5, maskHeight: 1 } } };
+	const baseline = detailWorld(t, options);
+	const rebuilt = detailWorld(t, { ...options, rebuildPageBounds: true });
+	for (const world of [baseline, rebuilt]) {
+		world.details.populateChunk(5, 0).populateChunk(0, 0).update(0);
+		const [page, ...rest] = detailMeshes(world, 'tree');
+		assert.equal(rest.length, 0, 'bounds rebuild alone retains global grouping');
+		const before = page.boundingSphere.radius;
+		world.details.removeChunk(5, 0).update(0);
+		assert.equal(page.count, 1);
+		if (world === baseline) assert.equal(page.boundingSphere.radius, before);
+		else {
+			assert.ok(page.boundingSphere.radius < before / 2, 'the departed extremum no longer inflates the page');
+			const matrix = new Matrix4(), point = new Vector3();
+			page.getMatrixAt(0, matrix);
+			const vertices = geometry.getAttribute('position');
+			for (let i = 0; i < vertices.count; i++) {
+				for (const sign of [-1, 1]) {
+					point.fromBufferAttribute(vertices, i);
+					point.x += sign * 5;
+					point.z += sign * 2.75;
+					assert.ok(page.boundingSphere.containsPoint(point.applyMatrix4(matrix)));
+				}
+			}
+		}
+	}
+});
+
+for (const [label, parameters] of [
+	['transparent', { transparent: true }],
+	['no depth write', { depthWrite: false }],
+	['no depth test', { depthTest: false }],
+	['displaced', { displacementScale: 12, displacementBias: -2 }]
+]) {
+	test(`${label} detail materials retain global grow-only bounds`, t => {
+		const material = new MeshStandardMaterial(parameters);
+		t.after(() => material.dispose());
+		if (label === 'displaced') {
+			material.displacementMap = new Texture();
+			t.after(() => material.displacementMap.dispose());
+		}
+		const world = detailWorld(t, { materials: { tree: material }, pageGrouping: 'spatial', rebuildPageBounds: true });
+		world.details.populateChunk(0, 0).populateChunk(-4, 0).update(0);
+		const [page, ...rest] = detailMeshes(world, 'tree');
+		assert.equal(rest.length, 0);
+		const before = page.boundingSphere.clone();
+		world.details.removeChunk(0, 0).update(0);
+		assert.ok(page.boundingSphere.equals(before));
+	});
+}
+
+test('a page retains pending instance uploads if culled between updates', t => {
+	const geometry = new BoxGeometry(), material = new MeshStandardMaterial();
+	const batcher = new InstancedBatcher({ geometry, material, pageSize: 3, useColor: true });
+	t.after(() => { batcher.dispose(); geometry.dispose(); material.dispose(); });
+	const matrix = new Matrix4();
+	const handles = [batcher.add(matrix), batcher.add(matrix), batcher.add(matrix)];
+	batcher.flush();
+	const { mesh } = batcher.pages[0];
+	const attributes = [mesh.instanceMatrix, mesh.instanceColor];
+	const uploaded = attributes.map(attr => { attr.clearUpdateRanges(); return attr.array.slice(); });
+	batcher.setMatrix(handles[0], matrix.makeTranslation(3, 0, 0)).setColor(handles[0], 0xff0000).flush();
+	batcher.setMatrix(handles[2], matrix.makeTranslation(7, 0, 0)).setColor(handles[2], 0x00ff00).flush();
+	// Apply the same partial transfers as WebGLAttributes on the next visible draw.
+	for (let i = 0; i < attributes.length; i++) {
+		const { array, updateRanges } = attributes[i];
+		if (updateRanges.length === 0) uploaded[i].set(array);
+		else for (const { start, count } of updateRanges) {
+			uploaded[i].set(array.subarray(start, start + count), start);
+		}
+		assert.deepEqual(uploaded[i], array);
+	}
 });

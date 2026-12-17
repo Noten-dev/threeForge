@@ -443,14 +443,20 @@ const rig = createLightRig({
 ```js
 const lights = new LightManager({
   scene, camera, maxPointLights: 8, pointShadowSlots: 2,
-  shadowBudget: 1,   // не более 1 рендера теневой карты на кадр (round-robin)
-  shadowRate: 10     // статичным источникам хватает 10 Гц
+  shadowBudget: 1,   // не более одной повторной отрисовки карты за кадр
+  shadowRate: 10     // фоновое обновление, Гц
 });
 lights.add(torch, { shadow: true });                  // унаследует 10 Гц
-lights.add(playerLamp, { shadow: true, shadowRate: 0 }); // каждый кадр
+lights.add(playerLamp, { shadow: true, shadowRate: 0 }); // запрос каждый кадр
 ```
 
-Первый рендер карты источника — всегда вне бюджета (иначе чёрные тени).
+Пустые карты инициализируются вне бюджета: three требует валидные текстуры
+даже у неактивных слотов. Изменения света или геометрии могут потребовать
+обновления раньше таймера. До выдачи бюджета неверная карта скрыта, поэтому
+для двух непрерывно движущихся ламп, которым нужны тени **в каждом кадре**,
+задайте два теневых слота и `shadowBudget: 2`. Следите за `lights.getStats()`:
+`shadowPending` — остаток очереди, `shadowWaitFrames` — наибольшая задержка
+запроса в текущем кадре, `shadowInitializations` — первичные карты.
 Ночью `SunCycle` плавно уводит `sun.shadow.intensity` в 0 — застывшая карта
 заката больше не рисуется на ночной сцене.
 

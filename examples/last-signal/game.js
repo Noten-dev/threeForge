@@ -5,6 +5,7 @@ import { buildWorld } from './world.js';
 import { buildEquipment, buildRadio } from './equipment.js';
 import { SITES, MAIN_TRAIL, EAST_TRAIL } from './route.js';
 import { advance, createRun, objective, prompts, report } from './state.js';
+import { webglSession } from '../webgl-recovery.js';
 
 const solidGroup = 1, playerGroup = 2, probeGroup = 4, sensorGroup = 8;
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -76,7 +77,6 @@ async function mount() {
 		const { world, ground, targets } = scenery;
 		weather.waterLevel = world.waterLevel;
 		weather.setGround(ground);
-		const ibl = own(TF.createEnvironmentLighting({ engine, sky: sky.sky, intensity: .31, size: 32, updateInterval: 3 }));
 		const equipment = own(await buildEquipment({ scene, engine, camera, physics, ground, solidGroup, playerGroup, probeGroup, fog }));
 		const radio = own(buildRadio(engine, camera));
 		const sparks = particles.createSystem({ capacity: 96, additive: true });
@@ -314,6 +314,7 @@ async function mount() {
 			if (!controller.enabled || engine.stats.simSteps > 0) input.endFrame();
 		} }, 65);
 		on(window, 'keydown', event => {
+			if (!input.enabled) return;
 			if (event.repeat && !event.code.startsWith('Arrow')) return;
 			if (event.code === 'Escape') {
 				if (screen === 'map') map(); else if (screen === 'choice') setScreen('playing'); else if (screen === 'pause') resume(); else pause();
@@ -326,16 +327,21 @@ async function mount() {
 		on(document, 'visibilitychange', () => { if (document.hidden) pause(); });
 		on(window, 'resize', resize);
 		on(window, 'pagehide', event => { if (!event.persisted) dispose(); });
-		on(canvas, 'webglcontextlost', event => {
-			event.preventDefault(); engine.stop(); pause();
-			const fatal = document.querySelector('#fatal');
-			fatal.hidden = false;
-			fatal.textContent = 'Графический контекст потерян. Обновите страницу для новой смены.';
-		});
 		spawn(); advanceScene('start'); setQuality(quality);
-		cleanups.push(() => engine.stop());
 		if (test) window.__lastSignal = {
 			dispose,
+			graphics() {
+				const gl = renderer.getContext();
+				const valid = texture => gl.isTexture(renderer.properties.get(texture).__webglTexture ?? null);
+				return {
+					running: engine.running,
+					environment: scene.environment.uuid,
+					ibl: valid(scene.environment),
+					sun: valid(rig.sun.shadow.map.depthTexture),
+					reflection: valid(world.water.planarReflection.texture),
+					error: gl.getError(),
+				};
+			},
 			frame(dt, count, draw = true) {
 				engine.renderOverride = draw ? null : () => {};
 				try { for (let i = 0; i < count; i++) engine.frame(dt); }
@@ -346,8 +352,10 @@ async function mount() {
 				feet: controller.feet.toArray(), nearby: [...nearby], target: currentTarget(), detourReached, chunks: world.streamer.chunks.size,
 				quality, reflections: world.water?.planarReflection?.enabled, audio: audio.ctx?.state }),
 		};
-		if (test) engine.frame(1 / 60); else engine.start();
-		window.__ready = true;
+		own(webglSession({
+			engine, input, viewScene: radio.scene, onLost: pause,
+			createLighting: () => TF.createEnvironmentLighting({ engine, sky: sky.sky, intensity: .31, size: 32, updateInterval: 3 }),
+		})).start({ manual: test });
 	} catch (error) {
 		dispose();
 		throw error;

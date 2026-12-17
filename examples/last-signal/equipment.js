@@ -86,6 +86,7 @@ export function buildRadio(engine, camera) {
 	view.scene.add(new THREE.HemisphereLight(0xffe6c6, 0x8c9795, 2));
 	view.attach(engine);
 	return {
+		scene: view.scene,
 		update(dt, controller, visible) { view.visible = visible; if (visible) view.update(dt, controller); },
 		dispose() { view.detach(engine); view.clear(); radio.dispose(); },
 	};

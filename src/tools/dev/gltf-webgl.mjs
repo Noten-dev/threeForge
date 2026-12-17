@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync, statSync } from 'node:fs';
+import { cpus } from 'node:os';
+import { MeshoptEncoder } from 'meshoptimizer/encoder';
 import { chromium } from 'playwright-core';
 import { createDevServer } from './serve.mjs';
 
@@ -51,15 +54,10 @@ function fixture() {
 	return { json, bin };
 }
 
-function makeGLB(json, bin, png) {
+function makeGLB(json, parts) {
 	const align = size => Math.ceil(size / 4) * 4;
-	const bufferView = json.bufferViews.length;
-	const text = Buffer.from(JSON.stringify({ ...json,
-		buffers: [{ byteLength: bin.length + png.length }],
-		bufferViews: [...json.bufferViews, { buffer: 0, byteOffset: bin.length, byteLength: png.length }],
-		images: [{ bufferView, mimeType: 'image/png' }]
-	}));
-	const binLength = align(bin.length + png.length), jsonLength = align(text.length);
+	const text = Buffer.from(JSON.stringify(json));
+	const binLength = align(parts.reduce((size, part) => size + part.length, 0)), jsonLength = align(text.length);
 	const out = Buffer.alloc(28 + jsonLength + binLength);
 	out.write('glTF');
 	out.writeUInt32LE(2, 4);
@@ -70,9 +68,99 @@ function makeGLB(json, bin, png) {
 	text.copy(out, 20);
 	out.writeUInt32LE(binLength, 20 + jsonLength);
 	out.write('BIN\0', 24 + jsonLength);
-	bin.copy(out, 28 + jsonLength);
-	png.copy(out, 28 + jsonLength + bin.length);
+	let offset = 28 + jsonLength;
+	for (const part of parts) {
+		out.set(part, offset);
+		offset += part.length;
+	}
 	return out;
+}
+
+// northern-pine@1: три потока вершин без индексов. Не меняем ни порядок, ни точность.
+async function compressPine(glb) {
+	await MeshoptEncoder.ready;
+	const extension = 'EXT_meshopt_compression';
+	const jsonLength = glb.readUInt32LE(12);
+	const json = JSON.parse(glb.toString('utf8', 20, 20 + jsonLength));
+	const bin = glb.subarray(28 + jsonLength);
+	let offset = 0;
+	const parts = json.bufferViews.map(view => {
+		const { byteOffset, byteLength, byteStride } = view;
+		const count = byteLength / byteStride;
+		const packed = MeshoptEncoder.encodeGltfBuffer(bin.subarray(byteOffset, byteOffset + byteLength), count, byteStride, 'ATTRIBUTES');
+		view.extensions = { [extension]: { buffer: 0, byteOffset: offset, byteLength: packed.length, byteStride, count, mode: 'ATTRIBUTES' } };
+		view.buffer = 1; // Исходная раскладка без данных: декодер обязателен.
+		offset += packed.length;
+		return packed;
+	});
+	json.buffers.unshift({ byteLength: offset });
+	json.extensionsRequired = json.extensionsUsed = [extension];
+	return makeGLB(json, parts);
+}
+
+// Вызывается в новом документе для каждого замера. Оба варианта начинают без GLTFLoader.
+async function measurePine({ url, compressed }) {
+	const THREE = await import('three');
+	const { createGLTFCache } = await import('/src/threeForge.js');
+	let decoderMs = 0;
+	const cache = compressed ? createGLTFCache({
+		async configureLoader(loader) {
+			const start = performance.now();
+			const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js');
+			await MeshoptDecoder.ready;
+			loader.setMeshoptDecoder(MeshoptDecoder);
+			decoderMs = performance.now() - start;
+		}
+	}) : createGLTFCache();
+	const renderer = new THREE.WebGLRenderer();
+	const target = new THREE.WebGLRenderTarget(128, 128);
+	renderer.setRenderTarget(target);
+	const pixels = new Uint8Array(128 * 128 * 4);
+	const scene = new THREE.Scene();
+	scene.add(new THREE.AmbientLight(0xffffff, Math.PI));
+	const camera = new THREE.OrthographicCamera(-6.5, 6.5, 6.5, -6.5, 0.1, 50);
+	camera.position.set(0, 5.8, 20);
+	const cycles = [];
+	for (let i = 0; i < 2; i++) {
+		const start = performance.now();
+		const asset = await cache.load(url);
+		const tree = asset.instantiate();
+		scene.add(tree.scene);
+		renderer.render(scene, camera);
+		await renderer.readRenderTargetPixelsAsync(target, 0, 0, 128, 128, pixels);
+		const ms = performance.now() - start;
+		if (!pixels.some((v, k) => k % 4 === 1 && v > 0) || renderer.getContext().getError()) throw new Error(`Empty or invalid frame: ${url}`);
+
+		const { geometry, material } = tree.scene.getObjectByProperty('isMesh', true);
+		const arrays = ['position', 'color', 'normal'].map(name => geometry.getAttribute(name).array);
+		const hashes = await Promise.all([...arrays, pixels].map(async data =>
+			Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)))));
+		cycles.push({ ms, hashes, triangles: renderer.info.render.triangles });
+
+		let geometries = 0, materials = 0;
+		geometry.addEventListener('dispose', () => geometries++);
+		material.addEventListener('dispose', () => materials++);
+		asset.dispose();
+		const retained = await cache.load(url);
+		const copy = retained.instantiate();
+		retained.dispose();
+		tree.dispose();
+		const mesh = copy.scene.getObjectByProperty('isMesh', true);
+		if (mesh.geometry !== geometry || mesh.material !== material || geometries || materials) {
+			throw new Error(`Resources not shared until last release: ${url}`);
+		}
+		copy.dispose(); copy.dispose();
+		if (geometries !== 1 || materials !== 1 || renderer.info.memory.geometries || tree.scene.parent) {
+			throw new Error(`Incomplete or duplicate cleanup: ${url}`);
+		}
+	}
+	target.dispose(); renderer.dispose();
+	return { decoderMs, cycles };
+}
+
+function timings(samples) {
+	const ms = samples.map(t => Number(t.toFixed(2)));
+	return { median: ms.toSorted((a, b) => a - b)[Math.floor(ms.length / 2)], samples: ms };
 }
 
 const server = createDevServer();
@@ -84,6 +172,12 @@ try {
 	const errors = [];
 	page.on('pageerror', e => errors.push(e.message));
 	page.on('console', message => { if (message.type() === 'warning' || message.type() === 'error') errors.push(message.text()); });
+	let decoderRequests = 0;
+	page.on('request', request => { if (request.url().includes('meshopt_decoder')) decoderRequests++; });
+	const pine = readFileSync(new URL('../../../catalog/models/northern-pine@1/pine.glb', import.meta.url));
+	const packed = await compressPine(pine);
+	assert.ok(packed.length < pine.length, `Meshopt GLB ${packed.length} >= original ${pine.length}`);
+	const plainURL = '/gltf-fixture/pine.glb', packedURL = '/gltf-fixture/pine-meshopt.glb';
 	const { json, bin } = fixture();
 	const requests = new Map();
 	let recover = false;
@@ -91,6 +185,9 @@ try {
 	await page.route('**/gltf-fixture/**', route => {
 		const { pathname, search } = new URL(route.request().url());
 		requests.set(pathname + search, (requests.get(pathname + search) ?? 0) + 1);
+		if (pathname === plainURL || pathname === packedURL) {
+			return route.fulfill({ body: pathname === plainURL ? pine : packed, contentType: 'model/gltf-binary' });
+		}
 		if (pathname.endsWith('/model.gltf')) return route.fulfill({ json: {
 			...json, buffers: [{ uri: 'mesh.bin', byteLength: bin.length }], images: [{ uri: 'albedo.png' }]
 		} });
@@ -115,7 +212,11 @@ try {
 		return canvas.toDataURL();
 	});
 	png = Buffer.from(pngURL.split(',')[1], 'base64');
-	glb = makeGLB(json, bin, png);
+	glb = makeGLB({ ...json,
+		buffers: [{ byteLength: bin.length + png.length }],
+		bufferViews: [...json.bufferViews, { buffer: 0, byteOffset: bin.length, byteLength: png.length }],
+		images: [{ bufferView: json.bufferViews.length, mimeType: 'image/png' }]
+	}, [bin, png]);
 	const result = await page.evaluate(async () => {
 		const THREE = await import('three');
 		const { createAnimationBudget, createGLTFCache, installSunShadowPatch, SunLight } = await import('/src/threeForge.js');
@@ -339,6 +440,43 @@ try {
 		'/gltf-fixture/model.gltf': 2, '/gltf-fixture/mesh.bin': 2, '/gltf-fixture/albedo.png': 2, '/gltf-fixture/retry.glb': 2
 	});
 	console.log('glTF WebGL OK: import/retry, clip transitions, budgeted skin/morph in color and cascade shadows, disposal');
+
+	await assert.rejects(page.evaluate(async url => {
+		const { createGLTFCache } = await import('/src/threeForge.js');
+		await createGLTFCache().load(url);
+	}, packedURL), /setMeshoptDecoder/);
+	assert.equal(decoderRequests, 0, 'Unconfigured caches must not fetch Meshopt');
+	const plain = [], meshopt = [];
+	let reference;
+	for (let i = 0; i < 5; i++) {
+		for (const compressed of [i % 2 === 1, i % 2 === 0]) {
+			const url = compressed ? packedURL : plainURL;
+			const previous = decoderRequests;
+			requests.clear();
+			await page.reload();
+			const sample = await page.evaluate(measurePine, { url, compressed });
+			assert.deepEqual(errors, []);
+			assert.equal(decoderRequests - previous, Number(compressed), `Decoder requests: ${url}`);
+			assert.deepEqual(Object.fromEntries(requests), { [url]: 2 }, 'One transfer per load/dispose cycle');
+			for (const cycle of sample.cycles) {
+				reference ??= cycle;
+				assert.deepEqual(cycle.hashes, reference.hashes, `Vertex or frame mismatch: ${url}`);
+				assert.equal(cycle.triangles, 138, `Missing pine triangles: ${url}`);
+			}
+			(compressed ? meshopt : plain).push(sample);
+		}
+	}
+	const decoderBytes = statSync(new URL(import.meta.resolve('three/addons/libs/meshopt_decoder.module.js'))).size;
+	const metrics = samples => ({
+		firstFrameMs: timings(samples.map(s => s.cycles[0].ms)), reloadMs: timings(samples.map(s => s.cycles[1].ms))
+	});
+	console.log(JSON.stringify({
+		model: 'northern-pine@1', triangles: reference.triangles, backend: 'SwiftShader', browser: browser.version(),
+		node: process.version, cpu: cpus()[0]?.model, platform: process.platform, arch: process.arch,
+		plain: { glbBytes: pine.length, ...metrics(plain) },
+		meshopt: { glbBytes: packed.length, decoderBytes, coldBytes: packed.length + decoderBytes,
+			decoderMs: timings(meshopt.map(s => s.decoderMs)), ...metrics(meshopt) }
+	}, null, 2));
 } finally {
 	await browser?.close();
 	await new Promise(resolve => server.close(resolve));
