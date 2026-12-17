@@ -148,6 +148,14 @@ function startup() {
 		for (const key of ['readyMs', 'navigationToReadyMs', 'firstGameplayToWMs', 'lastGameplayFrameToWMs', 'wToFirstMovementSubmitMs']) {
 			summary[key] = metric(group.map(run => run[key]));
 		}
+		if (config.continuous !== undefined) {
+			for (const run of group) {
+				assert.ok(Math.abs(run.wToFrameStartMs + run.firstMovement.firstCpuMs - run.wToFirstMovementSubmitMs) <= 0.011,
+					'Inconsistent W to frame timing');
+			}
+			summary.wToFrameStartMs = metric(group.map(run => run.wToFrameStartMs));
+			summary.handsBeforeW = metric(group.map(run => run.handsBeforeW), false);
+		}
 		for (const phase of ['firstGameplay', 'firstMovement']) {
 			const legs = group.map(run => run[phase]);
 			const stats = summary[phase] = summarize(legs);

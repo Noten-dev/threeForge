@@ -88,6 +88,20 @@ test('startup separates gameplay from movement, rejects incomplete and mismatche
 	assert.equal(warm.firstMovement.cpuFrameMs.max.median, 26);
 	assert.equal(warm.firstGameplay.cpuFrameMs.max.median, 32);
 	assert.match(runReports(t, reports.slice(1)).stderr, /equal counts/);
+	for (const report of reports) {
+		report.config.continuous = true;
+		report.startup.firstMovement.firstCpuMs = 2;
+		report.startup.wToFrameStartMs = report.startup.wToFirstMovementSubmitMs - 2;
+		report.startup.handsBeforeW = 1;
+	}
+	const continuous = runReports(t, reports);
+	assert.equal(continuous.status, 0, continuous.stderr);
+	assert.equal(JSON.parse(continuous.stdout).warm.wToFrameStartMs.median, 4);
+	reports[0].config.continuous = false;
+	assert.notEqual(runReports(t, reports).status, 0);
+	reports[0].config.continuous = true;
+	reports[0].startup.wToFrameStartMs++;
+	assert.match(runReports(t, reports).stderr, /Inconsistent W/);
 	reports[0].startup.handsDrawn = 0;
 	assert.match(runReports(t, reports).stderr, /Missing hands/);
 	reports[0].startup.handsDrawn = 60;

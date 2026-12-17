@@ -5,15 +5,17 @@ import { createDevServer } from './serve.mjs';
 
 const argv = process.argv.slice(2);
 const args = new Set(argv);
-const validArgs = ['--quick', '--gpu', '--study', '--vegetation', '--1080p', '--startup=cold', '--startup=warm'];
+const validArgs = ['--quick', '--gpu', '--study', '--vegetation', '--1080p', '--startup=cold', '--startup=warm', '--continuous'];
+const continuous = args.has('--continuous');
 const startupMode = argv.find(arg => arg.startsWith('--startup='))?.split('=')[1] ?? null;
 const vegetation = args.has('--vegetation');
 const orderArgs = argv.filter(arg => arg.startsWith('--vegetation-order='));
 if (args.size !== argv.length || argv.some(arg => !validArgs.includes(arg) && !/^--vegetation-order=[0-3]$/.test(arg)) ||
 	(vegetation && !args.has('--study')) || orderArgs.length > 1 || (orderArgs.length > 0 && !vegetation) ||
 	(vegetation && !args.has('--quick') && orderArgs.length !== 1) ||
+	(continuous && !startupMode) ||
 	(startupMode !== null && (args.has('--study') || args.has('--startup=cold') && args.has('--startup=warm')))) {
-	throw new Error('Usage: npm run perf:showcase -- [--quick] [--gpu] [--1080p] [--study [--vegetation --vegetation-order=0|1|2|3] | --startup=cold|--startup=warm] (vegetation order defaults to 0 with --quick)');
+	throw new Error('Usage: npm run perf:showcase -- [--quick] [--gpu] [--1080p] [--study [--vegetation --vegetation-order=0|1|2|3] | --startup=cold|--startup=warm [--continuous]] (vegetation order defaults to 0 with --quick)');
 }
 const vegetationOrder = orderArgs.length ? Number(orderArgs[0].at(-1)) : 0;
 const vegetationVariants = [
@@ -32,6 +34,7 @@ const config = {
 	vegetation,
 	...(vegetation && { transitionMinFrames: quick ? 6 : 12 }),
 	startup: startupMode,
+	...(startupMode && { continuous }),
 	startupFrames: quick ? 6 : 60,
 	warmupFrames: quick ? 1 : hardware ? 8 : 3,
 	samplesPerZone: quick ? 6 : hardware ? 60 : 24,
@@ -198,7 +201,7 @@ try {
 			let updates = 0, pendingMax = 0, waitMax = 0;
 			const frame = engine.frame;
 			function beginQuery() {
-				if (warmup > 0) return;
+				if (warmup > 0 || (options.inputTime && options.inputTime() === undefined)) return;
 				const query = gl.createQuery();
 				if (!query) throw new Error('Could not allocate a GPU timing query');
 				gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
@@ -211,11 +214,11 @@ try {
 						stop();
 						reject(new Error(`Frame capture timed out in ${window.__currentZone}`));
 					}, phaseTimeoutMs);
-					function stop() {
+					function stop(keepRunning = false) {
 						clearTimeout(deadline);
 						engine.frame = frame;
 						if (timer) engine.removeEventListener('update', beginQuery);
-						engine.stop();
+						if (!keepRunning) engine.stop();
 					}
 					if (timer) {
 						gl.getParameter(timer.GPU_DISJOINT_EXT); // Ignore disjoints before this sample.
@@ -223,6 +226,12 @@ try {
 					}
 					engine.frame = function (dt) {
 						try {
+							// Keep rendering while Playwright acquires pointer lock. Do not
+							// count these frames or issue timing queries before trusted W.
+							if (options.inputTime && !cpu.length) {
+								launchedAt = options.inputTime();
+								if (launchedAt === undefined) return frame.call(this, dt);
+							}
 							if (warmup === 0) options.beforeFrame?.(cpu.length);
 							const start = performance.now();
 							try { frame.call(this, options.fixedDt ?? dt); }
@@ -247,9 +256,9 @@ try {
 								cpu.push(now - start);
 								drawCalls.push(renderer.info.render.calls);
 								triangles.push(renderer.info.render.triangles);
-								options.afterFrame?.(now, cpu.length);
+								options.afterFrame?.(now, cpu.length, start);
 								if (cpu.length >= count && (!options.until || options.until())) {
-									stop();
+									stop(options.keepRunning);
 									resolve();
 								}
 							}
@@ -264,6 +273,8 @@ try {
 					try {
 						if (options.launch) {
 							if (!options.launch()) throw new Error('Showcase did not hand over gameplay');
+						} else if (options.inputTime) {
+							if (!engine.running) throw new Error('Expected continuous gameplay');
 						} else engine.start();
 					} catch (error) {
 						stop();
@@ -393,36 +404,47 @@ try {
 				window.__currentZone !== 'lab' || vm.visible) {
 				throw new Error('Showcase did not honor ordinary lab startup or gameplay hold');
 			}
-			let firstGameplayAt, lastGameplayAt, keyAt, firstMovementAt, handsDrawn = 0;
+			let firstGameplayAt, lastGameplayAt, keyAt, movementStart, firstMovementAt, handsDrawn = 0, handsBeforeW = 0;
 			const firstGameplay = await frames(app, config.startupFrames, true, { warmupFrames: 0, launch: beginGameplay,
+				keepRunning: config.continuous,
 				afterFrame: now => { firstGameplayAt ??= now; lastGameplayAt = now; } });
 			const before = ctl.feet.clone();
 			const hand = vm.items[0].object;
 			const onAfterRender = hand.onAfterRender;
 			hand.onAfterRender = function (...args) {
-				handsDrawn++;
+				if (keyAt === undefined) handsBeforeW++;
+				else handsDrawn++;
 				onAfterRender.apply(this, args);
 			};
 			function onKeyDown(event) {
-				if (event.isTrusted && event.code === 'KeyW') keyAt ??= performance.now();
+				if (!event.isTrusted || event.code !== 'KeyW' || keyAt !== undefined) return;
+				keyAt = performance.now();
+				before.copy(ctl.feet);
 			}
 			window.addEventListener('keydown', onKeyDown);
 			try {
-				await window.startBenchmarkMovement();
+				const capture = () => frames(app, config.startupFrames, true, { warmupFrames: 0,
+					inputTime: config.continuous ? () => keyAt : undefined,
+					afterFrame: (now, index, start) => {
+						if (index !== 1) return;
+						movementStart = start;
+						firstMovementAt = now;
+						if (handsDrawn === 0) throw new Error('Hands were not drawn on the first movement frame');
+					} });
+				// Arm before the click: awaiting the keyboard RPC can miss the first RAF.
+				let firstMovement;
+				if (config.continuous) [firstMovement] = await Promise.all([capture(), window.startBenchmarkMovement()]);
+				else await window.startBenchmarkMovement();
 				if (!input.pointerLocked || document.pointerLockElement !== renderer.domElement ||
 					!vm.visible || !input.keys.has('KeyW') || keyAt === undefined) {
 					throw new Error('Real pointer lock, hands visibility, or trusted W input was missing');
 				}
-				const firstMovement = await frames(app, config.startupFrames, true, { warmupFrames: 0,
-					afterFrame: (now, index) => {
-						if (index !== 1) return;
-						firstMovementAt = now;
-						if (handsDrawn === 0) throw new Error('Hands were not drawn on the first movement frame');
-					} });
+				if (!config.continuous) firstMovement = await capture();
 				const horizontalDistance = Math.hypot(before.x - ctl.feet.x, before.z - ctl.feet.z);
 				if (horizontalDistance < 0.01) throw new Error('W did not move the camera horizontally');
 				return { warmup, stages, terrain, readyMs, navigationToReadyMs: readyAt, firstGameplay, firstMovement,
 					firstGameplayToWMs: round(keyAt - firstGameplayAt), lastGameplayFrameToWMs: round(keyAt - lastGameplayAt),
+					wToFrameStartMs: round(movementStart - keyAt), handsBeforeW,
 					wToFirstMovementSubmitMs: round(firstMovementAt - keyAt),
 					handsDrawn, horizontalDistance };
 			} finally {
