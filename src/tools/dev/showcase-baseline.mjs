@@ -102,13 +102,29 @@ function summarize(legs) {
 
 function vegetation() {
 	const timings = ['cpuFrameMs', 'gpuRenderMs', 'frameIntervalMs'];
+	const baseline = runs.map(run => run.vegetation.find(entry => entry.variant === 'globalGrow'));
+	function compare(series, select) {
+		const legs = series.map(select);
+		const summary = summarize(legs);
+		if (series === baseline) return summary;
+		// Pair within each browser run before aggregating: the order changes between runs.
+		summary.pairedP95 = {};
+		for (const key of timings) {
+			const deltas = legs.map((leg, i) => leg[key].p95 - select(baseline[i])[key].p95);
+			summary.pairedP95[key] = {
+				medianDeltaMs: +median(deltas).toFixed(3),
+				slowerRuns: deltas.reduce((count, delta) => count + (delta > 0), 0)
+			};
+		}
+		return summary;
+	}
 	const variants = strategies.map(variant => {
-		const series = runs.map(run => run.vegetation.find(entry => entry.variant === variant));
-		return { variant, large: summarize(series.map(s => s.large)),
-			returned: summarize(series.map(s => s.returned)),
+		const series = variant === 'globalGrow' ? baseline : runs.map(run => run.vegetation.find(entry => entry.variant === variant));
+		return { variant, large: compare(series, s => s.large),
+			returned: compare(series, s => s.returned),
 			transitions: transitionLabels.map((label, i) => {
-				const legs = series.map(s => s.transitions[i]);
-				return { label, ...summarize(legs), settledMs: metric(legs.map(leg => leg.settledMs)) };
+				return { label, ...compare(series, s => s.transitions[i]),
+					settledMs: metric(series.map(s => s.transitions[i].settledMs)) };
 			}),
 			settledStreaming: pumpLabels.map((label, i) => {
 				const legs = series.map(s => s.settledStreaming[i]);

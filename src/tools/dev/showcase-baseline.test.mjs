@@ -38,9 +38,11 @@ function aggregate(t, orderNumbers) {
 	return runReports(t, orderNumbers.map(order => {
 		const vegetation = orders[order].map(variant => {
 			const triangles = { globalGrow: 1000, globalRebuild: 801, spatialGrow: 800, spatialRebuild: 750 }[variant];
+			const returnGpu = variant === 'spatialGrow' ? [4, 6, 3, 5][order] : [3, 7, 4, 5][order];
 			return { variant, chunks: 289, large: series(60, triangles), returned: series(60, triangles),
 				transitions: transitions.map(label => ({ label, settledMs: 210,
-					...series(18, triangles, label === 'teleport' && variant === 'spatialRebuild' ? 5 : 3) })),
+					...series(18, triangles, label === 'return' ? returnGpu :
+						label === 'teleport' && variant === 'spatialRebuild' ? 5 : 3) })),
 				checks: ['large', ...pumpPhases].map(label => ({ label, changedFraction: 0 })),
 				settledStreaming: pumpPhases.map(label => ({ label, elapsedMs: 90, pumpCpuMs: 2, workerMessageCpuMs: 10 })) };
 		});
@@ -56,6 +58,10 @@ test('exactly 20% can pass, but a transition-only regression fails the gate', t 
 	assert.equal(variants.globalRebuild.meetsTarget, false);
 	assert.equal(variants.spatialGrow.triangleReduction, 0.2);
 	assert.equal(variants.spatialGrow.meetsTarget, true);
+	// Equal group medians, but paired deltas +1, -1, -1, 0. Ties aren't slower.
+	assert.deepEqual(variants.spatialGrow.transitions[2].pairedP95.gpuRenderMs,
+		{ medianDeltaMs: -0.5, slowerRuns: 1 });
+	assert.deepEqual(variants.spatialGrow.large.pairedP95.cpuFrameMs, { medianDeltaMs: 0, slowerRuns: 0 });
 	assert.deepEqual(variants.spatialRebuild.p95Regressions, []);
 	assert.deepEqual(variants.spatialRebuild.transitionP95Regressions, ['teleport.gpuRenderMs']);
 	assert.equal(variants.spatialRebuild.meetsTarget, false);
