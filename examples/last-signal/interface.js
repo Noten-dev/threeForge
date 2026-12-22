@@ -1,3 +1,5 @@
+import { createSaveMenu } from './saves.js';
+
 const SVG = 'http://www.w3.org/2000/svg';
 const directions = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ'];
 const siteNotes = {
@@ -72,6 +74,7 @@ export function createInterface({ actions, sites, mainTrail, eastTrail }) {
 	const showInterface = get('show-interface');
 	const events = new AbortController();
 	const on = (target, type, listener) => target.addEventListener(type, listener, { signal: events.signal });
+	const saves = createSaveMenu({ actions, on });
 	const focus = node => node.focus({ preventScroll: true });
 	const moves = new Map();
 	const held = new Map();
@@ -228,7 +231,7 @@ export function createInterface({ actions, sites, mainTrail, eastTrail }) {
 			briefing.setAttribute('aria-labelledby', screen === 'ending' ? 'ending-title' : 'pause-title');
 			if (first) {
 				get('start-label').textContent = 'Принять смену';
-				start.disabled = false;
+				start.disabled = get('intro-saves').disabled = false;
 			}
 			if (screen === 'map') {
 				selected = null;
@@ -289,6 +292,8 @@ export function createInterface({ actions, sites, mainTrail, eastTrail }) {
 	}
 
 	on(start, 'click', () => actions.start());
+	on(get('intro-saves'), 'click', () => saves.open(false));
+	on(get('pause-saves'), 'click', () => saves.open(screen === 'pause'));
 	on(get('pause-button'), 'click', () => actions.pause());
 	on(resume, 'click', () => actions.resume());
 	on(restart, 'click', () => actions.restart());
@@ -351,8 +356,10 @@ export function createInterface({ actions, sites, mainTrail, eastTrail }) {
 	return {
 		viewport,
 		render,
+		get savesOpen() { return get('saves').open; },
 		dispose() {
 			events.abort();
+			saves.dispose();
 			resetInput();
 			mapSites.replaceChildren();
 			journal.replaceChildren();

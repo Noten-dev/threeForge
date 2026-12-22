@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import * as TF from 'threeforge';
-import { SITES, MAIN_TRAIL, EAST_TRAIL } from './route.js';
+import { VALLEY, SITES, MAIN_TRAIL, EAST_TRAIL } from './route.js';
 
-const POOL = { x: -13, z: -1, size: 50, level: 0.48 };
+const POOL = { x: -13, z: -1, size: 50, level: VALLEY.waterLevel };
 const EAST_CROSSING = 18.65;
 const DECK_Y = 2.52;
 const ROW_Z = SITES.gate.z;
@@ -197,7 +197,7 @@ export function buildWorld({ scene, camera, engine, physics, fog, rig, sky, rend
 	const resources = new Set(), bodies = [], batches = [];
 	const own = resource => (resources.add(resource), resource);
 	const linear = hex => new THREE.Color(hex).toArray();
-	const terrain = new ValleyTerrain({ seed: 1987, amplitude: 122, waterLevel: POOL.level,
+	const terrain = new ValleyTerrain({ seed: 1987, ...VALLEY,
 		palette: { grassA: linear(0x65643b), grassB: linear(0x496660), sand: linear(0x615648),
 			rock: linear(0x696b6b), snow: linear(0x9fa7a7) } });
 	const trailFocus = new THREE.Vector3(SITES.spawn.x, 0, SITES.spawn.z);
@@ -630,6 +630,18 @@ export function buildWorld({ scene, camera, engine, physics, fog, rig, sky, rend
 			rope.position.y = bottom + rope.scale.y * 0.5;
 		}
 	}
+	function setGate(open, immediate) {
+		if (gateOpen !== open) {
+			gateOpen = open;
+			if (open) world.editHeight(gateX, SCRAPE_Z, SCRAPE_RADIUS, SILT, 'lower');
+			else world.clearEdits();
+		}
+		if (immediate) {
+			progress = open ? 1 : 0;
+			raiseJam(progress);
+			gateBody.prevPosition.copy(gateBody.position);
+		}
+	}
 	raiseJam(0);
 	consolidateDetails(new Set(ropes));
 	// Establish the banks and causeway before the first frame; wider rings stream around the camera.
@@ -640,19 +652,9 @@ export function buildWorld({ scene, camera, engine, physics, fog, rig, sky, rend
 	world.setFocus(camera);
 	return {
 		world, ground, targets,
-		clearGate() {
-			if (gateOpen) return;
-			gateOpen = true;
-			world.editHeight(gateX, SCRAPE_Z, SCRAPE_RADIUS, SILT, 'lower');
-		},
-		resetGate() {
-			if (!gateOpen) return;
-			gateOpen = false;
-			progress = 0;
-			raiseJam(0);
-			gateBody.prevPosition.copy(gateBody.position);
-			world.clearEdits();
-		},
+		get gateGround() { return ground(gateX, SCRAPE_Z); },
+		clearGate() { setGate(true, false); },
+		restoreGate(open) { setGate(open, true); },
 		update(dt) {
 			if (gateOpen && progress < 1) {
 				progress = Math.min(1, progress + dt / 2.05);

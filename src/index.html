@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>МЕГАСТРУКТУРА — ThreeForge scene</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0c0f0c}
+  canvas{display:block}
+  #boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+        background:#0c0f0c;color:#cfd6c9;font:14px ui-monospace,Menlo,Consolas,monospace;
+        letter-spacing:.6px;z-index:50}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js",
+  "threeforge": "./threeforge.js"
+}}
+</script>
+</head>
+<body>
+<div id="boot">ГЕНЕРАЦИЯ МЕГАСТРУКТУРЫ…</div>
+<script type="module">
+import * as THREE from 'three';
+import {
+  Engine, InputManager, FogManager, FOG_PRESETS, installFogPatch,
+  SkyDome, StaticBatcher, PostPipeline, Hud, createPRNG
+} from 'threeforge';
+
+/* ---------- 0. Константы стиля ---------- */
+const SUN_DIR = new THREE.Vector3(-0.18, 0.42, -0.89).normalize();
+const CENTER  = new THREE.Vector3(0, 40, 0);
+const rng = createPRNG(20261109);
+
+/* ---------- 1. Рендерер / сцена / камера ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias:false, powerPreference:'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.5, 4000);
+camera.rotation.order = 'YXZ';
+camera.position.set(0, 70, 430);
+
+/* Свет: плоский силуэтный (теней нет намеренно) */
+scene.add(new THREE.HemisphereLight(0xe8ede2, 0x181c18, 0.9));
+const sun = new THREE.DirectionalLight(0xfff3da, 1.6);
+sun.position.copy(SUN_DIR).multiplyScalar(900);
+scene.add(sun);
+
+/* ---------- 2. Туман: кастомный пресет под референс ---------- */
+FOG_PRESETS.mega = {
+  label:'мега', near:120, far:1900, density:0.0012, mode:0.15,
+  hDensity:0.006, hFalloff:0.045, hWeight:0.35,
+  tint:new THREE.Color(0xe3e7db), tintAmt:0.25, inscatter:0.30, skyFog:0.5
+};
+const fog = new FogManager({
+  scene, camera, preset:'mega', baseColor:new THREE.Color(0xdfe4d8)
+});
+
+/* ---------- 3. Небо: бледное + огромное светило ---------- */
+const sky = new SkyDome({ follow: camera, radius: 2400, segments: 32 });
+{
+  const U = sky.uniforms, deg = Math.PI/180;
+  U.uZenith.value.set(0xb6c1ae);  U.uHorizon.value.set(0xe4e8dc);
+  U.uSunColor.value.set(0xfff8e6); U.uSunIntensity.value = 1.7;
+  U.uSunDir.value.copy(SUN_DIR);
+  U.uSunParams.value.set(9*deg, 5.0, 0.5, 2.4);   // диск 9°, HDR-гало
+  U.uSkyParams.value.set(-0.02, 0.55, 0.25, 0.55);
+  U.uNightFactor.value = 0; U.uNightDarkness.value = 0;
+}
+sky.bindFog(fog);
+scene.add(sky);
+
+/* «Луна»-точка (без тумана) */
+{
+  const m = new THREE.Mesh(
+    new THREE.SphereGeometry(26, 24, 16),
+    new THREE.MeshBasicMaterial({ color: 0xb4b8ae }));
+  m.position.set(-0.55, 0.30, -0.78).normalize().multiplyScalar(1700);
+  scene.add(m);
+}
+
+/* ---------- 4. Генератор мегаструктуры ---------- */
+const items = [];
+const unitBox = new THREE.BoxGeometry(1,1,1);
+const torusGeos = [];
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion(),
+      _s = new THREE.Vector3(), _e = new THREE.Euler(),
+      _m = new THREE.Matrix4(), _l = new THREE.Matrix4();
+const box = (px,py,pz, sx,sy,sz, ry, tint) => {
+  _e.set(0, ry||0, 0); _q.setFromEuler(_e);
+  _p.set(px,py,pz); _s.set(sx,sy,sz);
+  items.push({ geometry:unitBox, matrix:_m.compose(_p,_q,_s).clone(), color:tint });
+};
+const TINT = [0x20241f, 0x1a1e19, 0x151916, 0x111412, 0x0d100e];
+
+/* 4.1 Фрактальная ферма: куб → дети в углах */
+function frame(x, y, z, s, d) {
+  const h = s/2, t = Math.max(0.35, s*0.02), c = TINT[d];
+  for (const a of [-h, h]) for (const b of [-h, h]) {
+    box(x, y+a, z+b, s, t, t, 0, c);          // рёбра X
+    box(x+a, y,   z+b, t, s, t, 0, c);        // рёбра Y
+    box(x+a, y+b, z,   t, t, s, 0, c);        // рёбра Z
+  }
+  if (rng() < 0.3) {                           // решётка на «крыше»
+    box(x, y+h, z-0.18*s, s, t*0.55, t*0.55, 0, c);
+    box(x, y+h, z+0.18*s, s, t*0.55, t*0.55, 0, c);
+    box(x-0.18*s, y+h, z, t*0.55, t*0.55, s, 0, c);
+    box(x+0.18*s, y+h, z, t*0.55, t*0.55, s, 0, c);
+  }
+  if (d <= 0) return;
+  const p = 0.45 + 0.09*d;
+  for (const cx of [-h,h]) for (const cy of [-h,h]) for (const cz of [-h,h])
+    if (rng() < p) frame(x+cx, y+cy, z+cz, s*0.38, d-1);
+}
+frame(CENTER.x, CENTER.y, CENTER.z, 520, 4);
+box(0, 40, 0, 7, 900, 7, 0, 0x0b0e0c);         // центральный хребет
+
+/* 4.2 Кольцевые обручи со ступенями */
+function ring(R, cy, ry, rx, rz) {
+  _m.compose(_p.set(0,cy,0), _q.setFromEuler(_e.set(rx,ry,rz)), _s.set(1,1,1));
+  const Mr = _m.clone();
+  const g1 = new THREE.TorusGeometry(R, 1.15, 5, 150);
+  const g2 = new THREE.TorusGeometry(R+5.5, 0.7, 4, 150);
+  torusGeos.push(g1, g2);
+  items.push({ geometry:g1, matrix:Mr.clone(), color:0x101311 });
+  items.push({ geometry:g2, matrix:Mr.clone(), color:0x101311 });
+  const n = Math.max(24, Math.round(R/5));
+  for (let i = 0; i < n; i++) {
+    const a = i/n * Math.PI*2;
+    _l.compose(_p.set(Math.cos(a)*(R+2.75), Math.sin(a)*(R+2.75), 0),
+               _q.setFromEuler(_e.set(0,0,a)), _s.set(6.5,0.8,0.8));
+    items.push({ geometry:unitBox, matrix:Mr.clone().multiply(_l), color:0x131614 });
+    if (i % 9 === 0 && rng() < 0.8) {
+      _l.compose(_p.set(Math.cos(a)*(R+7), Math.sin(a)*(R+7), 0),
+                 _q.setFromEuler(_e.set(0,0,a)), _s.set(10,6,5));
+      items.push({ geometry:unitBox, matrix:Mr.clone().multiply(_l), color:0x0e1110 });
+    }
+  }
+}
+ring(300 + rng()*40, 60,  rng()*Math.PI, 0.18, -0.10);
+ring(470 + rng()*50, 20,  rng()*Math.PI, -0.30, 0.22);
+ring(650 + rng()*60, 90,  rng()*Math.PI, 0.12, 0.35);
+
+/* 4.3 Радиальные спицы-линии */
+for (let k = 0; k < 5; k++) {
+  const a = rng()*Math.PI*2, ca = Math.cos(a), sa = Math.sin(a);
+  const y0 = 25 + rng()*30;
+  for (let r = 220; r < 2600; r += 65) {
+    const y = y0 + Math.sin(r*0.005 + k*2)*9;
+    box(ca*r, y, sa*r, 2.4, 2.4, 2.4, 0, 0x141715);
+    box(ca*r, y, sa*r, 9, 0.6, 0.6, -(a+Math.PI/2), 0x141715);
+    box(ca*(r+32.5), y, sa*(r+32.5), 66, 0.45, 0.45, -a, 0x101311);
+  }
+}
+
+/* 4.4 Панели */
+for (let i = 0; i < 46; i++) {
+  const r = 150 + rng()*450, a = rng()*Math.PI*2;
+  box(Math.cos(a)*r, CENTER.y + (rng()-0.5)*300, Math.sin(a)*r,
+      14 + rng()*18, 0.6, 8 + rng()*10, rng()*Math.PI, 0x0b0e0c);
+}
+
+/* 4.5 Слияние в чанки (StaticBatcher) */
+const mat = new THREE.MeshStandardMaterial({
+  color: 0xffffff, vertexColors: true, roughness: 0.88, metalness: 0.12
+});
+installFogPatch(mat, fog);
+const geos = StaticBatcher.mergeGeometries(items, { maxVertices: 60000 });
+for (const g of geos) scene.add(new THREE.Mesh(g, mat));
+for (const g of torusGeos) g.dispose();
+unitBox.dispose();
+console.info('[megastructure] мешей:', geos.length,
+  'вершин:', geos.reduce((n,g)=>n+g.attributes.position.count, 0));
+
+/* ---------- 5. Постобработка (FXAA + bloom светила) ---------- */
+const post = new PostPipeline({
+  renderer, scene, camera, fog, quality:'fast', fxaa:'auto', samples:0,
+  ao: { enabled:false }, taa: { enabled:false },
+  bloom: { enabled:true, threshold:1.0, knee:0.6, intensity:0.35 }
+});
+
+/* ---------- 6. HUD и ввод ---------- */
+const hud = new Hud({
+  title:'МЕГАСТРУКТУРА',
+  hints:['WASD — полёт','Space / C — вверх / вниз','Shift — ускорение','Esc — отпустить мышь']
+});
+hud.setPrompt('Клик — захват управления');
+const input = new InputManager(document.body);
+document.body.addEventListener('click', () => { if (!input.pointerLocked) input.lockPointer(); });
+
+const ctl = { mode:'orbit', t:0, yaw:0, pitch:-0.06,
+              pos:camera.position.clone(), vel:new THREE.Vector3() };
+input.addEventListener('pointerlockchange', e => {
+  if (e.locked) { ctl.mode = 'free'; ctl.pos.copy(camera.position); hud.setPrompt(''); }
+  else hud.setPrompt('Клик — захват управления');
+  hud.setCrosshair(e.locked === true);
+});
+const _md = new THREE.Vector2(), _wish = new THREE.Vector3();
+function control(dt) {
+  ctl.t += dt;
+  if (input.pointerLocked) {
+    input.consumeMouseDelta(_md);
+    ctl.yaw   -= _md.x * 0.0022;
+    ctl.pitch  = THREE.MathUtils.clamp(ctl.pitch - _md.y*0.0022, -1.45, 1.45);
+  }
+  if (ctl.mode === 'orbit') {
+    const a = ctl.t * 0.015, R = 430;
+    ctl.pos.set(Math.sin(a)*R, 70 + Math.sin(ctl.t*0.09)*16, Math.cos(a)*R);
+    ctl.yaw = a; ctl.pitch = -0.06 + Math.sin(ctl.t*0.13)*0.02;
+  } else {
+    if (!input.pointerLocked) ctl.yaw += dt * 0.02;      // дрейф взгляда
+    const f = (input.isKeyDown('KeyW')?1:0) - (input.isKeyDown('KeyS')?1:0);
+    const r = (input.isKeyDown('KeyD')?1:0) - (input.isKeyDown('KeyA')?1:0);
+    const u = (input.isKeyDown('Space')?1:0) - (input.isKeyDown('KeyC')?1:0);
+    const sp = input.isKeyDown('ShiftLeft') ? 170 : 60;
+    const sy = Math.sin(ctl.yaw), cy = Math.cos(ctl.yaw);
+    _wish.set((-sy*f + cy*r), u, (-cy*f - sy*r));
+    if (_wish.lengthSq() > 0) _wish.normalize().multiplyScalar(sp);
+    const k = 1 - Math.exp(-dt*4);
+    ctl.vel.addScaledVector(_wish.clone().sub(ctl.vel), k);
+    ctl.pos.addScaledVector(ctl.vel, dt);
+  }
+  camera.position.copy(ctl.pos);
+  camera.rotation.set(ctl.pitch, ctl.yaw, 0);
+  input.endFrame();
+}
+
+/* ---------- 7. Цикл ---------- */
+const engine = new Engine({ renderer, scene, camera });
+post.attach(engine);
+engine.addSystem({ update(dt) {
+  fog.update(dt); sky.update(dt); control(dt);
+}}, 0);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+engine.start();
+requestAnimationFrame(() => document.getElementById('boot').remove());
+</script>
+</body>
+</html>

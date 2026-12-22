@@ -50,8 +50,13 @@ export async function createApiExplorer({ scope, goToZone, zoneErrors }) {
 		for (const [label, text] of [['Передать', feature.inputs], ['Получить', feature.result], ['Жизненный цикл', feature.lifecycle]]) {
 			const p = node('p', undefined, content); node('strong', label + ': ', p); p.append(document.createTextNode(text));
 		}
-		const go = node('button', 'Показать в сцене → ' + feature.title, content); go.type = 'button';
-		go.dataset.zone = feature.zone;
+		if (feature.demo) {
+			const go = node('a', 'Открыть игровой пример → ' + feature.title, content);
+			go.href = '/' + feature.demo; go.target = '_blank'; go.rel = 'noopener';
+		} else {
+			const go = node('button', 'Показать в сцене → ' + feature.title, content); go.type = 'button';
+			go.dataset.zone = feature.zone;
+		}
 		const links = node('p', undefined, content);
 		for (const [title, href] of [['Исходник примера', '/' + (entry.example?.file || feature.source)], ['Контракт и типы', '/src/API.md'], ['Руководство агента', '/src/AGENT_GUIDE.md'], ['JSON', '/src/API.json']]) {
 			const a = node('a', title, links); a.href = href; a.target = '_blank'; a.rel = 'noopener'; links.append(' · ');
@@ -62,7 +67,7 @@ export async function createApiExplorer({ scope, goToZone, zoneErrors }) {
 		if (entry.jsdoc) details('Параметры из JSDoc', entry.jsdoc);
 		if (entry.reference) details('Полный раздел API.md', entry.reference);
 		const url = new URL(location.href); url.searchParams.set('api', name); history.replaceState(null, '', url);
-		if (navigate) goToZone(feature.zone);
+		if (navigate && feature.zone) goToZone(feature.zone);
 		return entry;
 	}
 	function refresh() {

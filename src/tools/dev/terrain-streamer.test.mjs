@@ -172,6 +172,60 @@ test('synchronous streaming rebuilds the settled LOD after the focus moves', asy
 	assert.equal(vertexHeight(streamer, 4, 4), Math.fround(world.height(4, 4)));
 });
 
+test('preload builds only requested rings, reuses meshes and keeps the normal update budget', async t => {
+	const { focus, streamer, world } = await setup(t, { workers: 0, viewDistance: 2 });
+	streamer.budgetMs = 0;
+	assert.throws(() => streamer.preload(-1), RangeError);
+	assert.throws(() => streamer.preload(1.1), RangeError);
+	assert.equal(streamer.preload(0), streamer);
+	assert.equal(streamer.stats.chunks, 1);
+	assert.equal(streamer.stats.queued, 24);
+	streamer.preload();
+	assert.equal(streamer.stats.chunks, 9);
+	assert.equal(streamer.stats.queued, 16);
+	streamer.preload();
+	assert.equal(streamer.stats.built, 9);
+	streamer.update();
+	assert.ok(streamer.stats.queued > 0);
+	streamer.preload(100);
+	assert.equal(streamer.stats.built, 25);
+	assert.equal(streamer.stats.queued, 0);
+	const before = vertexHeight(streamer, 4, 4);
+	world.editHeight(4, 4, 2, 5);
+	for (let i = 0; i < 3; i++) {
+		focus.x = -80;
+		streamer.preload(0);
+		assert.equal(streamer.chunks.size, 1);
+		assert.equal(streamer.getChunkAt(-80, 0).seg, 4);
+		focus.x = 0;
+		streamer.preload();
+		assert.equal(streamer.chunks.size, 9);
+		assert.ok(vertexHeight(streamer, 4, 4) > before + 4.9);
+	}
+	world.dispose();
+	streamer.preload();
+	assert.equal(streamer.chunks.size, 0);
+});
+
+test('preload takes over a pending worker job and ignores its late geometry', async t => {
+	const { focus, streamer, pool } = await setup(t, { workers: 1 });
+	streamer.update();
+	streamer.preload(0);
+	const previous = streamer.getChunkAt(0, 0).mesh;
+	reply(pool, 0, 4);
+	assert.equal(streamer.getChunkAt(0, 0).mesh, previous);
+	assert.equal(streamer.stats.built, 1);
+	focus.x = 8;
+	streamer.preload(1);
+	assert.equal(streamer.getChunkAt(0, 0).seg, 2);
+	assert.equal(streamer.getChunkAt(8, 0).seg, 4);
+	assert.equal(streamer.stats.queued, 0);
+	focus.x = 16;
+	streamer.update();
+	reply(pool, 2, 4);
+	assert.equal(streamer.getChunkAt(16, 0).seg, 4);
+});
+
 test('a failed chunk retries without moving the camera and returns to worker streaming', async t => {
 	const { streamer, pool, focus } = await setup(t, { workers: 1, viewDistance: 0 });
 	streamer.update();

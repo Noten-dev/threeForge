@@ -230,11 +230,11 @@ physics.removeBody(ball);                // будит соседей (F4)
 import { InputManager, AudioManager } from 'threeforge';
 
 const input = new InputManager(renderer.domElement);
-input.connect();
+let yaw = 0, pitch = 0;
 input.bind('jump', 'Space');
 input.bind('sprint', 'ShiftLeft');
 input.bindAxis('moveX', 'KeyA', 'KeyD');       // (ось, минус-клавиша, плюс-клавиша, gamepadAxis?)
-input.bindAxis('moveZ', 'KeyS', 'KeyW');
+input.bindAxis('moveZ', 'KeyW', 'KeyS');
 
 // Мышь: pointer lock только по пользовательскому жесту
 renderer.domElement.addEventListener('click', () => input.lockPointer());
@@ -245,8 +245,9 @@ engine.addSystem({
     if (input.isDown('sprint')) { /* ... */ }
     if (input.isPressed('jump')) { /* срабатывает один кадр */ }
     const md = input.consumeMouseDelta();
-    yaw -= md.dx * 0.0022;
-    pitch = Math.max(-1.5, Math.min(1.5, pitch - md.dy * 0.0022));
+    yaw -= md.x * 0.0022;
+    pitch = Math.max(-1.5, Math.min(1.5, pitch - md.y * 0.0022));
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
     input.endFrame(); // ОБЯЗАТЕЛЬНО в конце кадра (сбрасывает pressed/released)
   }
 }, 200);
@@ -254,15 +255,63 @@ engine.addSystem({
 // Звук: WebAudio, процедурные тоны + свои буферы
 const audio = new AudioManager();
 audio.setListener(camera);
-addEventListener('pointerdown', () => audio.unlock(), { once: true }); // жест обязателен
-audio.playTone({ freq: 440, freqEnd: 220, duration: 0.25, gain: 0.2, type: 'sine' });
-const noise = audio.makeNoiseBuffer({ seconds: 2, color: 'pink' }); // 'white' | 'pink'
-audio.registerBuffer('wind', noise);
-audio.playAmbient('wind', { gain: 0.15, loop: true }); // play(name, {gain, loop, rate, position})
+engine.addSystem(audio, 100);
+let wind;
+addEventListener('pointerdown', () => {
+  audio.unlock();
+  if (!audio.ctx) return;
+  audio.playTone({ freq: 440, freqEnd: 220, duration: 0.25, gain: 0.2, type: 'sine' });
+  audio.registerBuffer('wind', audio.makeNoiseBuffer({ seconds: 2, color: 'pink' }));
+  wind = audio.playAmbient('wind', { gain: 0.15, loop: true });
+}, { once: true });
+// При выходе вызовите wind?.stop(), engine.removeSystem(audio) и audio.dispose().
 // Погоде можно передать аудио: new WeatherManager({ ..., audio }) — звуки дождя/грома.
 ```
 
 ---
+
+### Переназначение и меню
+
+```js
+input.rebind('jump', 'KeyJ', 'Gamepad0'); // заменяет прежнюю Space
+input.setContext('menu').bind('confirm', 'Enter', 'Gamepad0');
+// После закрытия меню возвращаются прежние действия и оси.
+input.setContext('default');
+```
+
+Переключайте контекст при смене экрана. Если контроллер читает `isKeyDown`,
+отключайте его на время паузы. Пример есть в [«Последнем сигнале»](../examples/last-signal/game.js).
+
+### Сохранения
+
+В этом фрагменте используются контроллер `ctl`, камера, мир и постобработка
+из раздела 8.6. Имя игры и версию формата задаёт разработчик.
+
+```js
+import { SaveStore } from 'threeforge';
+
+const saves = new SaveStore({
+  game: 'forest-walk', version: 1,
+  validate: s => Array.isArray(s.feet) && s.feet.length === 3 && s.feet.every(Number.isFinite),
+});
+const state = { feet: ctl.feet.toArray() };
+const json = saves.encode(state); // можно скачать строку даже без IndexedDB
+const fromFile = saves.decode(json);
+await saves.save('camp', state);
+const saved = await saves.load('camp');
+if (saved) {
+  ctl.teleport(...saved.feet);
+  camera.position.copy(ctl.feet);
+  camera.position.y += ctl.eyeHeight;
+  world.streamer.preload(1); // если камера — фокус стриминга
+  post.resetHistory();      // если используется постобработка
+}
+```
+
+В игре обрабатывайте ошибки чтения и записи через `try/catch`. При загрузке
+сначала проверьте весь снимок и лишь затем меняйте мир. Для переноса между
+устройствами достаточно `encode/decode`. [Контракт SaveStore](API.md#savestore)
+и [меню с тремя слотами](../examples/last-signal/saves.js).
 
 ## Настройка дождя и снега
 
@@ -508,7 +557,7 @@ const vm = new TF.ViewModel({ camera });
 const fist = new THREE.Mesh(TF.createFistGeometry(), TF.createStylizedMaterial({ color: 0xc9a186 }));
 fist.add(new THREE.Mesh(TF.createSwordGeometry({ bladeLength: 0.92 }), TF.createStylizedMaterial({ color: 0xb9c2cf, rim: 0.55 })));
 vm.add(fist, { offset: { x: 0.3, y: -0.33, z: -0.62 } });
-vm.attach(engine);                                    // ОБЯЗАТЕЛЬНО после post.attach
+vm.attach(engine);                                    // порядок с post.attach не важен
 engine.addSystem({ update: dt => vm.update(dt, ctl) }, 50);
 
 // Гигантские воткнутые мечи (GK1/GK4) + парящие острова (GK5)

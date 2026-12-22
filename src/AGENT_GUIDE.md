@@ -25,6 +25,7 @@
    Он исполняется в контексте сцены; нужные зависимости определены в entry или `ctx`.
 4. Запустите `npm run serve`; откройте `/examples/forge-showcase.html?api=ИмяЭкспорта`.
    Кнопка «Показать в сцене» переводит камеру к демонстрации системы.
+   Для `SaveStore` у группы есть `demo` вместо `zone`. Ссылка открывает «Последний сигнал».
 5. Скопируйте нужный фрагмент вместе с зависимостями и teardown. Проверьте
    console, действие и внешний вид. Node-import не доказывает корректность WebGL.
 
@@ -71,6 +72,7 @@
 | Модели / примитивы / пресеты | `createModel`, `createModelSchema`, `validateModelRecipe`, `getModelPresets` | [props](../examples/forge-showcase/zones/props.js) + селектор всех пресетов в lab |
 | Рассеивание / парение / toon | `scatterProps`, `FloatingProps`, `createStylizedMaterial`, геометрии растений/оружия | props |
 | Первое лицо / HUD / вьюмодель | `InputManager`, `FirstPersonController`, `ViewModel`, `Hud` | entry + кнопка взмаха в lab |
+| Сохранения и перенос JSON | `SaveStore({game,version,validate})` через `new`. Проверить снимок до изменения сцены | [слоты](../examples/last-signal/saves.js) и [сюжет](../examples/last-signal/state.js) |
 | Звук | `AudioManager.unlock/playTone/registerBuffer/loadBuffer/play` | кнопка пространственного тона в lab; загрузка файлов — API.md |
 | Постобработка | `PostPipeline.attach(engine)`: SSAO/TAA/FXAA/bloom/rays/grade | переключатели общего UI |
 | Шум и низкоуровневые данные | `createPRNG`, `SimplexNoise`, `fbm`; GLSL, константы, палитры | индекс API; используются соответствующими системами |
@@ -125,8 +127,10 @@ engine.start();
 - Для IBL вызовите `TF.createEnvironmentLighting({ engine, sky: sky.sky, intensity: 0.35, updateInterval: 2 })` либо передайте загруженную `texture` вместо неба. Без интервала обновляйте через `refresh()` после смены атмосферы. Освободите IBL раньше источника и рендера. Свет складывается с ambient/hemi; [как настроить AO](API.md#createenvironmentlighting).
 - `ParticleManager` обслуживает и fixedUpdate, и update. Не тикайте управляемые поля повторно.
 - `InputManager.endFrame()` — после всех потребителей `pressed/released`.
+- `input.setContext(name)` меняет набор действий и осей, `rebind` заменяет кнопки действия. При паузе отключите также контроллер.
 - Куллеры запускайте после изменения камеры; motion vectors требуют `post.trackObject(mesh)`.
 - После телепорта `post.resetHistory()`, иначе TAA смешает несвязанные кадры.
+- Для загрузки сохранения сначала восстановите рельеф, коллайдеры, позицию и камеру. Затем `world.streamer.preload(1)` подготовит 3×3 чанка у фокуса синхронно. В кадровом цикле оставьте обычный `update`.
 
 ## 5. Контракты частых операций
 

@@ -50,6 +50,11 @@ export const features = [
 		inputs: 'createModel(recipe); type/geometry или parts/materials, position:[x,y,z], rotation:[rx,ry,rz] в радианах, scale:number|[x,y,z]. Сначала validateModelRecipe(recipe).',
 		result: 'createModel → THREE.Group с dispose(); getModelPreset(name) → независимая копия рецепта. scatterProps → {group,...}; геометрии → BufferGeometry.',
 		lifecycle: 'scene.add(model); вращаемые детали доступны по getObjectByName. model.dispose() освобождает своё; внешние материалы остаются у владельца. FloatingProps нужно обновлять/отцеплять.' },
+	{ id: 'saves', title: 'Сохранения', demo: 'examples/last-signal.html', source: 'examples/last-signal/saves.js',
+		purpose: 'Сохраняет прогресс игры в слотах браузера и проверяет переносимые файлы JSON.',
+		inputs: 'new SaveStore({game, version, validate}). Задайте постоянное имя игры, версию данных и функцию проверки.',
+		result: 'save/load работают с IndexedDB. encode/decode переносят состояние через JSON. В «Последнем сигнале» нажмите Esc и выберите «Сохранения».',
+		lifecycle: 'Дождитесь сохранения перед выходом. Соединения закрываются автоматически. При ошибке загрузки оставьте текущую игру без изменений.' },
 	{ id: 'gameplay', title: 'Ввод, камера, вьюмодель, HUD, звук', zone: 'lab', source: 'examples/forge-showcase/zones/lab.js',
 		purpose: 'Первое лицо, захват мыши, ходьба по рельефу, меч/взмах, подсказки и позиционный звук.',
 		inputs: 'InputManager(canvas).connect(); FirstPersonController({camera,input,groundFn}); ViewModel({camera}); AudioManager().setListener(camera).',
@@ -60,6 +65,7 @@ export const features = [
 /** Группы экспортов; вспомогательные GLSL/константы относятся к использующей их системе. */
 export function featureFor(name) {
 	if (/^(Engine)$/.test(name)) return 'engine';
+	if (name === 'SaveStore') return 'saves';
 	if (/^(InstancedBatcher|CullGroup|StaticBatcher|LODGroup|CullBVH|SceneCuller|OcclusionCuller|MeshBVH|raycastMesh|computeWorldSphere|installDither|TF_DITHER)/.test(name)) return 'core';
 	if (/^(FirstPersonController|ViewModel|Hud|InputManager|AudioManager)$/.test(name)) return 'gameplay';
 	if (/^(RigidBody|SpatialHashGrid|PhysicsWorld)$/.test(name)) return 'physics';

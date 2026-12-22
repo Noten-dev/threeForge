@@ -3,7 +3,7 @@
 Единый **ESM-модуль** для **three.js r186** (единственный импорт — `three`, других зависимостей нет).
 Файл: `threeForge.js`. Все системы **опциональны**: подключайте только то, что нужно.
 
-**Экспортов: 200.** Актуальные сигнатуры всех экспортов и публичных методов — в [API.json](API.json), проверка синхронизации: `npm run docs:check`. Начните с [AGENT_GUIDE.md](AGENT_GUIDE.md): входы, выходы, жизненный цикл, исполняемые примеры.
+Актуальные сигнатуры всех экспортов и публичных методов — в [API.json](API.json). Команда `npm run docs:check` проверяет синхронизацию. Начните с [AGENT_GUIDE.md](AGENT_GUIDE.md), где описаны входы, выходы и жизненный цикл систем.
 
 > **v2.7 Shadow Overhaul**: каскады 1–4 (`setSunCascadeCount`), тиры PCF и soft-режим
 > (`setShadowQuality`), пресеты (`applyShadowQuality`), лунные тени, бюджет обновлений
@@ -110,7 +110,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 1.6: источники света, LightManager, emissive** (14): `DirectionalLight`, `SpotLight`, `LightManager`, `LIGHT_FLICKER`, `tfFlickerValue`, `createLightRig`, `installEmissivePatch`, `applyEmissiveOptions`, `EmissiveManager`, `TF_EMISSIVE_GLSL`, `TF_EMISSIVE_TIME`, `createEmissiveTexture`, `createEmissiveMaterial`, `EMISSIVE_TEXTURE_KINDS`
 - **часть 1.75: туман** (5): `FogManager`, `installFogPatch`, `TF_FOG_GLSL`, `FOG_PRESETS`, `FOG_PRESET_ORDER`
 - **часть 1.9: частицы и погода** (41): `ParticleManager`, `ParticleField`, `ParticleSystem`, `WeatherManager`, `createParticleAtlas`, `createParticleMaterial`, `TFInstancedBufferGeometry`, `TF_TILE_PAD`, `TF_TILE_SCALE`, `TF_TILE_PAD_UV`, `TF_PARTICLES_GLSL_COMMON_VERT`, `TF_PARTICLES_SPRITE_VERT`, `TF_PARTICLES_STREAK_VERT`, `TF_PARTICLES_CPU_VERT`, `TF_PARTICLES_FRAG`, `TF_PSTRIDE`, `TF_P_POS`, `TF_P_VEL`, `TF_P_AGE`, `TF_P_INVLIFE`, `TF_P_SIZE0`, `TF_P_SIZE1`, `TF_P_ROT0`, `TF_P_ROTV`, `TF_P_C0`, `TF_P_C1`, `TF_P_ALPHA`, `TF_P_FADEIN`, `TF_P_DRAG`, `TF_P_GSCALE`, `TF_P_TILE`, `TF_P_STRETCH`, `TF_P_WINDF`, `TF_P_TURBA`, `TF_P_TURBF`, `TF_QUALITY_MUL`, `TF_QUALITY_ORDER`, `TF_QUALITY_TIERS`, `WEATHER_MODES`, `WEATHER_ORDER`, `defaultFogUniforms`
-- **часть 2: шум, террейн, физика, ввод, звук** (18): `createPRNG`, `SimplexNoise`, `fbm`, `SIMPLEX_GRAD3`, `SIMPLEX_F2`, `SIMPLEX_G2`, `Terrain`, `TerrainHeightfield`, `TERRAIN_SAND`, `TERRAIN_SNOW`, `TERRAIN_ROCK`, `TERRAIN_GRASS_A`, `TERRAIN_GRASS_B`, `RigidBody`, `SpatialHashGrid`, `PhysicsWorld`, `InputManager`, `AudioManager`
+- **часть 2: шум, террейн, физика, ввод, звук, сохранения** (19): `createPRNG`, `SimplexNoise`, `fbm`, `SIMPLEX_GRAD3`, `SIMPLEX_F2`, `SIMPLEX_G2`, `Terrain`, `TerrainHeightfield`, `TERRAIN_SAND`, `TERRAIN_SNOW`, `TERRAIN_ROCK`, `TERRAIN_GRASS_A`, `TERRAIN_GRASS_B`, `RigidBody`, `SpatialHashGrid`, `PhysicsWorld`, `InputManager`, `AudioManager`, `SaveStore`
 - **часть 3: продвинутый рендеринг** (33): `TF_FS_VERT`, `TF_AO_FRAG`, `TF_AO_BLUR_FRAG`, `TF_COMPOSITE_FRAG`, `TF_DEBUG_FRAG`, `TF_FXAA_FRAG`, `TF_NORMAL_VERT`, `TF_NORMAL_FRAG`, `PostPipeline`, `TF_VELOCITY_VERT`, `TF_VELOCITY_FRAG`, `TF_TAA_RESOLVE_FRAG`, `TF_TAA_BLIT_FRAG`, `TF_VELOCITY_LAYER`, `tfHalton`, `TF_RAYS_BRIGHT_FRAG`, `TF_RAYS_BLUR_FRAG`, `TF_FINAL_FRAG`, `TF_BLOOM_BRIGHT_FRAG`, `TF_BLOOM_BLUR_FRAG`, `TF_DITHER_PARS_GLSL`, `TF_DITHER_MAIN_GLSL`, `installDitherLODPatch`, `LODGroup`, `computeWorldSphere`, `CullBVH`, `SceneCuller`, `OcclusionCuller`, `MeshBVH`, `raycastMesh`, `StaticBatcher`, `buildTerrainWorkerSource`, `TerrainStreamer`
 - **часть 4: игровой террейн** (37): `TERRAIN_TEXTURE_KINDS`, `TF_TERRAIN_TEX_STYLE`, `createTerrainTexture`, `createTerrainNormalMap`, `createTerrainTextureSet`, `createTerrainSplatmap`, `tfNormalMapFromHeight`, `TF_TERRAIN_DETAIL_GLSL`, `TF_TERRAIN_DETAIL_VERT`, `TF_TERRAIN_SPLAT_GLSL`, `TF_TERRAIN_DETAIL_COLOR`, `TF_TERRAIN_DETAIL_ROUGH`, `TF_TERRAIN_DETAIL_NORMAL`, `createTerrainDetailUniforms`, `installTerrainDetailPatch`, `createTerrainMaterial`, `TF_SWAY_TIME`, `TF_SWAY_GLSL`, `TF_SWAY_VERT`, `installSwayPatch`, `createTreeGeometry`, `createRockGeometry`, `createBushGeometry`, `createGrassGeometry`, `createDetailMaterial`, `TF_DETAIL_DEFAULTS`, `TF_DETAIL_TYPES`, `TerrainDetailManager`, `TF_WATER_WAVES_GLSL`, `TF_WATER_REFLECTION_GLSL`, `TF_WATER_VERT`, `TF_WATER_FRAG`, `TF_WATER_DEFAULT_WAVES`, `createShoreHeightTexture`, `WaterSurface`, `PlanarReflection`, `createTerrainSystem`
 - **часть 5: небо** (11): `TF_SKY_VERT`, `TF_SKY_FRAG`, `TF_ATMOSPHERE_GLSL`, `SkyDome`, `TF_CLOUD_WRAP`, `TF_CLOUD_VERT`, `TF_CLOUD_FRAG`, `TF_CLOUD_DENSITY_GLSL`, `CloudLayer`, `createSkySystem`, `SKY_LOOK_PRESETS`
@@ -486,7 +486,7 @@ canvas.onclick = () => ctl.lock();
 | `lock()` | Вызывает input.lockPointer(); нужен жест пользователя. Возвращает this. |
 | `unlock()` | Освобождает pointer lock через InputManager. |
 | `groundHeightAt(x, z)` | Высота `groundFn`/`terrain.height` или, для капсулы, активного heightfield из `PhysicsWorld`. Возвращает `0` без подходящего источника. Не ищет поверхность платформ. |
-| `teleport(x, y, z)` | Задаёт feet в мировых координатах; y=null/undefined берёт groundHeightAt(x,z). Обнуляет velocity. В режиме капсулы новая опора определяется на следующем шаге. |
+| `teleport(x, y, z)` | Задаёт feet в мировых координатах. При y=null/undefined берёт groundHeightAt(x,z). Обнуляет velocity, moveAxis, speedRatio, bobPhase и bobOffset. В режиме капсулы новая опора определяется на следующем шаге. |
 | `update(dt)` | dt: секунды; читает input, двигает feet/velocity и камеру. Не дублируйте после attach(). |
 
 **Капсульный режим.** Передайте `capsule: { world: physics }` в конструктор.
@@ -1632,24 +1632,33 @@ heightfield. Их `filter` задаёт `collisionGroup` и `collisionMask` ви
 
 | Сигнатура | Описание |
 |---|---|
-| `connect()` | Подписывает DOM на клавиатуру, мышь, pointer-lock и gamepad; вызовите до чтения ввода. |
+| `connect()` | Подписывается на события DOM. Конструктор вызывает этот метод автоматически, повторный вызов безопасен. |
 | `disconnect()` | Удаляет DOM-обработчики ввода. |
+| `setContext(name)` | Переключает набор привязок действий и осей. Начальное имя — `default`. Новый набор пуст. |
 | `bind(action, ...codes)` | Добавить к действию коды клавиш, `MouseN` или `GamepadN` (индекс кнопки с нуля). |
+| `rebind(action, ...codes)` | Заменяет все кнопки действия в активном контексте. |
+| `unbind(action)` | Убирает действие из активного контекста. |
 | `bindAxis(axis, negativeCode, positiveCode, gamepadAxis = null)` | axis: имя, negativeCode/positiveCode: KeyboardEvent.code, gamepadAxis: индекс оси или null. Возвращает this. |
+| `unbindAxis(axis)` | Убирает ось из активного контекста. |
 | `isDown(action)` | Удерживается хотя бы одна из привязанных кнопок. |
 | `isPressed(action)` | Есть нажатие привязанной кнопки в текущем кадре. |
 | `isReleased(action)` | Есть отпускание привязанной кнопки в текущем кадре. |
 | `axis(name)` | name: имя из bindAxis; возвращает сумму клавиатуры и геймпада в диапазоне −1..1 с deadzone. Неизвестная ось даёт 0. |
 | `isKeyDown(code)` | code: KeyboardEvent.code (например KeyW); возвращает boolean. |
 | `setEnabled(value)` | Включить/выключить обработку ввода. |
-| `consumeMouseDelta(out = _inputMouseDelta)` | Накопленное движение мыши за кадр (dx, dy) с обнулением. |
+| `consumeMouseDelta(out = _inputMouseDelta)` | Возвращает `Vector2` с накопленным движением мыши в `x` и `y`, затем обнуляет счётчики. |
 | `gamepad()` | Выбранный подключённый контроллер или `null`; один опрос Gamepad API за кадр. |
 | `lockPointer()` | Запрашивает pointer lock для domElement; вызывать из жеста пользователя. |
 | `unlockPointer()` | Освобождает захват указателя браузера. |
 | `endFrame()` | Вызывать после чтения ввода каждый кадр: очищает pressed/released, движение мыши, колесо и кэш опроса геймпада. |
 | `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
-*Приватные (`_…`, не часть публичного контракта): 9 — `_onKeyDown`, `_onKeyUp`, `_onMouseMove`, `_onMouseDown`, `_onMouseUp`, `_onWheel`, `_onLockChange`, `_resetState`, `_onBlur`*
+При смене контекста сбрасываются клавиши, кнопки мыши, дельты и переходы кадра.
+Удерживаемые кнопки геймпада игнорируются до отпускания. Стики читаются по текущему
+положению. Повторный выбор того же контекста сохраняет ввод. После смены привязок
+при захваченном указателе `preventDefault` действует только для оставшихся клавиш.
+Контекст управляет привязками. Для паузы также отключайте контроллер, который
+может читать физические клавиши через `isKeyDown`.
 
 **События** (`EventDispatcher`): `keydown`, `keyup`, `click`, `pointerlockchange`, `blur`
 
@@ -1673,6 +1682,38 @@ input.endFrame();
 используется опрос; DOM-события `keydown`/`keyup`/`click` не генерируются.
 `isPressed`/`isReleased` описывают переходы отдельных привязок: отпускание кнопки
 геймпада видно, даже если другая привязанная клавиша ещё удерживается.
+
+### SaveStore
+
+Сохраняет прогресс одной игры в именованных слотах IndexedDB и переносит его через JSON.
+Сериализация и проверка работают без DOM, в том числе в Node.js.
+
+**`new SaveStore({ game, version = 1, validate = null })`**
+
+`game` и имена слотов — непустые строки. `version` — положительное безопасное целое,
+которое задаёт игра независимо от версии движка. Необязательный синхронный предикат
+`validate(state)` должен вернуть `true` для допустимого состояния. Он должен только
+проверять данные, без изменений сцены или самого снимка.
+
+| Сигнатура | Описание |
+|---|---|
+| `encode(state)` | Проверяет снимок и возвращает строку JSON с полями `game`, `version` и `state`. |
+| `decode(json)` | Проверяет JSON, имя игры, версию и состояние. Возвращает новый объект, слоты не меняются. |
+| `save(slot, state, { overwrite = true } = {})` | Делает снимок сразу. Promise завершается после фиксации транзакции. С `overwrite: false` запись в занятый слот отклоняется с `ConstraintError`, даже если его заняли в другой вкладке. |
+| `load(slot)` | Возвращает Promise с проверенной копией состояния или `null` для пустого слота. |
+| `list()` | Возвращает Promise с массивом имён занятых слотов, включая повреждённые или устаревшие. |
+| `remove(slot)` | Удаляет запись из слота и возвращает Promise. Пустой слот допустим. |
+
+Передавайте в `state` обычный объект с данными JSON. Допустимы вложенные объекты,
+массивы, строки, конечные числа, логические значения и `null`. Для объектов сцены
+храните постоянные ID и числовые координаты. Циклы, `undefined`, экземпляры классов
+и нечисловые координаты вроде `NaN` отклоняются.
+
+Ошибки формата вызывают исключение у `encode/decode` и отклоняют Promise у `save/load`.
+Слоты изолированы по origin и `game`, версии используют общие имена слотов.
+Ошибки доступа к IndexedDB или отмена транзакции отклоняют Promise. Соединения
+закрываются автоматически. Меняйте живой мир только после успешной проверки.
+См. [запись и загрузку в игре](../examples/last-signal/saves.js) и [проверку сюжета](../examples/last-signal/state.js).
 
 ### AudioManager
 
@@ -2086,6 +2127,7 @@ BVH по треугольникам BufferGeometry для быстрых лок�
 | Сигнатура | Описание |
 |---|---|
 | `update()` | Обновляет очередь чанков вокруг focus, принимает Worker-результаты и укладывает сборку в budgetMs. |
+| `preload(radius = 1)` | Синхронно готовит квадрат чанков вокруг текущего focus с нужными LOD и стыками. Возвращает `this`. |
 | `height(x, z)` | для физики/спавна. |
 | `getChunkAt(x, z)` | Гото́вый чанк, накрывающий мировую точку (x, z), либо undefined. |
 | `chunkIndexAt(x, z)` | Индексы чанка, накрывающего мировую точку. |
@@ -2094,7 +2136,12 @@ BVH по треугольникам BufferGeometry для быстрых лок�
 | `forceRebuildAll()` | Сбрасывает построенные чанки/очередь для полной перестройки при следующих update(). |
 | `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
-*Приватные (`_…`, не часть публичного контракта): 17 — `_segmentsForRing`, `_initWorkers`, `_checkWorkerHealth`, `_freeWorker`, `_dispatchWorker`, `_expireStaleRequests`, `_onWorkerMessage`, `_updateFocus`, `_countBuildsInFlight`, `_enqueue`, `_dequeue`, `_jobInFlight`, `_jobStillNeeded`, `_prepareJob`, `_buildSync`, `_assemble`, `_removeChunk`*
+Вызывайте `preload` после переноса фокуса, до первого видимого кадра. Радиус —
+неотрицательное целое в чанках, ограниченное `viewDistance`. Ноль готовит только
+центральный чанк, единица — квадрат 3×3. Готовая геометрия переиспользуется.
+Сборка идёт в основном потоке без `budgetMs`, поэтому оставляйте радиус небольшим.
+Дальние кольца обрабатываются при обычных `update()`. Растительность и другие
+подсистемы обновляются отдельно.
 
 **События** (`EventDispatcher`): `chunkbuilt`, `chunkremoved`
 

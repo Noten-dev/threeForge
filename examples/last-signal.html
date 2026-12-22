@@ -33,6 +33,7 @@
 			<p class="premise">Стационарные датчики замолчали. Один обход — от нижнего кордона до вышки, пока река не вышла из берегов.</p>
 			<div class="start-row">
 				<button id="start" class="primary" type="button" disabled><span id="start-label">Подготовка маршрута…</span><svg aria-hidden="true"><use href="#arrow-icon"/></svg></button>
+				<button id="intro-saves" class="utility" type="button" aria-haspopup="dialog" disabled>Сохранения</button>
 				<span class="duration">Один обход <i></i> Два маршрута</span>
 			</div>
 			<details class="manual">
@@ -147,11 +148,29 @@
 			<div class="briefing-actions">
 				<button id="resume" class="primary" type="button">Вернуться на тропу <svg aria-hidden="true"><use href="#arrow-icon"/></svg></button>
 				<button id="pause-map" class="utility" type="button" aria-controls="map-panel">Карта и журнал</button>
+				<button id="pause-saves" class="utility" type="button" aria-haspopup="dialog">Сохранения</button>
 				<button id="restart" class="utility" type="button">Начать заново</button>
 				<button id="hide-interface" class="quiet" type="button">Только пейзаж</button>
 			</div>
 		</section>
 	</main>
+	<dialog id="saves" class="panel briefing saves" aria-labelledby="saves-title">
+		<header class="panel-header">
+			<div><p class="eyebrow">ПОЛЕВОЙ ЖУРНАЛ</p><h2 id="saves-title">Сохранения</h2></div>
+			<button id="close-saves" class="utility" type="button" aria-label="Закрыть сохранения" autofocus>Закрыть ×</button>
+		</header>
+		<div id="slots" role="radiogroup" aria-label="Слоты в этом браузере"></div>
+		<div class="slot-actions">
+			<button id="save" class="primary" type="button">Сохранить</button>
+			<button id="load" class="utility" type="button">Загрузить</button>
+		</div>
+		<p id="save-status" role="status" aria-atomic="true"></p>
+		<div class="file-actions">
+			<button id="import-save" class="utility" type="button">Открыть JSON</button>
+			<input id="save-file" type="file" accept=".json,application/json" hidden>
+			<button id="export-save" class="utility" type="button">Скачать JSON</button>
+		</div>
+	</dialog>
 	<button id="show-interface" class="utility" type="button" hidden>Вернуть меню</button>
 	<p id="fatal" role="alert" hidden></p>
 	<noscript>Для запуска игры включите JavaScript.</noscript>

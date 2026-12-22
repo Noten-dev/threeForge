@@ -74,7 +74,10 @@ body:not([data-screen="intro"]) .masthead { display: none; }
 .intro h1 em { font-weight: inherit; }
 .intro h1 em span { color: var(--amber); }
 .premise { max-width: 37ch; margin-top: 29px; color: var(--muted); font-size: clamp(.91rem, 1.23vw, 1.1rem); line-height: 1.65; }
-.start-row { gap: 20px; margin-top: 27px; flex-wrap: wrap; }
+.start-row { gap: 12px; margin-top: 27px; flex-wrap: wrap; }
+.start-row .utility { min-height: 52px; }
+#intro-saves, #pause-saves { -webkit-tap-highlight-color: transparent; }
+#intro-saves:active, #pause-saves:active { border-color: var(--amber); }
 .primary, .utility, .quiet, .capture {
 	display: inline-flex; gap: 10px; align-items: center; justify-content: center; min-height: 44px;
 	border: 1px solid var(--line); border-radius: 3px; padding: 10px 15px;
@@ -172,6 +175,27 @@ body[data-screen="ending"] #restart:hover { background: #ffce95; }
 .settings select { background: #171d17; border: 1px solid var(--line); border-radius: 3px; padding: 6px; color: var(--ivory); min-height: 39px; }
 .settings input { accent-color: var(--amber); width: 21px; height: 21px; margin: 0 7px; }
 .pause-manual { margin-top: 12px; }
+.saves {
+	width: min(460px, calc(100% - 24px)); max-width: none; max-height: calc(100dvh - 32px);
+	padding: clamp(16px, 4vw, 28px); color: var(--ivory); background: var(--panel); overscroll-behavior: contain;
+}
+.saves::backdrop { background: #0c140de0; }
+.saves h2 { font-size: clamp(1.7rem, 7.5vw, 2.6rem); }
+.saves button:disabled { opacity: .48; cursor: default; }
+.saves .utility { padding-inline: 10px; }
+#slots { display: grid; gap: 8px; }
+#slots label {
+	display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 12px;
+	background: #161e16ad; border: 1px solid var(--line); border-radius: 4px; cursor: pointer;
+}
+#slots label:has(input:checked) { border-color: var(--amber); background: #34372a; }
+#slots input { margin: 0; width: 16px; height: 16px; accent-color: var(--amber); }
+#slots b { font-size: .85rem; }
+#slots small:not(:empty) { display: block; margin-top: 3px; color: var(--muted); font-size: .76rem; }
+.slot-actions, .file-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.slot-actions button, .file-actions button { flex: auto; }
+.file-actions { border-top: 1px solid var(--line); padding-top: 16px; }
+#save-status { margin-top: 10px; color: var(--muted); font-size: .8rem; line-height: 1.45; min-height: 1.45em; }
 #show-interface { position: fixed; right: max(var(--edge), env(safe-area-inset-right)); bottom: var(--bottom); opacity: .55; }
 #show-interface:hover, #show-interface:focus-visible { opacity: 1; }
 .choices { display: grid; gap: 8px; margin-top: 21px; }

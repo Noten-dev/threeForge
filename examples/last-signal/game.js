@@ -4,7 +4,7 @@ import { createInterface } from './interface.js';
 import { buildWorld } from './world.js';
 import { buildEquipment, buildRadio } from './equipment.js';
 import { SITES, MAIN_TRAIL, EAST_TRAIL } from './route.js';
-import { advance, createRun, objective, prompts, report } from './state.js';
+import { MAX_PITCH, advance, captureProgress, createRun, insideValley, objective, prompts, report, restoreRun } from './state.js';
 import { webglSession } from '../webgl-recovery.js';
 
 const solidGroup = 1, playerGroup = 2, probeGroup = 4, sensorGroup = 8;
@@ -37,6 +37,7 @@ async function mount() {
 		let captionIndex = 0, captionClock = 0, viewClock = 0, stride = 0, mood = 'start';
 		const touchKeys = new Set(), nearby = new Set();
 		const actions = { start, pause, resume, restart, map, interact, choose,
+			capture: () => captureProgress(run, controller, detourReached), restore,
 			quality: setQuality, mute, move, look, lock };
 		const ui = own(createInterface({ actions, sites: SITES, mainTrail: MAIN_TRAIL, eastTrail: EAST_TRAIL }));
 		const renderer = own(new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' }));
@@ -81,22 +82,27 @@ async function mount() {
 		const radio = own(buildRadio(engine, camera));
 		const sparks = particles.createSystem({ capacity: 96, additive: true });
 		const input = own(new TF.InputManager(canvas));
+		input.setContext('playing')
+			.bindAxis('pan', 'ArrowLeft', 'ArrowRight')
+			.bindAxis('tilt', 'ArrowUp', 'ArrowDown')
+			.setContext('intro');
 		const controllerInput = {
 			get pointerLocked() { return input.pointerLocked; },
 			consumeMouseDelta: out => input.consumeMouseDelta(out),
 			isKeyDown: code => input.isKeyDown(code) || touchKeys.has(code),
 		};
-		const controller = new TF.FirstPersonController({ camera, input: controllerInput, groundFn: ground,
+		const controller = new TF.FirstPersonController({ camera, input: controllerInput, groundFn: ground, maxPitch: MAX_PITCH,
 			capsule: { world: physics, collisionGroup: playerGroup, collisionMask: solidGroup, stepHeight: .45 },
 			speed: 3.35, sprintSpeed: 5.55, jumpSpeed: 0, headBobAmp: reducedMotion ? 0 : .028, enabled: false,
 		});
 		controller.attach(engine, -12);
 		cleanups.push(() => controller.detach());
 		const probe = physics.addBody({ mass: 0, radius: .26, sensor: true, collisionGroup: probeGroup, collisionMask: sensorGroup });
+		const sensors = [];
 		for (const [site, target] of Object.entries(targets)) {
 			const width = site === 'mark' ? 5.5 : 3.75;
-			physics.addBody({ mass: 0, shape: 'box', sensor: true, position: target,
-				halfExtents: new THREE.Vector3(width, 3.3, width), userData: site, collisionGroup: sensorGroup, collisionMask: probeGroup });
+			sensors.push(physics.addBody({ mass: 0, shape: 'box', sensor: true, position: target,
+				halfExtents: new THREE.Vector3(width, 3.3, width), userData: site, collisionGroup: sensorGroup, collisionMask: probeGroup }));
 		}
 		function contact({ a, b }, entered) {
 			const sensor = a === probe ? b : b === probe ? a : null;
@@ -113,7 +119,7 @@ async function mount() {
 		engine.addSystem({ fixedUpdate(dt) {
 			if (screen !== 'playing') return;
 			const { x, y, z } = controller.feet;
-			if (Math.abs(x) > 62 || z < -92 || z > 48 || y < world.waterLevel - 4) {
+			if (!insideValley(x, y, z)) {
 				const safe = detourReached ? SITES.mark : SITES.spawn;
 				teleport(safe.x, safe.z);
 				hint = 'Мира вернулась на тропу.';
@@ -137,11 +143,11 @@ async function mount() {
 			if (reachable(phase)) return phase;
 			return (phase === 'relay' || phase === 'tower') && route === 'detour' && !mark && reachable('mark') ? 'mark' : null;
 		}
-		function advanceScene(next) {
+		function advanceScene(next, immediate = false) {
 			mood = next;
 			if (next === 'rain') {
-				weather.setMode('rain');
-				sky.setLook('clear-noon', { time: 17.48, fog: { color: 0x899eaa, distanceScale: 2.8 }, clouds: { coverage: .82 } }, { duration: 3.5 });
+				weather.setMode('rain', immediate);
+				sky.setLook('clear-noon', { time: 17.48, fog: { color: 0x899eaa, distanceScale: 2.8 }, clouds: { coverage: .82 } }, { duration: immediate ? 0 : 3.5 });
 			} else if (next === 'ending') {
 				weather.setMode('clear');
 				sky.setLook('coral-sunset', { time: 17.65, fog: { color: 0xd5a785, distanceScale: 5 }, clouds: { coverage: .44 } }, { duration: 2.4 });
@@ -217,18 +223,18 @@ async function mount() {
 		function look(dx, dy) {
 			if (screen !== 'playing') return;
 			controller.yaw -= dx * .004;
-			controller.pitch = clamp(controller.pitch - dy * .004, -1.35, 1.35);
+			controller.pitch = clamp(controller.pitch - dy * .004, -MAX_PITCH, MAX_PITCH);
 		}
 		function controlLook(dt) {
-			const axis = (plus, minus) => Number(input.isKeyDown(plus)) - Number(input.isKeyDown(minus));
-			look(axis('ArrowRight', 'ArrowLeft') * dt * 500, axis('ArrowDown', 'ArrowUp') * dt * 330);
+			look(input.axis('pan') * dt * 500, input.axis('tilt') * dt * 330);
 		}
 		function lock() { if (screen === 'playing' && !coarse && !test) input.lockPointer(); }
 		function setScreen(next) {
 			screen = next;
+			input.setContext(next);
 			controller.enabled = next === 'playing';
 			if (!controller.enabled) {
-				touchKeys.clear(); input.keys.clear();
+				touchKeys.clear();
 				if (input.pointerLocked) input.unlockPointer();
 			}
 			render();
@@ -239,11 +245,18 @@ async function mount() {
 			if (screen === 'map') setScreen(returnScreen);
 			else if (screen === 'playing' || screen === 'pause') { returnScreen = screen; setScreen('map'); }
 		}
-		function teleport(x, z) {
-			controller.teleport(x, ground(x, z), z);
+		function teleport(x, z, y = ground(x, z)) {
+			controller.teleport(x, y, z);
 			camera.position.copy(controller.feet);
 			camera.position.y += controller.eyeHeight;
 			camera.rotation.set(controller.pitch, controller.yaw, 0, 'YXZ');
+			// Повторная загрузка внутри того же датчика не даёт нового contactenter.
+			probe.position.set(x, y + .8, z);
+			nearby.clear();
+			const bounds = new THREE.Box3();
+			for (const sensor of sensors) {
+				if (sensor.getBounds(bounds).distanceToPoint(probe.position) <= probe.radius) nearby.add(sensor.userData);
+			}
 			post.resetHistory();
 		}
 		function spawn() {
@@ -254,11 +267,31 @@ async function mount() {
 			if (!advance(run, 'start')) return;
 			audioStart(); spawn(); setScreen('playing');
 		}
+		function resetProgress(next, reached) {
+			run = next; hint = ''; detourReached = reached;
+			captionIndex = run.log.length; captionClock = 0; stride = 0;
+			sparks.clear();
+			scenery.restoreGate(run.route === 'clear');
+			equipment.reset();
+			if (run.phase === 'tower') equipment.takeRelay();
+			advanceScene(run.phase === 'intro' || run.phase === 'gauge' ? 'start' : 'rain', true);
+		}
 		function restart() {
-			run = createRun(); nearby.clear(); hint = ''; detourReached = false;
-			captionIndex = 0; captionClock = 0; stride = 0;
-			scenery.resetGate(); equipment.reset(); advanceScene('start');
+			resetProgress(createRun(), false);
 			start();
+		}
+		function restore(state) {
+			const next = restoreRun(state);
+			if (!next || disposed || !input.enabled) return false;
+			audioStart();
+			resetProgress(next, state.detourReached);
+			controller.yaw = state.yaw; controller.pitch = state.pitch;
+			const [x, y, z] = state.feet;
+			teleport(x, z, y);
+			// До снятия паузы нужна и дальняя часть тропы, видимая между деревьями.
+			world.streamer.preload(3);
+			setScreen('playing');
+			return true;
 		}
 		function resize() {
 			const width = ui.viewport.clientWidth || innerWidth, height = ui.viewport.clientHeight || innerHeight;
@@ -314,7 +347,7 @@ async function mount() {
 			if (!controller.enabled || engine.stats.simSteps > 0) input.endFrame();
 		} }, 65);
 		on(window, 'keydown', event => {
-			if (!input.enabled) return;
+			if (!input.enabled || ui.savesOpen) return;
 			if (event.repeat && !event.code.startsWith('Arrow')) return;
 			if (event.code === 'Escape') {
 				if (screen === 'map') map(); else if (screen === 'choice') setScreen('playing'); else if (screen === 'pause') resume(); else pause();
@@ -349,6 +382,8 @@ async function mount() {
 			},
 			steer(x, z) { controller.yaw = Math.atan2(controller.feet.x - x, controller.feet.z - z); controller.pitch = 0; },
 			snapshot: () => ({ phase: run.phase, screen, route: run.route, mark: run.mark, mood, weather: weather.mode,
+				yaw: controller.yaw, pitch: controller.pitch, journal: run.journal.slice(), radio: captionIndex < run.log.length,
+				gateGround: scenery.gateGround, loaded: !!world.streamer.getChunkAt(controller.feet.x, controller.feet.z),
 				feet: controller.feet.toArray(), nearby: [...nearby], target: currentTarget(), detourReached, chunks: world.streamer.chunks.size,
 				quality, reflections: world.water?.planarReflection?.enabled, audio: audio.ctx?.state }),
 		};

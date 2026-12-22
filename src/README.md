@@ -424,10 +424,14 @@ node src/tools/dev/physics-perf.mjs "$prefix"
 - модуль импортируется и проходит smoke-тест в Node 20 + three@0.186.0.
 
 
-## Игра и студия атмосферы
+## Игры и студия атмосферы
 
 После `npm run serve`:
 
+- [Последний сигнал](../examples/last-signal.html) — лесной обход с двумя маршрутами,
+  [сохранениями в IndexedDB и обменом JSON](../examples/last-signal/README.md#сохранения).
+  Откройте «Сохранения» на стартовом экране или из паузы. Для проверки обеих
+  веток с перезагрузкой запустите `npm run test:last-signal:webgl`.
 - [Эхо Кузни](../examples/echo-forge.html): пять святилищ, стражи, клинок,
   импульс с деформацией рельефа, карта, checkpoint и победа.
 - [Студия атмосферы](../examples/atmosphere-studio.html): семь исходных настроений,

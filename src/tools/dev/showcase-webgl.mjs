@@ -56,6 +56,9 @@ try {
 	await page.getByRole('listbox', { name: 'Экспорты API' }).selectOption('WaterSurface');
 	assert.equal(await page.locator('#api-explorer h3').textContent(), 'WaterSurface');
 	await page.screenshot({ path: `${out}/laboratory-api.png`, timeout: screenshotTimeout });
+	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('SaveStore');
+	assert.equal(await page.locator('#api-explorer h3').textContent(), 'SaveStore');
+	assert.equal(await page.getByRole('link', { name: /Открыть игровой пример/ }).getAttribute('href'), '/examples/last-signal.html');
 	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('no-such-api-xyz');
 	assert.equal(await page.locator('#api-explorer article').textContent(), '');
 	await page.getByRole('searchbox', { name: 'Поиск API' }).fill('');

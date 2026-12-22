@@ -3509,6 +3509,8 @@ const FirstPersonController = class extends EventDispatcher {
 	teleport(x, y, z) {
 		this.feet.set(x, y !== undefined && y !== null ? y : this.groundHeightAt(x, z), z);
 		this.velocity.set(0, 0, 0);
+		this.moveAxis.set(0, 0);
+		this.speedRatio = this.bobPhase = this.bobOffset = 0;
 		this.onGround = this._capsule === null;
 		if (this._capsule !== null) {
 			this._capsule.support = null;
@@ -7998,6 +8000,8 @@ const InputManager = class extends EventDispatcher {
 		this._lookDrag = false;
 		this._actions = new Map();
 		this._axes = new Map();
+		this._context = 'default';
+		this._contexts = new Map([[this._context, { actions: this._actions, axes: this._axes }]]);
 		this._boundCodes = new Set();
 		this.pointerLocked = false;
 		this.gamepadIndex = null;
@@ -8006,6 +8010,7 @@ const InputManager = class extends EventDispatcher {
 		this._gamepadCache = null;
 		this._gamepadCached = false;
 		this._gamepadButtons = new Set();
+		this._ignoredButtons = new Set();
 		this._onKeyDown = this._onKeyDown.bind(this);
 		this._onKeyUp = this._onKeyUp.bind(this);
 		this._onMouseMove = this._onMouseMove.bind(this);
@@ -8063,22 +8068,68 @@ const InputManager = class extends EventDispatcher {
 		return this;
 	}
 
+	/** Переключить набор привязок и очистить ввод предыдущего экрана. */
+	setContext(name) {
+		if (typeof name !== 'string' || !name.trim()) throw new TypeError('InputManager: ожидается имя контекста');
+		if (name === this._context) return this;
+		let context = this._contexts.get(name);
+		if (!context) {
+			context = { actions: new Map(), axes: new Map() };
+			this._contexts.set(name, context);
+		}
+		this.gamepad();
+		this._resetState(true);
+		this._context = name;
+		this._actions = context.actions;
+		this._axes = context.axes;
+		this._refreshBoundCodes();
+		return this;
+	}
+
+	// Редкие изменения настроек. Одна клавиша может принадлежать нескольким действиям и осям.
+	_refreshBoundCodes() {
+		this._boundCodes.clear();
+		for (const set of this._actions.values()) {
+			for (const code of set) {
+				if (!code.startsWith('Mouse') && !code.startsWith('Gamepad')) this._boundCodes.add(code);
+			}
+		}
+		for (const { negative, positive } of this._axes.values()) {
+			if (negative) this._boundCodes.add(String(negative));
+			if (positive) this._boundCodes.add(String(positive));
+		}
+	}
+
 	/** Привязки: KeyboardEvent.code, MouseN или GamepadN (индекс кнопки). */
 	bind(action, ...codes) {
 		let set = this._actions.get(action);
 		if (set === undefined) { set = new Set(); this._actions.set(action, set); }
-		for (const code of codes) {
-			const c = String(code);
-			set.add(c);
-			if (!c.startsWith('Mouse') && !c.startsWith('Gamepad')) this._boundCodes.add(c);
-		}
+		for (const code of codes) set.add(String(code));
+		this._refreshBoundCodes();
+		return this;
+	}
+
+	/** Заменить все кнопки действия в активном контексте. */
+	rebind(action, ...codes) {
+		this._actions.delete(action);
+		return this.bind(action, ...codes);
+	}
+
+	/** Снять привязки действия в активном контексте. */
+	unbind(action) {
+		if (this._actions.delete(action)) this._refreshBoundCodes();
 		return this;
 	}
 
 	bindAxis(axis, negativeCode, positiveCode, gamepadAxis = null) {
 		this._axes.set(axis, { negative: negativeCode, positive: positiveCode, gamepadAxis });
-		if (negativeCode) this._boundCodes.add(String(negativeCode));
-		if (positiveCode) this._boundCodes.add(String(positiveCode));
+		this._refreshBoundCodes();
+		return this;
+	}
+
+	/** Снять привязку оси в активном контексте. */
+	unbindAxis(axis) {
+		if (this._axes.delete(axis)) this._refreshBoundCodes();
 		return this;
 	}
 
@@ -8166,7 +8217,12 @@ const InputManager = class extends EventDispatcher {
 		this._gamepadCached = true;
 		this._gamepadCache = null;
 		if (this.enabled && typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
-			const pads = navigator.getGamepads();
+			let pads;
+			try { pads = navigator.getGamepads(); }
+			catch (error) {
+				if (error.name !== 'SecurityError') throw error;
+				pads = [];
+			}
 			if (this.gamepadIndex !== null) {
 				const pad = pads[this.gamepadIndex];
 				if (pad && pad.connected) this._gamepadCache = pad;
@@ -8177,6 +8233,9 @@ const InputManager = class extends EventDispatcher {
 			}
 		}
 		const buttons = this._gamepadCache !== null ? this._gamepadCache.buttons : [];
+		for (const code of this._ignoredButtons) {
+			if (!buttons[Number(code.slice(7))]?.pressed) this._ignoredButtons.delete(code);
+		}
 		for (const code of this._gamepadButtons) {
 			const button = buttons[Number(code.slice(7))];
 			if (!button || !button.pressed) {
@@ -8187,7 +8246,7 @@ const InputManager = class extends EventDispatcher {
 		for (let i = 0; i < buttons.length; i++) {
 			if (!buttons[i].pressed) continue;
 			const code = 'Gamepad' + i;
-			if (!this._gamepadButtons.has(code)) {
+			if (!this._ignoredButtons.has(code) && !this._gamepadButtons.has(code)) {
 				this._gamepadButtons.add(code);
 				this._pressed.add(code);
 			}
@@ -8251,8 +8310,7 @@ const InputManager = class extends EventDispatcher {
 
 	_onKeyUp(event) {
 		if (!this.enabled) return;
-		this.keys.delete(event.code);
-		this._released.add(event.code);
+		if (this.keys.delete(event.code)) this._released.add(event.code);
 		this.dispatchEvent({ type: 'keyup', code: event.code, event });
 	}
 
@@ -8276,9 +8334,8 @@ const InputManager = class extends EventDispatcher {
 
 	_onMouseUp(event) {
 		if (!this.enabled) return;
-		this.mouseButtons.delete(event.button);
+		if (this.mouseButtons.delete(event.button)) this._released.add('Mouse' + event.button);
 		if (event.button === 0) this._lookDrag = false;
-		this._released.add('Mouse' + event.button);
 	}
 
 	_onWheel(event) {
@@ -8291,13 +8348,18 @@ const InputManager = class extends EventDispatcher {
 		this.dispatchEvent({ type: 'pointerlockchange', locked: this.pointerLocked });
 	}
 
-	_resetState() {
+	_resetState(changingContext = false) {
 		this.keys.clear();
 		this.mouseButtons.clear();
 		this._lookDrag = false;
+		if (changingContext) {
+			for (const code of this._gamepadButtons) this._ignoredButtons.add(code);
+		} else {
+			this._ignoredButtons.clear();
+			this._gamepadCache = null;
+			this._gamepadCached = false;
+		}
 		this._gamepadButtons.clear();
-		this._gamepadCache = null;
-		this._gamepadCached = false;
 		this._pressed.clear();
 		this._released.clear();
 		this.mouse.dx = 0;
@@ -8315,6 +8377,7 @@ const InputManager = class extends EventDispatcher {
 		this.disconnect();
 		this._actions.clear();
 		this._axes.clear();
+		this._contexts.clear();
 		this._boundCodes.clear();
 	}
 };
@@ -11975,7 +12038,21 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		else this.focusPosition.copy(f);
 	}
 
+	/**
+	 * Синхронно подготовить ближайшие кольца перед первым кадром или после телепорта.
+	 * @param {number} [radius=1] Радиус в чанках, ограничен viewDistance. Ноль — только центральный чанк.
+	 * @returns {this}
+	 */
+	preload(radius = 1) {
+		if (!Number.isSafeInteger(radius) || radius < 0) throw new RangeError('TerrainStreamer.preload: нужен целый радиус ≥ 0');
+		return this._stream(radius);
+	}
+
 	update() {
+		return this._stream(-1);
+	}
+
+	_stream(syncRadius) {
 		if (this._disposed === true) return this;
 		this._expireStaleRequests(_tfNow());
 		this._updateFocus();
@@ -11984,7 +12061,8 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		const ccx = Math.floor(fp.x / size);
 		const ccz = Math.floor(fp.z / size);
 		const R = this.viewDistance;
-		if (this._lastCenter === null || this._lastCenter.x !== ccx || this._lastCenter.z !== ccz ||
+		const preload = syncRadius >= 0;
+		if (preload || this._lastCenter === null || this._lastCenter.x !== ccx || this._lastCenter.z !== ccz ||
 			this._lastCenter.radius !== R) {
 			this._lastCenter = { x: ccx, z: ccz, radius: R };
 			this._queue.length = 0;
@@ -11994,7 +12072,8 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 					const ring = Math.max(Math.abs(dx), Math.abs(dz));
 					const seg = this._segmentsForRing(ring);
 					const job = this._makeJob(cx, cz, seg, ccx, ccz);
-					if (this._jobStillNeeded(job) && !this._jobInFlight(job)) {
+					// Поздний ответ воркера отсеется по _jobStillNeeded в _onWorkerMessage.
+					if (this._jobStillNeeded(job) && (ring <= syncRadius || !this._jobInFlight(job))) {
 						job.prio = ring;
 						this._queue.push(job);
 					}
@@ -12013,11 +12092,12 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 		let builtThisFrame = 0;
 		while (this._queue.length > 0) {
 			const job = this._queue[0];
+			if (preload && job.prio > syncRadius) break;
 			if (!this._jobStillNeeded(job)) {
 				this._queue.shift();
 				continue;
 			}
-			if (!job.sync && !this._dirty.has(job.key) && this.workers > 0 && this._checkWorkerHealth()) {
+			if (!preload && !job.sync && !this._dirty.has(job.key) && this.workers > 0 && this._checkWorkerHealth()) {
 				if (this._countBuildsInFlight() >= this.maxInFlight) break;
 				const entry = this._freeWorker();
 				if (entry === null) break;
@@ -12025,7 +12105,7 @@ const TerrainStreamer = class extends THREE.EventDispatcher {
 				this._dispatchWorker(entry, job);
 				continue;
 			}
-			if (builtThisFrame > 0 && _tfNow() - t0 > this.budgetMs) break;
+			if (!preload && builtThisFrame > 0 && _tfNow() - t0 > this.budgetMs) break;
 			this._queue.shift();
 			this._dirty.delete(job.key);
 			this._buildSync(job);
@@ -20232,6 +20312,126 @@ function createEnvironmentLighting(options = {}) {
 	return system;
 }
 
+/* --- Gameplay Kit: версионированные сохранения ----------------------- */
+
+function tfSaveName(value, field) {
+	if (typeof value !== 'string' || !value.trim()) throw new TypeError('SaveStore: укажите ' + field);
+	return value;
+}
+
+// JSON.stringify молча теряет undefined, превращает NaN в null и вызывает
+// toJSON у объектов сцены. Принимаем только дерево обычных данных.
+function tfCheckSaveData(value, parents = new Set()) {
+	if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return;
+	if (typeof value !== 'object' || parents.has(value) || typeof value.toJSON === 'function') {
+		throw new TypeError('SaveStore: ожидаются данные JSON без циклов');
+	}
+	parents.add(value);
+	if (Array.isArray(value)) {
+		if (Object.keys(value).length !== value.length) throw new TypeError('SaveStore: неверный массив');
+		for (const item of value) tfCheckSaveData(item, parents);
+	} else {
+		const proto = Object.getPrototypeOf(value);
+		if (proto !== Object.prototype && proto !== null) throw new TypeError('SaveStore: ожидается обычный объект');
+		for (const key of Object.keys(value)) tfCheckSaveData(value[key], parents);
+	}
+	parents.delete(value);
+}
+
+/**
+ * Слоты одной игры в IndexedDB и независимый от браузера обмен JSON.
+ * @param {object} options
+ * @param {string} options.game Стабильный идентификатор игры.
+ * @param {number} [options.version=1] Версия формата данных игры.
+ * @param {(state:object)=>boolean} [options.validate] Синхронная проверка правил игры.
+ */
+const SaveStore = class {
+	constructor({ game, version = 1, validate = null }) {
+		this.game = tfSaveName(game, 'идентификатор игры');
+		if (!Number.isSafeInteger(version) || version < 1) throw new TypeError('SaveStore: неверная версия');
+		if (validate !== null && typeof validate !== 'function') throw new TypeError('SaveStore: ожидается функция validate');
+		this.version = version;
+		this.validate = validate;
+	}
+
+	_check(state) {
+		if (!state || typeof state !== 'object' || Array.isArray(state)) throw new TypeError('SaveStore: ожидается объект состояния');
+		tfCheckSaveData(state);
+		if (this.validate && this.validate(state) !== true) throw new Error('SaveStore: неверное состояние игры');
+	}
+
+	/** Проверить состояние и вернуть переносимую строку JSON. */
+	encode(state) {
+		this._check(state);
+		return JSON.stringify({ game: this.game, version: this.version, state });
+	}
+
+	/** Проверить игру, версию и данные без изменения слотов. */
+	decode(json) {
+		if (typeof json !== 'string') throw new TypeError('SaveStore: ожидается строка JSON');
+		const data = JSON.parse(json);
+		if (data?.game !== this.game) throw new Error('SaveStore: сохранение другой игры');
+		if (data.version !== this.version) throw new Error('SaveStore: несовместимая версия');
+		this._check(data.state);
+		return data.state;
+	}
+
+	_request(mode, operation) {
+		return new Promise((resolve, reject) => {
+			if (!globalThis.indexedDB) throw new Error('SaveStore: IndexedDB недоступна');
+			const open = globalThis.indexedDB.open('threeforge:saves:' + this.game, 1);
+			let blocked = false;
+			open.onblocked = () => {
+				blocked = true;
+				reject(new Error('SaveStore: IndexedDB заблокирована другой вкладкой'));
+			};
+			open.onerror = () => reject(open.error);
+			open.onupgradeneeded = () => open.result.createObjectStore('slots');
+			open.onsuccess = () => {
+				const db = open.result;
+				try {
+					if (blocked) return;
+					const tx = db.transaction('slots', mode);
+					const request = operation(tx.objectStore('slots'));
+					// Успешный put ещё не означает, что транзакция записана на диск.
+					tx.oncomplete = () => resolve(request.result);
+					tx.onabort = () => reject(tx.error ?? new Error('SaveStore: транзакция отменена'));
+				} catch (error) {
+					reject(error);
+				} finally {
+					// close ждёт завершения уже запущенной транзакции.
+					db.close();
+				}
+			};
+		});
+	}
+
+	/** Снимок делается сразу. С overwrite:false занятый слот отклоняется самой транзакцией. */
+	async save(slot, state, { overwrite = true } = {}) {
+		tfSaveName(slot, 'слот');
+		const json = this.encode(state);
+		await this._request('readwrite', store => overwrite ? store.put(json, slot) : store.add(json, slot));
+	}
+
+	/** Вернуть проверенную копию состояния или null для пустого слота. */
+	async load(slot) {
+		tfSaveName(slot, 'слот');
+		const json = await this._request('readonly', store => store.get(slot));
+		return json === undefined ? null : this.decode(json);
+	}
+
+	/** Имена занятых слотов, включая слоты других версий игры. */
+	async list() {
+		return this._request('readonly', store => store.getAllKeys());
+	}
+
+	/** Удалить один слот, в том числе повреждённый или устаревший. */
+	async remove(slot) {
+		tfSaveName(slot, 'слот');
+		await this._request('readwrite', store => store.delete(slot));
+	}
+};
+
 export {
 	Engine, InstancedBatcher, CullGroup,
 	SunLight, SunLightShadow, PointLight, SunCycle,
@@ -20262,7 +20462,7 @@ export {
 	createPRNG, SimplexNoise, fbm, SIMPLEX_GRAD3, SIMPLEX_F2, SIMPLEX_G2,
 	Terrain, TerrainHeightfield, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_ROCK, TERRAIN_GRASS_A, TERRAIN_GRASS_B,
 	RigidBody, SpatialHashGrid, PhysicsWorld,
-	InputManager, AudioManager,
+	InputManager, AudioManager, SaveStore,
 	TF_FS_VERT, TF_AO_FRAG, TF_AO_BLUR_FRAG, TF_COMPOSITE_FRAG, TF_DEBUG_FRAG,
 	TF_FXAA_FRAG, TF_NORMAL_VERT, TF_NORMAL_FRAG, PostPipeline,
 	TF_VELOCITY_VERT, TF_VELOCITY_FRAG, TF_TAA_RESOLVE_FRAG, TF_TAA_BLIT_FRAG,

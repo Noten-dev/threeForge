@@ -1,3 +1,5 @@
+export const VALLEY = { waterLevel: .48, amplitude: 122 };
+
 export const SITES = {
 	spawn: { x: 0, z: 28, label: 'Кордон' },
 	gauge: { x: 0, z: 10, label: 'Мерный створ' },

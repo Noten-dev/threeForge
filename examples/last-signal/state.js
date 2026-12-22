@@ -1,3 +1,7 @@
+import { VALLEY } from './route.js';
+
+export const MAX_PITCH = 1.52;
+
 const lines = {
 	arrival: { speaker: 'Лев', text: 'Мира, это Северный створ. Назови мне что-нибудь, чего нет на карте.' },
 	start: { speaker: 'Мира', text: 'Пахнет свежим деревом. Даже под дождём. Иду к мерной рейке, на север.' },
@@ -16,7 +20,7 @@ export const prompts = {
 };
 
 export function createRun() {
-	return { phase: 'intro', route: null, mark: false, log: [] };
+	return { phase: 'intro', route: null, mark: false, log: [], journal: [] };
 }
 
 export function advance(run, action) {
@@ -35,8 +39,36 @@ export function advance(run, action) {
 	} else if (phase === 'tower' && action === 'tower') {
 		run.phase = 'ending'; said = [lines.tower];
 	} else return false;
+	run.journal.push(action);
 	run.log.push(...said);
 	return true;
+}
+
+// Сохраняем ID действий и объектов, а не переведённые реплики или ссылки на меши.
+export function captureProgress(run, controller, detourReached) {
+	return {
+		savedAt: Date.now(), phase: run.phase, route: run.route, detourReached,
+		journal: run.journal.slice(), feet: controller.feet.toArray(),
+		yaw: controller.yaw % (2 * Math.PI), pitch: controller.pitch,
+	};
+}
+
+export function insideValley(x, y, z) {
+	return Math.abs(x) <= 62 && z >= -92 && z <= 48 && y >= VALLEY.waterLevel - 4 && y <= VALLEY.amplitude;
+}
+
+/** Восстановить только сюжет. До завершения проверки живая сцена не меняется. */
+export function restoreRun({ savedAt, phase, route, detourReached, journal, feet, yaw, pitch }) {
+	if (!Number.isSafeInteger(savedAt) || savedAt < 0 || !Number.isFinite(new Date(savedAt).getTime())
+		|| !Array.isArray(feet) || feet.length !== 3 || !feet.every(Number.isFinite) || !insideValley(...feet)
+		|| !Number.isFinite(yaw) || Math.abs(yaw) > 2 * Math.PI || !Number.isFinite(pitch) || Math.abs(pitch) > MAX_PITCH
+		|| typeof detourReached !== 'boolean' || !Array.isArray(journal) || journal.length > 5) return null;
+	const run = createRun();
+	for (const action of journal) if (!advance(run, action)) return null;
+	if (phase !== run.phase || route !== run.route || phase === 'intro' || phase === 'ending') return null;
+	if (route !== 'detour' && detourReached) return null;
+	if (route === 'detour' && !detourReached && (run.mark || phase === 'tower')) return null;
+	return run;
 }
 
 export function objective(run) {
