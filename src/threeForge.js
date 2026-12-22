@@ -83,6 +83,7 @@ const Engine = class extends EventDispatcher {
 	}
 
 	addSystem(system, priority = 0) {
+		if (this.systems.some(entry => entry.system === system)) return this;
 		const next = this.systems.slice();
 		next.push({ system, priority });
 		next.sort((a, b) => a.priority - b.priority);
@@ -3857,6 +3858,1366 @@ const Hud = class {
 		if (this.available !== true) return this;
 		if (this.root !== null && this.root.parentNode !== null) this.root.parentNode.removeChild(this.root);
 		this.root = this.bar = this.prompt = this.cross = null;
+		return this;
+	}
+};
+
+/* --- GK11: игровые системы ----------------------------------------- */
+
+/**
+ * InteractionSystem — выбор интерактивного объекта перед камерой и событие
+ * взаимодействия. Режим `proximity` берёт ближайший объект в радиусе,
+ * `raycast` — ближайшее пересечение луча из центра экрана. Позволяет не
+ * дублировать в каждой игре проверку «E — взаимодействовать».
+ */
+const InteractionSystem = class extends EventDispatcher {
+	constructor(options = {}) {
+		super();
+		this.camera = options.camera !== undefined && options.camera !== null ? options.camera : null;
+		this.input = options.input !== undefined && options.input !== null ? options.input : null;
+		this.range = Number.isFinite(options.range) && options.range > 0 ? options.range : 3;
+		this.mode = options.mode === 'raycast' ? 'raycast' : 'proximity';
+		this.action = typeof options.action === 'string' && options.action.length > 0 ? options.action : 'interact';
+		this.enabled = options.enabled !== false;
+		this.items = [];
+		this.current = null;
+		this._sys = null;
+		this._engine = null;
+		this._raycaster = null;
+		this._pointer = new Vector2(0, 0);
+		this._world = new Vector3();
+		this._cameraPos = new Vector3();
+	}
+
+	add(object, options = {}) {
+		if (object === null || object === undefined) throw new TypeError('InteractionSystem: нужен Object3D');
+		const item = {
+			object,
+			label: options.label !== undefined ? options.label : null,
+			range: Number.isFinite(options.range) && options.range > 0 ? options.range : this.range,
+			priority: Number.isFinite(options.priority) ? options.priority : 0,
+			enabled: options.enabled !== false,
+			onInteract: typeof options.onInteract === 'function' ? options.onInteract : null,
+			system: this,
+			remove: () => this.remove(item)
+		};
+		this.items.push(item);
+		return item;
+	}
+
+	remove(target) {
+		const index = target !== null && target !== undefined && target.object !== undefined
+			? this.items.indexOf(target)
+			: this.items.findIndex(item => item.object === target);
+		if (index !== -1) {
+			const [item] = this.items.splice(index, 1);
+			if (this.current === item) this._setFocus(null);
+		}
+		return this;
+	}
+
+	clear() {
+		if (this.items.length === 0) return this;
+		this.items.length = 0;
+		if (this.current !== null) this._setFocus(null);
+		return this;
+	}
+
+	getPrompt() {
+		return this.current === null ? '' : this._label(this.current);
+	}
+
+	_label(item) {
+		const label = item.label;
+		if (typeof label === 'function') {
+			const value = label(item, this);
+			return value === null || value === undefined ? '' : String(value);
+		}
+		return label === null || label === undefined ? '' : String(label);
+	}
+
+	_position(object, out) {
+		if (typeof object.getWorldPosition === 'function') object.getWorldPosition(out);
+		else {
+			const p = object.position !== undefined && object.position !== null ? object.position : object;
+			out.set(p.x || 0, p.y || 0, p.z || 0);
+		}
+		return out;
+	}
+
+	_setFocus(next) {
+		if (next === this.current) return;
+		const previous = this.current;
+		this.current = next;
+		this.dispatchEvent({ type: 'focuschange', focus: next, previous });
+	}
+
+	update() {
+		if (!this.enabled || this.camera === null) {
+			this._setFocus(null);
+			return this;
+		}
+		this._position(this.camera, this._cameraPos);
+		let best = null;
+		let bestDistance = Infinity;
+		if (this.mode === 'raycast') {
+			if (this._raycaster === null) this._raycaster = new THREE.Raycaster();
+			this._raycaster.far = this.range;
+			this._raycaster.setFromCamera(this._pointer, this.camera);
+			const objects = [];
+			const byObject = new Map();
+			for (const item of this.items) {
+				if (item.enabled) {
+					item.object.updateWorldMatrix(true, true);
+					objects.push(item.object);
+					byObject.set(item.object, item);
+				}
+			}
+			const hits = this._raycaster.intersectObjects(objects, true);
+			for (const hit of hits) {
+				let node = hit.object;
+				while (node !== null && node !== undefined && !byObject.has(node)) node = node.parent;
+				if (node !== null && node !== undefined) {
+					best = byObject.get(node);
+					bestDistance = hit.distance;
+					break;
+				}
+			}
+		} else {
+			for (const item of this.items) {
+				if (!item.enabled) continue;
+				const distance = this._position(item.object, this._world).distanceTo(this._cameraPos);
+				if (distance > item.range) continue;
+				if (best === null || item.priority > best.priority ||
+					(item.priority === best.priority && distance < bestDistance)) {
+					best = item;
+					bestDistance = distance;
+				}
+			}
+		}
+		this._setFocus(best);
+		if (this.current !== null && this.input !== null && this.input.enabled !== false &&
+			this.input.isPressed(this.action)) this.interact();
+		return this;
+	}
+
+	interact() {
+		if (!this.enabled || this.current === null) return false;
+		const item = this.current;
+		if (item.onInteract !== null) item.onInteract(item, this);
+		this.dispatchEvent({ type: 'interact', focus: item, object: item.object });
+		return true;
+	}
+
+	setEnabled(value) {
+		this.enabled = value === true;
+		if (!this.enabled) this._setFocus(null);
+		return this;
+	}
+
+	attach(engine, priority = 20) {
+		this.detach(this._engine);
+		this._engine = engine;
+		this._sys = { update: () => this.update() };
+		engine.addSystem(this._sys, priority);
+		return this;
+	}
+
+	detach(engine) {
+		const eng = engine !== undefined && engine !== null ? engine : this._engine;
+		if (eng !== null && eng !== undefined && this._sys !== null) eng.removeSystem(this._sys);
+		this._sys = null;
+		this._engine = null;
+		return this;
+	}
+
+	dispose() {
+		this.detach();
+		this.clear();
+		this._listeners = {};
+		return this;
+	}
+};
+
+/**
+ * TriggerVolume — объёмная зона (AABB или сфера) с событиями enter/exit.
+ * Может следовать за Object3D (`object`), чтобы триггер двигался вместе с
+ * дверью, платформой или врагом.
+ */
+const TriggerVolume = class extends EventDispatcher {
+	constructor(options = {}) {
+		super();
+		this.shape = options.shape === 'sphere' ? 'sphere' : 'box';
+		this.position = new Vector3();
+		this.size = new Vector3(1, 1, 1);
+		this.radius = 1;
+		this.quaternion = new Quaternion();
+		this.object = options.object !== undefined && options.object !== null ? options.object : null;
+		this.enabled = options.enabled !== false;
+		this.once = options.once === true;
+		this._consumed = false;
+		this._inside = new Set();
+		this._targets = new Set();
+		this._sys = null;
+		this._engine = null;
+		this._world = new Matrix4();
+		this._inv = new Matrix4();
+		this._local = new Vector3();
+		this._targetPos = new Vector3();
+		this._scale = new Vector3(1, 1, 1);
+		this.configure(options);
+		if (Array.isArray(options.targets)) for (const target of options.targets) this.add(target);
+	}
+
+	configure(options = {}) {
+		if (options.position !== undefined) this.position.fromArray(options.position);
+		if (options.size !== undefined) this.size.fromArray(options.size);
+		if (options.radius !== undefined) this.radius = Number(options.radius);
+		if (options.rotation !== undefined) {
+			this.quaternion.setFromEuler(new THREE.Euler().fromArray(options.rotation));
+		} else if (options.quaternion !== undefined) {
+			this.quaternion.fromArray(options.quaternion);
+		}
+		if (this.shape === 'box') {
+			if (!(this.size.x > 0) || !(this.size.y > 0) || !(this.size.z > 0)) {
+				throw new RangeError('TriggerVolume: size должен быть положительным');
+			}
+		} else if (!(this.radius > 0)) {
+			throw new RangeError('TriggerVolume: radius должен быть > 0');
+		}
+		return this;
+	}
+
+	add(target) {
+		if (target === null || target === undefined) throw new TypeError('TriggerVolume: нужна цель');
+		this._targets.add(target);
+		return this;
+	}
+
+	remove(target) {
+		this._targets.delete(target);
+		this._inside.delete(target);
+		return this;
+	}
+
+	clearTargets() {
+		this._targets.clear();
+		this._inside.clear();
+		return this;
+	}
+
+	contains(target) {
+		if (target === null || target === undefined) return false;
+		if (typeof target.getWorldPosition === 'function') target.getWorldPosition(this._targetPos);
+		else this._targetPos.set(target.x || 0, target.y || 0, target.z || 0);
+		if (this.object !== null) {
+			this.object.updateWorldMatrix(true, false);
+			this._world.copy(this.object.matrixWorld);
+		} else {
+			this._world.compose(this.position, this.quaternion, this._scale);
+		}
+		this._inv.copy(this._world).invert();
+		this._local.copy(this._targetPos).applyMatrix4(this._inv);
+		if (this.shape === 'sphere') return this._local.lengthSq() <= this.radius * this.radius;
+		return Math.abs(this._local.x) <= this.size.x * 0.5 &&
+			Math.abs(this._local.y) <= this.size.y * 0.5 &&
+			Math.abs(this._local.z) <= this.size.z * 0.5;
+	}
+
+	update() {
+		if (!this.enabled) {
+			if (this._inside.size > 0) this._exitAll();
+			return this;
+		}
+		const inside = new Set();
+		for (const target of this._targets) {
+			if (!this.contains(target)) continue;
+			inside.add(target);
+			if (!this._inside.has(target)) {
+				this._inside.add(target);
+				this.dispatchEvent({ type: 'enter', object: target, trigger: this });
+			}
+		}
+		const previous = new Set(this._inside);
+		for (const target of previous) {
+			if (inside.has(target)) continue;
+			this._inside.delete(target);
+			this.dispatchEvent({ type: 'exit', object: target, trigger: this });
+		}
+		if (this.once && inside.size > 0) {
+			this._consumed = true;
+			this.enabled = false;
+			this._inside.clear();
+		}
+		return this;
+	}
+
+	_exitAll() {
+		const previous = new Set(this._inside);
+		for (const target of previous) this.dispatchEvent({ type: 'exit', object: target, trigger: this });
+		this._inside.clear();
+	}
+
+	setEnabled(value) {
+		this.enabled = value === true;
+		if (!this.enabled && this._inside.size > 0) this._exitAll();
+		return this;
+	}
+
+	reset() {
+		this._inside.clear();
+		this._consumed = false;
+		this.enabled = true;
+		return this;
+	}
+
+	attach(engine, priority = 30) {
+		this.detach(this._engine);
+		this._engine = engine;
+		this._sys = { update: () => this.update() };
+		engine.addSystem(this._sys, priority);
+		return this;
+	}
+
+	detach(engine) {
+		const eng = engine !== undefined && engine !== null ? engine : this._engine;
+		if (eng !== null && eng !== undefined && this._sys !== null) eng.removeSystem(this._sys);
+		this._sys = null;
+		this._engine = null;
+		return this;
+	}
+
+	dispose() {
+		this.detach();
+		this.clearTargets();
+		this._listeners = {};
+		return this;
+	}
+};
+
+/**
+ * Inventory — стековый инвентарь без DOM: предметы, лимиты, события и JSON.
+ * `capacity` ограничивает число разных предметов, `maxStack` — количество
+ * одного предмета в стеке.
+ */
+const Inventory = class extends EventDispatcher {
+	constructor(options = {}) {
+		super();
+		this.capacity = Number.isSafeInteger(options.capacity) && options.capacity >= 0 ? options.capacity : Infinity;
+		this.maxStack = Number.isSafeInteger(options.maxStack) && options.maxStack >= 1 ? options.maxStack : 99;
+		this.items = new Map();
+	}
+
+	_checkItem(item) {
+		if (typeof item !== 'string' || item.trim().length === 0) {
+			throw new TypeError('Inventory: имя предмета должно быть непустой строкой');
+		}
+		return item;
+	}
+
+	_checkCount(count) {
+		if (!Number.isSafeInteger(count) || count <= 0) {
+			throw new RangeError('Inventory: количество должно быть положительным целым');
+		}
+		return count;
+	}
+
+	add(item, count = 1) {
+		this._checkItem(item);
+		this._checkCount(count);
+		const current = this.items.get(item) ?? 0;
+		if (!this.items.has(item) && this.capacity !== Infinity && this.items.size >= this.capacity) {
+			this.dispatchEvent({ type: 'full', item, requested: count, added: 0 });
+			return 0;
+		}
+		const added = Math.min(count, Math.max(0, this.maxStack - current));
+		if (added <= 0) {
+			this.dispatchEvent({ type: 'full', item, requested: count, added: 0 });
+			return 0;
+		}
+		this.items.set(item, current + added);
+		this.dispatchEvent({ type: 'add', item, count: added, total: current + added });
+		this.dispatchEvent({ type: 'change', item, total: current + added });
+		return added;
+	}
+
+	remove(item, count = 1) {
+		this._checkItem(item);
+		this._checkCount(count);
+		const current = this.items.get(item);
+		if (current === undefined) return 0;
+		const removed = Math.min(count, current);
+		const total = current - removed;
+		if (total === 0) this.items.delete(item);
+		else this.items.set(item, total);
+		this.dispatchEvent({ type: 'remove', item, count: removed, total });
+		this.dispatchEvent({ type: 'change', item, total });
+		return removed;
+	}
+
+	count(item) {
+		return this.items.get(item) ?? 0;
+	}
+
+	has(item, count = 1) {
+		this._checkCount(count);
+		return this.count(item) >= count;
+	}
+
+	list() {
+		const out = [];
+		for (const [item, count] of this.items) out.push({ item, count });
+		return out;
+	}
+
+	clear() {
+		if (this.items.size === 0) return this;
+		this.items.clear();
+		this.dispatchEvent({ type: 'change', item: null, total: 0 });
+		this.dispatchEvent({ type: 'clear', item: null, total: 0 });
+		return this;
+	}
+
+	toJSON() {
+		return { items: this.list() };
+	}
+
+	load(data) {
+		if (data === null || typeof data !== 'object' || !Array.isArray(data.items)) {
+			throw new TypeError('Inventory: ожидался объект {items:[{item,count}]}');
+		}
+		const next = new Map();
+		for (const entry of data.items) {
+			if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+				throw new TypeError('Inventory: запись предмета должна быть объектом {item,count}');
+			}
+			const item = this._checkItem(entry.item);
+			const count = this._checkCount(entry.count);
+			if (next.has(item)) throw new Error('Inventory: повтор предмета "' + item + '"');
+			if (count > this.maxStack) throw new RangeError('Inventory: стек превышает maxStack');
+			if (this.capacity !== Infinity && next.size >= this.capacity) {
+				throw new RangeError('Inventory: превышена capacity');
+			}
+			next.set(item, count);
+		}
+		this.items = next;
+		this.dispatchEvent({ type: 'load', items: this.list() });
+		return this;
+	}
+
+	static fromJSON(data, options = {}) {
+		return new Inventory(options).load(data);
+	}
+
+	dispose() {
+		this.items.clear();
+		this._listeners = {};
+		return this;
+	}
+};
+
+/**
+ * ObjectiveManager — цели с прогрессом, завершением и сериализацией.
+ * Необязательные цели не блокируют `allcomplete`.
+ */
+const ObjectiveManager = class extends EventDispatcher {
+	constructor(options = {}) {
+		super();
+		this.objectives = new Map();
+		if (Array.isArray(options.objectives)) {
+			for (const objective of options.objectives) {
+				if (objective === null || typeof objective !== 'object' || typeof objective.id !== 'string') {
+					throw new TypeError('ObjectiveManager: ожидается {id, ...}');
+				}
+				this.add(objective.id, objective);
+			}
+		}
+	}
+
+	add(id, options = {}) {
+		if (typeof id !== 'string' || id.trim().length === 0) {
+			throw new TypeError('ObjectiveManager: id цели должен быть непустой строкой');
+		}
+		if (this.objectives.has(id)) throw new Error('ObjectiveManager: цель уже существует: "' + id + '"');
+		const target = options.target !== undefined ? options.target : 1;
+		if (!Number.isSafeInteger(target) || target < 1) {
+			throw new RangeError('ObjectiveManager: target должен быть положительным целым');
+		}
+		const count = options.count !== undefined ? options.count : 0;
+		if (!Number.isSafeInteger(count) || count < 0 || count > target) {
+			throw new RangeError('ObjectiveManager: count должен быть в диапазоне [0, target]');
+		}
+		const objective = {
+			id,
+			title: String(options.title !== undefined ? options.title : id),
+			description: String(options.description !== undefined ? options.description : ''),
+			target,
+			count,
+			optional: options.optional === true,
+			active: options.active !== false,
+			completed: count >= target,
+			manager: this
+		};
+		this.objectives.set(id, objective);
+		this.dispatchEvent({ type: 'add', objective });
+		if (objective.completed) this.dispatchEvent({ type: 'complete', objective });
+		return objective;
+	}
+
+	progress(id, amount = 1) {
+		const objective = this.objectives.get(id);
+		if (objective === undefined) throw new Error('ObjectiveManager: неизвестная цель "' + id + '"');
+		if (!Number.isSafeInteger(amount) || amount < 0) {
+			throw new RangeError('ObjectiveManager: amount должен быть неотрицательным целым');
+		}
+		if (objective.completed || !objective.active) return objective;
+		const previous = objective.count;
+		const next = Math.min(objective.target, previous + amount);
+		if (next === previous) return objective;
+		objective.count = next;
+		if (next >= objective.target) objective.completed = true;
+		this.dispatchEvent({ type: 'progress', objective, previous, amount: next - previous });
+		if (objective.completed) this.dispatchEvent({ type: 'complete', objective });
+		if (this.allComplete()) this.dispatchEvent({ type: 'allcomplete', objectives: this.list() });
+		return objective;
+	}
+
+	complete(id) {
+		const objective = this.objectives.get(id);
+		if (objective === undefined) throw new Error('ObjectiveManager: неизвестная цель "' + id + '"');
+		if (objective.completed) return objective;
+		objective.active = true;
+		return this.progress(id, objective.target - objective.count);
+	}
+
+	setActive(id, active) {
+		const objective = this.objectives.get(id);
+		if (objective === undefined) throw new Error('ObjectiveManager: неизвестная цель "' + id + '"');
+		objective.active = active === true;
+		if (objective.active && objective.completed && this.allComplete()) {
+			this.dispatchEvent({ type: 'allcomplete', objectives: this.list() });
+		}
+		return this;
+	}
+
+	get(id) {
+		return this.objectives.get(id) ?? null;
+	}
+
+	list() {
+		const out = [];
+		for (const objective of this.objectives.values()) {
+			out.push({
+				id: objective.id,
+				title: objective.title,
+				description: objective.description,
+				target: objective.target,
+				count: objective.count,
+				optional: objective.optional,
+				active: objective.active,
+				completed: objective.completed
+			});
+		}
+		return out;
+	}
+
+	isComplete(id) {
+		const objective = this.objectives.get(id);
+		return objective !== undefined && objective.completed;
+	}
+
+	allComplete() {
+		for (const objective of this.objectives.values()) {
+			if (!objective.optional && !objective.completed) return false;
+		}
+		return true;
+	}
+
+	reset() {
+		for (const objective of this.objectives.values()) {
+			objective.count = 0;
+			objective.completed = false;
+			objective.active = true;
+		}
+		this.dispatchEvent({ type: 'reset', objectives: this.list() });
+		return this;
+	}
+
+	toJSON() {
+		return { objectives: this.list() };
+	}
+
+	load(data) {
+		if (data === null || typeof data !== 'object' || !Array.isArray(data.objectives)) {
+			throw new TypeError('ObjectiveManager: ожидался объект {objectives:[...]}');
+		}
+		const next = new Map();
+		for (const entry of data.objectives) {
+			if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+				throw new TypeError('ObjectiveManager: запись цели должна быть объектом');
+			}
+			if (typeof entry.id !== 'string' || entry.id.trim().length === 0) {
+				throw new TypeError('ObjectiveManager: id цели должен быть непустой строкой');
+			}
+			if (next.has(entry.id)) throw new Error('ObjectiveManager: повтор цели "' + entry.id + '"');
+			const target = entry.target !== undefined ? entry.target : 1;
+			const count = entry.count !== undefined ? entry.count : 0;
+			if (!Number.isSafeInteger(target) || target < 1 || !Number.isSafeInteger(count) || count < 0 || count > target) {
+				throw new RangeError('ObjectiveManager: неверный прогресс цели "' + entry.id + '"');
+			}
+			next.set(entry.id, {
+				id: entry.id,
+				title: String(entry.title !== undefined ? entry.title : entry.id),
+				description: String(entry.description !== undefined ? entry.description : ''),
+				target,
+				count,
+				optional: entry.optional === true,
+				active: entry.active !== false,
+				completed: entry.completed === true || count >= target,
+				manager: this
+			});
+		}
+		this.objectives = next;
+		this.dispatchEvent({ type: 'load', objectives: this.list() });
+		return this;
+	}
+
+	static fromJSON(data, options = {}) {
+		const manager = new ObjectiveManager(options);
+		return manager.load(data);
+	}
+
+	dispose() {
+		this.objectives.clear();
+		this._listeners = {};
+		return this;
+	}
+};
+
+/* --- GK12: игровые утилиты ----------------------------------------- */
+
+/**
+ * ObjectPool — пул повторно используемых объектов (пули, эффекты, звуки).
+ * `create` обязателен; `reset` вызывается при выдаче, `dispose` — при
+ * переполнении и очистке. `maxSize` ограничивает число одновременно живых
+ * объектов, `initialSize` прогревает пул.
+ */
+const ObjectPool = class {
+	constructor(options = {}) {
+		if (typeof options.create !== 'function') throw new TypeError('ObjectPool: нужна функция create()');
+		this.create = options.create;
+		this.reset = typeof options.reset === 'function' ? options.reset : null;
+		this.disposeObject = typeof options.dispose === 'function' ? options.dispose : null;
+		this.maxSize = Number.isSafeInteger(options.maxSize) && options.maxSize > 0 ? options.maxSize : Infinity;
+		this.initialSize = Number.isSafeInteger(options.initialSize) && options.initialSize > 0 ? options.initialSize : 0;
+		this.available = [];
+		this.active = new Set();
+		this.created = 0;
+		this.reused = 0;
+		this._prewarm(this.initialSize);
+	}
+
+	_create() {
+		const item = this.create();
+		if (item === null || item === undefined) throw new Error('ObjectPool: create() вернул пустой объект');
+		this.created++;
+		return item;
+	}
+
+	_prewarm(count) {
+		for (let i = 0; i < count; i++) {
+			if (this.available.length >= this.maxSize) break;
+			const item = this._create();
+			if (this.reset !== null) this.reset(item);
+			this.available.push(item);
+		}
+	}
+
+	acquire() {
+		if (this.active.size >= this.maxSize) return null;
+		let item;
+		if (this.available.length > 0) {
+			item = this.available.pop();
+			this.reused++;
+		} else {
+			item = this._create();
+		}
+		this.active.add(item);
+		if (this.reset !== null) this.reset(item);
+		return item;
+	}
+
+	release(item) {
+		if (item === null || item === undefined || !this.active.has(item)) return false;
+		this.active.delete(item);
+		if (this.available.length < this.maxSize) this.available.push(item);
+		else if (this.disposeObject !== null) this.disposeObject(item);
+		return true;
+	}
+
+	releaseAll() {
+		for (const item of this.active) {
+			if (this.available.length < this.maxSize) this.available.push(item);
+			else if (this.disposeObject !== null) this.disposeObject(item);
+		}
+		this.active.clear();
+		return this;
+	}
+
+	stats() {
+		return {
+			available: this.available.length,
+			active: this.active.size,
+			created: this.created,
+			reused: this.reused
+		};
+	}
+
+	clear() {
+		for (const item of this.available) if (this.disposeObject !== null) this.disposeObject(item);
+		this.available.length = 0;
+		for (const item of this.active) if (this.disposeObject !== null) this.disposeObject(item);
+		this.active.clear();
+		return this;
+	}
+
+	dispose() {
+		this.clear();
+		this.create = null;
+		this.reset = null;
+		this.disposeObject = null;
+		return this;
+	}
+};
+
+const TF_EASING = {
+	linear: t => t,
+	inQuad: t => t * t,
+	outQuad: t => 1 - (1 - t) * (1 - t),
+	inOutQuad: t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2,
+	inCubic: t => t * t * t,
+	outCubic: t => 1 - Math.pow(1 - t, 3),
+	inOutCubic: t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2,
+	inSine: t => 1 - Math.cos((t * Math.PI) / 2),
+	outSine: t => Math.sin((t * Math.PI) / 2),
+	inOutSine: t => -(Math.cos(Math.PI * t) - 1) / 2,
+	outBack: t => {
+		const c1 = 1.70158;
+		const c3 = c1 + 1;
+		return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+	},
+	outElastic: t => {
+		if (t === 0 || t === 1) return t;
+		const c4 = (2 * Math.PI) / 3;
+		return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+	}
+};
+
+/**
+ * Tween — одна анимация числа или свойства объекта. Создаётся через
+ * TweenManager.add(); напрямую не экспортируется.
+ */
+const Tween = class {
+	constructor(manager, options) {
+		this.manager = manager;
+		this.duration = options.duration;
+		this.delay = options.delay;
+		this.easing = options.easing;
+		this.from = options.from;
+		this.to = options.to;
+		this.object = options.object;
+		this.property = options.property;
+		this.repeat = options.repeat;
+		this.yoyo = options.yoyo;
+		this.onUpdate = options.onUpdate;
+		this.onComplete = options.onComplete;
+		this.onRepeat = options.onRepeat;
+		this.elapsed = 0;
+		this.value = this.from !== undefined ? this.from : 0;
+		this.progress = 0;
+		this.paused = false;
+		this.finished = false;
+		this._started = false;
+		this._repeatLeft = this.repeat;
+		this._from = this.from;
+		this._to = this.to;
+	}
+
+	_start() {
+		if (this._started) return;
+		this._started = true;
+		if (this.object !== null && this.property !== null) {
+			if (this.from === undefined) this._from = Number(this.object[this.property]);
+			if (this.to === undefined) throw new TypeError('Tween: нужно to или onUpdate');
+		}
+		if (!Number.isFinite(this._from) || !Number.isFinite(this._to)) {
+			throw new TypeError('Tween: from/to должны быть конечными числами');
+		}
+	}
+
+	_apply(t) {
+		this.progress = t;
+		this.value = this._from + (this._to - this._from) * this.easing(t);
+		if (this.object !== null && this.property !== null) this.object[this.property] = this.value;
+		if (this.onUpdate !== null) this.onUpdate(this.value, this);
+	}
+
+	update(dt) {
+		if (this.finished || this.paused) return this;
+		if (!(dt > 0) || !Number.isFinite(dt)) return this;
+		this.elapsed += dt;
+		if (this.elapsed < this.delay) return this;
+		this._start();
+		let active = this.elapsed - this.delay;
+		let guard = 0;
+		while (guard++ < 10000) {
+			if (active < this.duration) {
+				this._apply(this.duration > 0 ? active / this.duration : 1);
+				return this;
+			}
+			this._apply(1);
+			if (this._repeatLeft > 0 || this._repeatLeft === Infinity) {
+				if (this._repeatLeft !== Infinity) this._repeatLeft--;
+				active -= this.duration;
+				if (this.yoyo === true) {
+					const swap = this._from;
+					this._from = this._to;
+					this._to = swap;
+				}
+				if (this.onRepeat !== null) this.onRepeat(this);
+				continue;
+			}
+			this.finished = true;
+			if (this.onComplete !== null) this.onComplete(this);
+			this.manager._remove(this);
+			return this;
+		}
+		this.finished = true;
+		this.manager._remove(this);
+		return this;
+	}
+
+	pause() { this.paused = true; return this; }
+
+	resume() { this.paused = false; return this; }
+
+	kill() {
+		if (this.finished) return this;
+		this.finished = true;
+		this.manager._remove(this);
+		return this;
+	}
+};
+
+/**
+ * TweenManager — обновляет список твинов. Поддерживает задержку, easing,
+ * повтор/yoyo, числа и свойства объекта, а также подключение к Engine.
+ */
+const TweenManager = class {
+	constructor() {
+		this.tweens = [];
+		this._sys = null;
+		this._engine = null;
+	}
+
+	add(options = {}) {
+		const duration = options.duration !== undefined ? options.duration : 1;
+		if (!Number.isFinite(duration) || duration <= 0) {
+			throw new RangeError('TweenManager: duration должна быть конечным числом > 0');
+		}
+		const delay = options.delay !== undefined ? options.delay : 0;
+		if (!Number.isFinite(delay) || delay < 0) {
+			throw new RangeError('TweenManager: delay должна быть неотрицательным числом');
+		}
+		const repeat = options.repeat !== undefined ? options.repeat : 0;
+		if (repeat !== Infinity && (!Number.isSafeInteger(repeat) || repeat < 0)) {
+			throw new RangeError('TweenManager: repeat должна быть неотрицательным целым или Infinity');
+		}
+		let easing;
+		if (typeof options.easing === 'function') easing = options.easing;
+		else if (options.easing === undefined || options.easing === null) easing = TF_EASING.linear;
+		else {
+			easing = TF_EASING[options.easing];
+			if (easing === undefined) throw new TypeError('TweenManager: неизвестный easing "' + options.easing + '"');
+		}
+		if (options.to === undefined || !Number.isFinite(options.to)) {
+			throw new TypeError('TweenManager: to должно быть конечным числом');
+		}
+		if (options.from !== undefined && !Number.isFinite(options.from)) {
+			throw new TypeError('TweenManager: from должно быть конечным числом');
+		}
+		const tween = new Tween(this, {
+			duration, delay, easing,
+			from: options.from !== undefined ? options.from
+				: (options.object !== undefined && options.object !== null && options.property !== undefined ? undefined : 0),
+			to: options.to,
+			object: options.object !== undefined && options.object !== null ? options.object : null,
+			property: options.property,
+			repeat,
+			yoyo: options.yoyo === true,
+			onUpdate: typeof options.onUpdate === 'function' ? options.onUpdate : null,
+			onComplete: typeof options.onComplete === 'function' ? options.onComplete : null,
+			onRepeat: typeof options.onRepeat === 'function' ? options.onRepeat : null
+		});
+		this.tweens.push(tween);
+		return tween;
+	}
+
+	update(dt) {
+		if (!(dt > 0) || !Number.isFinite(dt)) return this;
+		const list = this.tweens.slice();
+		for (const tween of list) tween.update(dt);
+		return this;
+	}
+
+	_remove(tween) {
+		const index = this.tweens.indexOf(tween);
+		if (index !== -1) this.tweens.splice(index, 1);
+	}
+
+	kill(tween) {
+		tween.kill();
+		return this;
+	}
+
+	clear() {
+		for (const tween of this.tweens) tween.finished = true;
+		this.tweens.length = 0;
+		return this;
+	}
+
+	get length() { return this.tweens.length; }
+
+	attach(engine, priority = 500) {
+		this.detach(this._engine);
+		this._engine = engine;
+		this._sys = { update: dt => this.update(dt) };
+		engine.addSystem(this._sys, priority);
+		return this;
+	}
+
+	detach(engine) {
+		const eng = engine !== undefined && engine !== null ? engine : this._engine;
+		if (eng !== null && eng !== undefined && this._sys !== null) eng.removeSystem(this._sys);
+		this._sys = null;
+		this._engine = null;
+		return this;
+	}
+
+	dispose() {
+		this.detach();
+		this.clear();
+		return this;
+	}
+};
+
+/**
+ * CameraShake — тряска камеры по «травме» (trauma). update(dt) затухает,
+ * apply(camera) добавляет смещение и поворот ПОСЛЕ базовой установки камеры
+ * контроллером. Без сброса базовой позы смещение будет накапливаться.
+ */
+const CameraShake = class {
+	constructor(options = {}) {
+		this.trauma = 0;
+		this.maxTrauma = Number.isFinite(options.maxTrauma) && options.maxTrauma > 0 ? options.maxTrauma : 1;
+		this.decay = Number.isFinite(options.decay) && options.decay >= 0 ? options.decay : 1.5;
+		this.frequency = Number.isFinite(options.frequency) && options.frequency > 0 ? options.frequency : 25;
+		this.positionAmplitude = Number.isFinite(options.positionAmplitude) && options.positionAmplitude >= 0
+			? options.positionAmplitude : 0.15;
+		this.rotationAmplitude = Number.isFinite(options.rotationAmplitude) && options.rotationAmplitude >= 0
+			? options.rotationAmplitude : 0.02;
+		this._time = 0;
+		this._offset = new Vector3();
+		this._rotation = new Vector3();
+	}
+
+	addTrauma(amount) {
+		const value = Number(amount);
+		if (!Number.isFinite(value) || value < 0) {
+			throw new RangeError('CameraShake: trauma должна быть неотрицательным числом');
+		}
+		this.trauma = Math.min(this.maxTrauma, this.trauma + value);
+		return this;
+	}
+
+	setTrauma(value) {
+		const trauma = Number(value);
+		if (!Number.isFinite(trauma) || trauma < 0) {
+			throw new RangeError('CameraShake: trauma должна быть неотрицательным числом');
+		}
+		this.trauma = Math.min(this.maxTrauma, trauma);
+		return this;
+	}
+
+	update(dt) {
+		if (!(dt > 0) || !Number.isFinite(dt)) dt = 0;
+		this._time += dt;
+		this.trauma = Math.max(0, this.trauma - this.decay * dt);
+		const shake = this.trauma * this.trauma;
+		if (shake <= 1e-8) {
+			this._offset.set(0, 0, 0);
+			this._rotation.set(0, 0, 0);
+			return this;
+		}
+		const t = this._time * this.frequency;
+		this._offset.set(
+			Math.sin(t * 1.17 + 1.3),
+			Math.sin(t * 1.31 + 4.1),
+			Math.sin(t * 0.97 + 2.7)
+		).multiplyScalar(this.positionAmplitude * shake);
+		this._rotation.set(
+			Math.sin(t * 1.21 + 0.7),
+			Math.sin(t * 1.07 + 3.3),
+			Math.sin(t * 1.33 + 5.1)
+		).multiplyScalar(this.rotationAmplitude * shake);
+		return this;
+	}
+
+	apply(camera) {
+		if (camera === null || camera === undefined) return this;
+		if (camera.position !== undefined && camera.position !== null) camera.position.add(this._offset);
+		if (camera.rotation !== undefined && camera.rotation !== null) {
+			camera.rotation.x += this._rotation.x;
+			camera.rotation.y += this._rotation.y;
+			camera.rotation.z += this._rotation.z;
+		}
+		return this;
+	}
+
+	reset() {
+		this.trauma = 0;
+		this._offset.set(0, 0, 0);
+		this._rotation.set(0, 0, 0);
+		return this;
+	}
+
+	dispose() {
+		this.reset();
+		return this;
+	}
+};
+
+/**
+ * WaypointPath — движение Object3D по ломаной с режимами loop/pingpong/once.
+ * Точки задаются массивом [x,y,z], Vector3 или Object3D (берётся мировая
+ * позиция на момент добавления). Позиция записывается в object.position,
+ * то есть точки считаются в системе координат родителя объекта.
+ */
+const WaypointPath = class {
+	constructor(options = {}) {
+		this.object = options.object !== undefined && options.object !== null ? options.object : null;
+		this.speed = Number.isFinite(options.speed) && options.speed >= 0 ? options.speed : 2;
+		this.mode = options.mode === 'pingpong' || options.mode === 'once' ? options.mode : 'loop';
+		this.onArrive = typeof options.onArrive === 'function' ? options.onArrive : null;
+		this.onComplete = typeof options.onComplete === 'function' ? options.onComplete : null;
+		this._points = [];
+		this._lengths = [];
+		this._total = 0;
+		this._t = 0;
+		this._finished = false;
+		this._sys = null;
+		this._engine = null;
+		if (Array.isArray(options.waypoints)) {
+			for (const point of options.waypoints) this.add(point);
+		}
+		if (this.object !== null && this._points.length > 0) this._apply(0);
+	}
+
+	add(point) {
+		let target;
+		if (point !== null && point !== undefined && typeof point.getWorldPosition === 'function') {
+			target = point.getWorldPosition(new Vector3());
+		} else if (Array.isArray(point)) {
+			target = new Vector3(Number(point[0]), Number(point[1]), Number(point[2]));
+		} else if (point !== null && point !== undefined) {
+			target = new Vector3(Number(point.x), Number(point.y), Number(point.z));
+		} else {
+			throw new TypeError('WaypointPath: точка должна быть [x,y,z], Vector3 или Object3D');
+		}
+		if (!Number.isFinite(target.x) || !Number.isFinite(target.y) || !Number.isFinite(target.z)) {
+			throw new TypeError('WaypointPath: координаты точки должны быть конечными числами');
+		}
+		this._points.push(target);
+		this._recalc();
+		if (this.object !== null) this._apply(this._t);
+		return this;
+	}
+
+	_recalc() {
+		this._lengths.length = 0;
+		this._total = 0;
+		for (let i = 1; i < this._points.length; i++) {
+			const length = this._points[i].distanceTo(this._points[i - 1]);
+			this._lengths.push(length);
+			this._total += length;
+		}
+	}
+
+	get length() { return this._total; }
+
+	get finished() { return this._finished; }
+
+	get progress() { return this._total > 0 ? this._t / this._total : 0; }
+
+	set progress(value) {
+		const progress = Number(value);
+		if (!Number.isFinite(progress) || progress < 0 || progress > 1) {
+			throw new RangeError('WaypointPath: progress должен быть в диапазоне [0,1]');
+		}
+		this._t = progress * this._total;
+		this._finished = false;
+		this._apply(this._t);
+	}
+
+	_pointAt(t) {
+		if (this._points.length === 0) return null;
+		if (this._points.length === 1) return this._points[0];
+		if (t <= 0) return this._points[0];
+		if (t >= this._total) return this._points[this._points.length - 1];
+		let remaining = t;
+		for (let i = 0; i < this._lengths.length; i++) {
+			const length = this._lengths[i];
+			if (remaining <= length) {
+				const start = this._points[i];
+				const end = this._points[i + 1];
+				return _wpTmp.copy(start).lerp(end, length > 0 ? remaining / length : 0);
+			}
+			remaining -= length;
+		}
+		return this._points[this._points.length - 1];
+	}
+
+	_apply(t) {
+		const point = this._pointAt(t);
+		if (point !== null && this.object !== null) this.object.position.copy(point);
+	}
+
+	update(dt) {
+		if (this.object === null || this._points.length < 2 || this._finished) return this;
+		if (!(dt > 0) || !Number.isFinite(dt)) return this;
+		const speed = Number.isFinite(this.speed) && this.speed >= 0 ? this.speed : 0;
+		this._t += speed * dt;
+		const total = this._total;
+		if (total <= 0) return this;
+		if (this.mode === 'once') {
+			if (this._t >= total) {
+				this._t = total;
+				this._finished = true;
+				this._apply(total);
+				if (this.onArrive !== null) this.onArrive(this);
+				if (this.onComplete !== null) this.onComplete(this);
+				return this;
+			}
+			this._apply(this._t);
+			return this;
+		}
+		if (this.mode === 'pingpong') {
+			const cycle = total * 2;
+			this._t %= cycle;
+			if (this._t > total) this._t = cycle - this._t;
+			this._apply(this._t);
+			return this;
+		}
+		this._t %= total;
+		this._apply(this._t);
+		return this;
+	}
+
+	getCurrentPoint(target = new Vector3()) {
+		const point = this._pointAt(this._t);
+		return point === null ? null : target.copy(point);
+	}
+
+	reset() {
+		this._t = 0;
+		this._finished = false;
+		this._apply(0);
+		return this;
+	}
+
+	attach(engine, priority = 10) {
+		this.detach(this._engine);
+		this._engine = engine;
+		this._sys = { update: dt => this.update(dt) };
+		engine.addSystem(this._sys, priority);
+		return this;
+	}
+
+	detach(engine) {
+		const eng = engine !== undefined && engine !== null ? engine : this._engine;
+		if (eng !== null && eng !== undefined && this._sys !== null) eng.removeSystem(this._sys);
+		this._sys = null;
+		this._engine = null;
+		return this;
+	}
+
+	dispose() {
+		this.detach();
+		this._points.length = 0;
+		this._lengths.length = 0;
+		this._total = 0;
+		this.object = null;
+		this.onArrive = null;
+		this.onComplete = null;
+		return this;
+	}
+};
+
+const _wpTmp = new Vector3();
+
+/**
+ * NpcController — патруль по WaypointPath, обнаружение цели по дистанции,
+ * углу обзора и необязательному коллбэку line-of-sight, преследование и
+ * возврат к текущей точке маршрута. Движение прямое, без обхода препятствий;
+ * объект и цель должны находиться в одной системе координат.
+ */
+const NpcController = class extends EventDispatcher {
+	constructor(options = {}) {
+		super();
+		this.object = options.object !== undefined && options.object !== null ? options.object : null;
+		this.path = options.path !== undefined && options.path !== null ? options.path : null;
+		this.target = options.target !== undefined && options.target !== null ? options.target : null;
+		this.detectionRange = Number.isFinite(options.detectionRange) && options.detectionRange >= 0
+			? options.detectionRange : 8;
+		this.detectionAngle = Number.isFinite(options.detectionAngle) && options.detectionAngle >= 0 && options.detectionAngle <= 360
+			? options.detectionAngle : 360;
+		this.loseRange = Number.isFinite(options.loseRange) && options.loseRange >= 0
+			? options.loseRange : this.detectionRange * 1.5;
+		this.chaseSpeed = Number.isFinite(options.chaseSpeed) && options.chaseSpeed >= 0
+			? options.chaseSpeed : 3;
+		this.returnSpeed = Number.isFinite(options.returnSpeed) && options.returnSpeed >= 0
+			? options.returnSpeed : 2;
+		this.arriveDistance = Number.isFinite(options.arriveDistance) && options.arriveDistance >= 0
+			? options.arriveDistance : 0.2;
+		this.lineOfSight = typeof options.lineOfSight === 'function' ? options.lineOfSight : null;
+		this.onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null;
+		this.state = 'patrol';
+		this._lastSeen = new Vector3();
+		this._from = new Vector3();
+		this._to = new Vector3();
+		this._delta = new Vector3();
+		this._forward = new Vector3();
+		this._dir = new Vector3();
+		this._goal = new Vector3();
+		this._sys = null;
+		this._engine = null;
+	}
+
+	setTarget(target) {
+		this.target = target;
+		return this;
+	}
+
+	_positionOf(value, out) {
+		if (value === null || value === undefined) return out.set(0, 0, 0);
+		if (typeof value.getWorldPosition === 'function') return value.getWorldPosition(out);
+		return out.set(Number(value.x) || 0, Number(value.y) || 0, Number(value.z) || 0);
+	}
+
+	_canSee(range) {
+		if (this.target === null) return false;
+		const from = this._positionOf(this.object, this._from);
+		const to = this._positionOf(this.target, this._to);
+		if (from.distanceTo(to) > range) return false;
+		if (this.detectionAngle < 360) {
+			const forward = typeof this.object.getWorldDirection === 'function'
+				? this.object.getWorldDirection(this._forward)
+				: this._forward.set(0, 0, -1);
+			this._dir.copy(to).sub(from);
+			if (this._dir.lengthSq() > 1e-12) {
+				this._dir.normalize();
+				const cosine = Math.max(-1, Math.min(1, forward.dot(this._dir)));
+				if (Math.acos(cosine) * 180 / Math.PI > this.detectionAngle / 2) return false;
+			}
+		}
+		if (this.lineOfSight !== null && !this.lineOfSight(this.object, this.target)) return false;
+		return true;
+	}
+
+	_setState(next) {
+		if (this.state === next) return;
+		const previous = this.state;
+		this.state = next;
+		this.dispatchEvent({ type: 'statechange', state: next, previous });
+		if (this.onStateChange !== null) this.onStateChange(next, previous);
+	}
+
+	_moveToward(point, speed, dt) {
+		const from = this._positionOf(this.object, this._from);
+		const delta = this._delta.copy(point).sub(from);
+		const distance = delta.length();
+		if (distance <= this.arriveDistance) return true;
+		delta.multiplyScalar(Math.min(distance, speed * dt) / distance);
+		this.object.position.add(delta);
+		return distance <= this.arriveDistance;
+	}
+
+	update(dt) {
+		if (this.object === null || this.path === null) return this;
+		if (!(dt > 0) || !Number.isFinite(dt)) return this;
+		if (this.state === 'patrol') {
+			if (this._canSee(this.detectionRange)) {
+				this._setState('chase');
+				this._positionOf(this.target, this._lastSeen);
+			} else {
+				this.path.update(dt);
+				return this;
+			}
+		}
+		if (this.state === 'chase') {
+			if (!this._canSee(this.loseRange)) {
+				this._setState('return');
+				const goal = this.path.getCurrentPoint(this._goal);
+				if (goal !== null && this._moveToward(goal, this.returnSpeed, dt)) {
+					this._setState('patrol');
+				}
+				return this;
+			}
+			this._positionOf(this.target, this._lastSeen);
+			this._moveToward(this._lastSeen, this.chaseSpeed, dt);
+			return this;
+		}
+		if (this.state === 'return') {
+			const goal = this.path.getCurrentPoint(this._goal);
+			if (goal !== null && this._moveToward(goal, this.returnSpeed, dt)) {
+				this._setState('patrol');
+			}
+			return this;
+		}
+		return this;
+	}
+
+	reset() {
+		this._setState('patrol');
+		this.path?.reset();
+		this._lastSeen.set(0, 0, 0);
+		return this;
+	}
+
+	attach(engine, priority = 15) {
+		this.detach(this._engine);
+		this._engine = engine;
+		this._sys = { update: dt => this.update(dt) };
+		engine.addSystem(this._sys, priority);
+		return this;
+	}
+
+	detach(engine) {
+		const eng = engine !== undefined && engine !== null ? engine : this._engine;
+		if (eng !== null && eng !== undefined && this._sys !== null) eng.removeSystem(this._sys);
+		this._sys = null;
+		this._engine = null;
+		return this;
+	}
+
+	dispose() {
+		this.detach();
+		this.object = null;
+		this.path = null;
+		this.target = null;
+		this.lineOfSight = null;
+		this.onStateChange = null;
+		this._listeners = {};
 		return this;
 	}
 };
@@ -8172,7 +9533,12 @@ const InputManager = class extends EventDispatcher {
 		const pad = this.gamepad();
 		if (pad !== null && def.gamepadAxis !== null) {
 			const stick = pad.axes[def.gamepadAxis] || 0;
-			if (Math.abs(stick) > this.gamepadDeadzone) value += stick;
+			const dead = this.gamepadDeadzone;
+			const magnitude = Math.abs(stick);
+			if (magnitude > dead) {
+				const scaled = (magnitude - dead) / Math.max(1e-6, 1 - dead);
+				value += Math.sign(stick) * Math.min(1, scaled);
+			}
 		}
 		return Math.max(-1, Math.min(1, value));
 	}
@@ -8382,14 +9748,101 @@ const InputManager = class extends EventDispatcher {
 	}
 };
 
+function tfAudioBusName(name) {
+	if (typeof name !== 'string' || name.trim().length === 0) {
+		throw new TypeError('AudioManager: имя шины должно быть непустой строкой');
+	}
+	return name;
+}
+
+/**
+ * AudioBus — группа громкости (master/music/sfx/ui/...). Подключается к master
+ * или другой шине; `play`, `playTone` и `playAmbient` принимают опцию `bus`.
+ */
+const AudioBus = class {
+	constructor(context, destination, options = {}) {
+		if (context === null || context === undefined || typeof context.createGain !== 'function') {
+			throw new TypeError('AudioBus: нужен AudioContext с createGain()');
+		}
+		this.ctx = context;
+		this.gain = context.createGain();
+		this.volume = 1;
+		this.muted = false;
+		this._destination = null;
+		this._connected = false;
+		this.setVolume(options.volume !== undefined ? options.volume : 1);
+		if (options.muted === true) this.setMuted(true);
+		if (destination !== null && destination !== undefined) this.connect(destination);
+	}
+
+	connect(destination) {
+		if (destination === null || destination === undefined) throw new TypeError('AudioBus: нужен destination');
+		if (this._connected && this._destination === destination) return this;
+		if (this._connected) this.disconnect();
+		this.gain.connect(destination);
+		this._destination = destination;
+		this._connected = true;
+		return this;
+	}
+
+	disconnect() {
+		if (!this._connected) return this;
+		try { this.gain.disconnect(); } catch { }
+		this._connected = false;
+		this._destination = null;
+		return this;
+	}
+
+	setVolume(value) {
+		const volume = Number(value);
+		if (!Number.isFinite(volume) || volume < 0) {
+			throw new RangeError('AudioBus: громкость должна быть конечным числом >= 0');
+		}
+		this.volume = volume;
+		this._apply();
+		return this;
+	}
+
+	setMuted(value) {
+		this.muted = value === true;
+		this._apply();
+		return this;
+	}
+
+	_apply() {
+		if (this.gain === null) return;
+		const target = this.muted ? 0 : this.volume;
+		const param = this.gain.gain;
+		if (typeof param.setTargetAtTime === 'function' && Number.isFinite(this.ctx.currentTime)) {
+			param.setTargetAtTime(target, this.ctx.currentTime, 0.01);
+		} else {
+			param.value = target;
+		}
+	}
+
+	dispose() {
+		this.disconnect();
+		this.ctx = null;
+		this.gain = null;
+		return this;
+	}
+};
+
 const AudioManager = class {
 	constructor(options = {}) {
-		this.maxVoices = options.maxVoices || 24;
-		this.masterVolume = options.masterVolume !== undefined ? options.masterVolume : 0.7;
+		this.maxVoices = Number.isSafeInteger(options.maxVoices) && options.maxVoices > 0 ? options.maxVoices : 24;
+		const masterVolume = options.masterVolume !== undefined ? options.masterVolume : 0.7;
+		if (!Number.isFinite(masterVolume) || masterVolume < 0) {
+			throw new RangeError('AudioManager: masterVolume должна быть конечным числом >= 0');
+		}
+		this.masterVolume = masterVolume;
 		this.ctx = null;
 		this.master = null;
 		this.listener = null;
 		this._buffers = new Map();
+		this._buses = new Map();
+		this._active = new Set();
+		this._spatial = new Set();
 		this._voices = 0;
 		this.supported = typeof window !== 'undefined' &&
 			!!(window.AudioContext || window.webkitAudioContext);
@@ -8404,26 +9857,105 @@ const AudioManager = class {
 			this.master = this.ctx.createGain();
 			this.master.gain.value = this.masterVolume;
 			this.master.connect(this.ctx.destination);
+			for (const bus of this._buses.values()) bus.connect(this.master);
 		}
 		if (this.ctx.state === 'suspended') this.ctx.resume();
 		return this;
 	}
 
 	setVolume(v) {
-		this.masterVolume = v;
-		if (this.master !== null) this.master.gain.value = v;
+		const volume = Number(v);
+		if (!Number.isFinite(volume) || volume < 0) {
+			throw new RangeError('AudioManager: громкость должна быть конечным числом >= 0');
+		}
+		this.masterVolume = volume;
+		if (this.master !== null) this.master.gain.value = volume;
 		return this;
 	}
+	/** Создать или получить шину; имя — непустая строка. */
+	createBus(name, options = {}) {
+		tfAudioBusName(name);
+		if (this.ctx === null) this.unlock();
+		if (this.ctx === null) return null;
+		let bus = this._buses.get(name);
+		if (bus === undefined) {
+			bus = new AudioBus(this.ctx, this.master, options);
+			this._buses.set(name, bus);
+		} else {
+			if (options.volume !== undefined) bus.setVolume(options.volume);
+			if (options.muted !== undefined) bus.setMuted(options.muted === true);
+		}
+		return bus;
+	}
+
+	/** Шина по имени или null. */
+	bus(name) {
+		return this._buses.get(name) ?? null;
+	}
+
+	/** Отключить и удалить шину. */
+	removeBus(name) {
+		const bus = this._buses.get(name);
+		if (bus === undefined) return this;
+		bus.dispose();
+		this._buses.delete(name);
+		return this;
+	}
+
+	_busTarget(name) {
+		if (name === undefined || name === null) return this.master;
+		const bus = this.createBus(name);
+		return bus === null ? this.master : bus.gain;
+	}
+
 
 	setListener(object3d) {
 		this.listener = object3d;
 		return this;
 	}
 
-	/** Обновляет положение и ориентацию слушателя; вызывайте каждый кадр. */
+	/** Обновляет слушателя и позиционные источники; вызывайте каждый кадр. */
 	update() {
 		this._updateListener();
+		if (this._spatial.size > 0) this._updateSpatial();
 		return this;
+	}
+
+	_pannerPosition(panner, position) {
+		if (panner === null || position === null || position === undefined) return false;
+		if (typeof position.getWorldPosition === 'function') {
+			position.getWorldPosition(_audioPos);
+		} else if (
+			Number.isFinite(position.x) && Number.isFinite(position.y) && Number.isFinite(position.z)
+		) {
+			_audioPos.set(position.x, position.y, position.z);
+		} else {
+			return false;
+		}
+		if (panner.positionX !== undefined) {
+			panner.positionX.value = _audioPos.x;
+			panner.positionY.value = _audioPos.y;
+			panner.positionZ.value = _audioPos.z;
+		} else if (typeof panner.setPosition === 'function') {
+			panner.setPosition(_audioPos.x, _audioPos.y, _audioPos.z);
+		}
+		return true;
+	}
+
+	_updateSpatial() {
+		for (const item of this._spatial) this._pannerPosition(item.panner, item.object);
+	}
+
+	/** Останавливает все позиционные звуки, привязанные к объекту. */
+	stopObject(object) {
+		let count = 0;
+		for (const item of this._spatial) {
+			if (item.object === object) {
+				item.stop();
+				count++;
+			}
+		}
+		return count;
 	}
 
 	_updateListener() {
@@ -8449,6 +9981,7 @@ const AudioManager = class {
 	playTone(options = {}) {
 		if (this.ctx === null || this._voices >= this.maxVoices) return this;
 		const ctx = this.ctx;
+		const target = this._busTarget(options.bus);
 		const t0 = ctx.currentTime;
 		const duration = Math.max(0.01, options.duration !== undefined ? options.duration : 0.2);
 
@@ -8465,34 +9998,50 @@ const AudioManager = class {
 		osc.connect(gain);
 
 		let panner = null;
+		let spatial = null;
 		if (options.position !== undefined && ctx.createPanner !== undefined) {
 			this._updateListener();
 			panner = ctx.createPanner();
 			panner.panningModel = 'HRTF';
 			panner.distanceModel = 'inverse';
 			panner.refDistance = 5;
-			if (panner.positionX !== undefined) {
-				panner.positionX.value = options.position.x;
-				panner.positionY.value = options.position.y;
-				panner.positionZ.value = options.position.z;
-			} else {
-				panner.setPosition(options.position.x, options.position.y, options.position.z);
+			if (typeof options.position.getWorldPosition === 'function') {
+				spatial = { panner, object: options.position, stop: null };
+				this._spatial.add(spatial);
 			}
+			this._pannerPosition(panner, options.position);
 			gain.connect(panner);
-			panner.connect(this.master);
+			panner.connect(target);
 		} else {
-			gain.connect(this.master);
+			gain.connect(target);
 		}
 
-		this._voices++;
-		osc.onended = () => {
+		let ended = false;
+		const cleanup = () => {
+			if (ended) return;
+			ended = true;
 			if (this.ctx === ctx) this._voices--;
 			osc.disconnect();
 			gain.disconnect();
 			if (panner !== null) panner.disconnect();
+			if (spatial !== null) this._spatial.delete(spatial);
+			this._active.delete(cleanup);
 		};
-		osc.start(t0);
-		osc.stop(t0 + duration + 0.02);
+		const stop = () => {
+			try { osc.stop(); } catch { }
+			cleanup();
+		};
+		if (spatial !== null) spatial.stop = stop;
+		this._voices++;
+		osc.onended = cleanup;
+		this._active.add(cleanup);
+		try {
+			osc.start(t0);
+			osc.stop(t0 + duration + 0.02);
+		} catch (error) {
+			cleanup();
+			throw error;
+		}
 		return this;
 	}
 
@@ -8540,6 +10089,7 @@ const AudioManager = class {
 		if (this.ctx === null || buffer === undefined) return null;
 		if (this._voices >= this.maxVoices) return null;
 		const ctx = this.ctx;
+		const target = this._busTarget(options.bus);
 		const source = ctx.createBufferSource();
 		source.buffer = buffer;
 		source.loop = options.loop === true;
@@ -8549,23 +10099,22 @@ const AudioManager = class {
 		source.connect(gain);
 
 		let panner = null;
-		if (options.position !== undefined) {
+		let spatial = null;
+		if (options.position !== undefined && ctx.createPanner !== undefined) {
 			this._updateListener();
 			panner = ctx.createPanner();
 			panner.panningModel = 'HRTF';
 			panner.distanceModel = 'inverse';
 			panner.refDistance = 8;
-			if (panner.positionX !== undefined) {
-				panner.positionX.value = options.position.x;
-				panner.positionY.value = options.position.y;
-				panner.positionZ.value = options.position.z;
-			} else {
-				panner.setPosition(options.position.x, options.position.y, options.position.z);
+			if (typeof options.position.getWorldPosition === 'function') {
+				spatial = { panner, object: options.position, stop: null };
+				this._spatial.add(spatial);
 			}
+			this._pannerPosition(panner, options.position);
 			gain.connect(panner);
-			panner.connect(this.master);
+			panner.connect(target);
 		} else {
-			gain.connect(this.master);
+			gain.connect(target);
 		}
 
 		let stopped = false;
@@ -8576,10 +10125,18 @@ const AudioManager = class {
 			source.disconnect();
 			gain.disconnect();
 			if (panner !== null) panner.disconnect();
+			if (spatial !== null) this._spatial.delete(spatial);
+			this._active.delete(teardown);
 		};
 		source.onended = teardown;
+		this._active.add(teardown);
 		this._voices++;
-		source.start();
+		try {
+			source.start();
+		} catch (error) {
+			teardown();
+			throw error;
+		}
 		const handle = {
 			source,
 			gain,
@@ -8589,6 +10146,7 @@ const AudioManager = class {
 				teardown();
 			}
 		};
+		if (spatial !== null) spatial.stop = () => handle.stop();
 		return handle;
 	}
 
@@ -8631,7 +10189,9 @@ const AudioManager = class {
 		if (this.ctx === null) this.unlock();
 		const buffer = this._buffers.get(name);
 		if (this.ctx === null || buffer === undefined) return null;
+		if (this._voices >= this.maxVoices) return null;
 		const ctx = this.ctx;
+		const target = this._busTarget(options.bus);
 		const source = ctx.createBufferSource();
 		source.buffer = buffer;
 		source.loop = options.loop !== false;
@@ -8639,21 +10199,66 @@ const AudioManager = class {
 		const gain = ctx.createGain();
 		gain.gain.value = options.gain !== undefined ? options.gain : 0;
 		source.connect(gain);
-		gain.connect(this.master);
-		source.onended = () => { source.disconnect(); gain.disconnect(); };
-		source.start();
-		return {
+		let panner = null;
+		let spatial = null;
+		if (options.position !== undefined && ctx.createPanner !== undefined) {
+			this._updateListener();
+			panner = ctx.createPanner();
+			panner.panningModel = 'HRTF';
+			panner.distanceModel = 'inverse';
+			panner.refDistance = 8;
+			if (typeof options.position.getWorldPosition === 'function') {
+				spatial = { panner, object: options.position, stop: null };
+				this._spatial.add(spatial);
+			}
+			this._pannerPosition(panner, options.position);
+			gain.connect(panner);
+			panner.connect(target);
+		} else {
+			gain.connect(target);
+		}
+		let stopped = false;
+		const teardown = () => {
+			if (stopped) return;
+			stopped = true;
+			if (this.ctx === ctx) this._voices--;
+			source.disconnect();
+			gain.disconnect();
+			if (panner !== null) panner.disconnect();
+			if (spatial !== null) this._spatial.delete(spatial);
+			this._active.delete(teardown);
+		};
+		source.onended = teardown;
+		this._active.add(teardown);
+		this._voices++;
+		try {
+			source.start();
+		} catch (error) {
+			teardown();
+			throw error;
+		}
+		const handle = {
 			source,
+			gain,
+			panner,
 			setGain(v, timeConstant = 0.4) {
 				gain.gain.setTargetAtTime(Math.max(0, v), ctx.currentTime, timeConstant);
 			},
 			stop() {
 				try { source.stop(); } catch { }
+				teardown();
 			}
 		};
+		if (spatial !== null) spatial.stop = () => handle.stop();
+		return handle;
 	}
 
 	dispose() {
+		for (const cleanup of this._active) cleanup();
+		this._active.clear();
+		this._spatial.clear();
+		for (const bus of this._buses.values()) bus.dispose();
+		this._buses.clear();
 		if (this.ctx !== null) {
 			try { this.ctx.close(); } catch { }
 		}
@@ -20390,7 +21995,7 @@ const SaveStore = class {
 			open.onsuccess = () => {
 				const db = open.result;
 				try {
-					if (blocked) return;
+					if (blocked) { db.close(); return; }
 					const tx = db.transaction('slots', mode);
 					const request = operation(tx.objectStore('slots'));
 					// Успешный put ещё не означает, что транзакция записана на диск.
@@ -20441,6 +22046,8 @@ export {
 	SHADOW_QUALITY_PRESETS, SHADOW_QUALITY_ORDER, applyShadowQuality,
 	SunShadowHelper,
 	FirstPersonController, ViewModel, FloatingProps, Hud,
+	InteractionSystem, TriggerVolume, Inventory, ObjectiveManager,
+	ObjectPool, TweenManager, TF_EASING, CameraShake, WaypointPath, NpcController,
 	installStylizedPatch, createStylizedMaterial, createGradientMap,
 	installSunShadowPatch, TF_SUN_SHADOW_FN, TF_SHADOW_UNIFORMS,
 	tfAddProgramCacheKey, tfRecordPatch, tfChainOnBeforeCompile, cloneMaterialPatched,
@@ -20462,7 +22069,7 @@ export {
 	createPRNG, SimplexNoise, fbm, SIMPLEX_GRAD3, SIMPLEX_F2, SIMPLEX_G2,
 	Terrain, TerrainHeightfield, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_ROCK, TERRAIN_GRASS_A, TERRAIN_GRASS_B,
 	RigidBody, SpatialHashGrid, PhysicsWorld,
-	InputManager, AudioManager, SaveStore,
+	InputManager, AudioManager, AudioBus, SaveStore,
 	TF_FS_VERT, TF_AO_FRAG, TF_AO_BLUR_FRAG, TF_COMPOSITE_FRAG, TF_DEBUG_FRAG,
 	TF_FXAA_FRAG, TF_NORMAL_VERT, TF_NORMAL_FRAG, PostPipeline,
 	TF_VELOCITY_VERT, TF_VELOCITY_FRAG, TF_TAA_RESOLVE_FRAG, TF_TAA_BLIT_FRAG,

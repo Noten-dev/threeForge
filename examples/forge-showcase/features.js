@@ -55,11 +55,11 @@ export const features = [
 		inputs: 'new SaveStore({game, version, validate}). Задайте постоянное имя игры, версию данных и функцию проверки.',
 		result: 'save/load работают с IndexedDB. encode/decode переносят состояние через JSON. В «Последнем сигнале» нажмите Esc и выберите «Сохранения».',
 		lifecycle: 'Дождитесь сохранения перед выходом. Соединения закрываются автоматически. При ошибке загрузки оставьте текущую игру без изменений.' },
-	{ id: 'gameplay', title: 'Ввод, камера, вьюмодель, HUD, звук', zone: 'lab', source: 'examples/forge-showcase/zones/lab.js',
-		purpose: 'Первое лицо, захват мыши, ходьба по рельефу, меч/взмах, подсказки и позиционный звук.',
-		inputs: 'InputManager(canvas).connect(); FirstPersonController({camera,input,groundFn}); ViewModel({camera}); AudioManager().setListener(camera).',
-		result: 'Контроллер двигает камеру; ViewModel рисует предмет поверх мира; Hud меняет DOM. audio.playTone({freq,duration,gain,position:Vector3}).',
-		lifecycle: 'Pointer lock и audio.unlock() — из жеста пользователя. input.endFrame() после всех читателей ввода. ctl/vm.detach(), input/audio/hud.dispose().' }
+	{ id: 'gameplay', title: 'Ввод, камера, игровые системы, звук', zone: 'lab', source: 'examples/forge-showcase/zones/lab.js',
+		purpose: 'Первое лицо, захват мыши, ходьба по рельефу, взаимодействие, триггеры, инвентарь, цели, вьюмодель, HUD, пул объектов, твины, тряска камеры и позиционный звук.',
+		inputs: 'InputManager(canvas).connect(); FirstPersonController({camera,input,groundFn}); ViewModel({camera}); AudioManager().setListener(camera). InteractionSystem({camera,input}); TriggerVolume({shape,size,position,targets}); new Inventory(); new ObjectiveManager().',
+		result: 'Контроллер двигает камеру; ViewModel рисует предмет поверх мира; Hud меняет DOM. InteractionSystem выбирает объект и вызывает interact(); TriggerVolume шлёт enter/exit; Inventory/ObjectiveManager сериализуются в JSON. ObjectPool переиспользует объекты, TweenManager анимирует числа/свойства, CameraShake добавляет травму. audio.createBus("sfx").',
+		lifecycle: 'Pointer lock и audio.unlock() — из жеста пользователя. input.endFrame() после всех читателей ввода. InteractionSystem/TriggerVolume можно attach(engine) и detach(). ctl/vm.detach(), input/audio/hud.dispose().' }
 ];
 
 /** Группы экспортов; вспомогательные GLSL/константы относятся к использующей их системе. */
@@ -67,7 +67,7 @@ export function featureFor(name) {
 	if (/^(Engine)$/.test(name)) return 'engine';
 	if (name === 'SaveStore') return 'saves';
 	if (/^(InstancedBatcher|CullGroup|StaticBatcher|LODGroup|CullBVH|SceneCuller|OcclusionCuller|MeshBVH|raycastMesh|computeWorldSphere|installDither|TF_DITHER)/.test(name)) return 'core';
-	if (/^(FirstPersonController|ViewModel|Hud|InputManager|AudioManager)$/.test(name)) return 'gameplay';
+	if (/^(FirstPersonController|ViewModel|Hud|InputManager|AudioManager|AudioBus|InteractionSystem|TriggerVolume|Inventory|ObjectiveManager|ObjectPool|TweenManager|TF_EASING|CameraShake|WaypointPath|NpcController)$/.test(name)) return 'gameplay';
 	if (/^(RigidBody|SpatialHashGrid|PhysicsWorld)$/.test(name)) return 'physics';
 	if (/^(createGLTFCache|createAnimationBudget|createModel|validateModel|getModel|TF_MODEL|createGradient|installStylized|createStylized|createSword|createFist|createFlower|createTree|createRock|createBush|createGrass|scatterProps|FloatingProps)/.test(name)) return 'models';
 	if (/^(WaterSurface|PlanarReflection|createShore|TF_WATER)/.test(name)) return 'water';

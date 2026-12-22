@@ -14,7 +14,7 @@
 - `examples/forge-showcase.html` + `.js` — основное демо;
   `examples/forge-showcase/zones/` — шесть зон, включая `lab` (рельеф/вода/атмосфера/модели/звук).
   `examples/forge-showcase/features.js` связывает группы API с зонами;
-  `?api=ИмяЭкспорта` и `window.__showcase` — навигация агента. `examples/sword-field.html` — Gameplay Kit.
+  `?api=ИмяЭкспорта` и `window.__showcase` — навигация агента. `examples/sword-field.html` и `examples/gameplay-systems.html` — Gameplay Kit.
   `examples/models-gallery.html` — витрина моделей и пресетов (`?shot=1` — кадр).
 - `src/tools/dev/` — сервер, проверки, скриншоты.
 - `PLAN.md` — единый список открытых задач; история изменений — в `src/CHANGELOG.md`.
@@ -49,6 +49,8 @@
 | `npm run showcase` | Синтаксис и импорт шести зон; не исполняет `build()` |
 | `npm run shaders` | Компиляция GLSL через glslang |
 | `npm run test:server` | HTTP-регрессии: URL, пути, симлинки |
+| `npm run test:gameplay` | InteractionSystem, TriggerVolume, Inventory, ObjectiveManager, ObjectPool, TweenManager, CameraShake, WaypointPath, NpcController, AudioBus |
+| `npm run test:gameplay:webgl` | Браузерный прогон `examples/gameplay-systems.html` до победы |
 | `npm run standalone` | Пересобрать `examples/sword-field-standalone.html` |
 | `npm run shot -- wide shots/wide.png` | Скриншот sword-field; требует сервер и Playwright Chromium |
 
@@ -63,5 +65,6 @@ EPERM при запуске валидатора — ограничение ср
 - Обновляйте инструкции и changelog по фактическим изменениям; не объявляйте новую версию автоматически.
 - `node src/tools/extract.mjs src/threeForge.js /tmp/threeforge-structure.json`
   извлекает текущую структуру без перезаписи документации.
-- `clean.mjs` и `validate.mjs` предназначены для очистки исходника и сравнения двух сборок;
-  это не проверки корректности текущего движка. Не запускайте очистку поверх рабочего файла.
+- Исторические `clean.mjs` и `validate.mjs` удалены: они относились к разовой очистке
+  исходной сборки и не являются проверками текущего движка. Структура и сигнатуры
+  проверяются через `extract.mjs` и `npm run docs:check`.

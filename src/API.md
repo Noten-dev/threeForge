@@ -104,13 +104,13 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 - **часть 1: ядро** (3): `Engine`, `InstancedBatcher`, `CullGroup`
 - **часть 1.5: свет и тени** (17): `SunLight`, `SunLightShadow`, `PointLight`, `SunCycle`, `SUN_CASCADE_COUNT`, `SUN_CASCADE_FADE`, `getSunCascadeCount`, `setSunCascadeCount`, `getShadowQuality`, `setShadowQuality`, `SHADOW_QUALITY_PRESETS`, `SHADOW_QUALITY_ORDER`, `applyShadowQuality`, `SunShadowHelper`, `installSunShadowPatch`, `TF_SUN_SHADOW_FN`, `TF_SHADOW_UNIFORMS`
 - **часть 1.55: гигиена шейдерных патчей** (4): `tfAddProgramCacheKey`, `tfRecordPatch`, `tfChainOnBeforeCompile`, `cloneMaterialPatched`
-- **часть 1.58: Gameplay Kit** (12): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`, `createModel`
+- **часть 1.58: Gameplay Kit** (22): `FirstPersonController`, `ViewModel`, `scatterProps`, `FloatingProps`, `createGradientMap`, `installStylizedPatch`, `createStylizedMaterial`, `createSwordGeometry`, `createFistGeometry`, `createFlowerGeometry`, `Hud`, `createModel`, `InteractionSystem`, `TriggerVolume`, `Inventory`, `ObjectiveManager`, `ObjectPool`, `TweenManager`, `TF_EASING`, `CameraShake`, `WaypointPath`, `NpcController`
 - **модели v2: рецепты и инструменты агента** (5): `createModelSchema`, `validateModelRecipe`, `getModelPresets`, `getModelPreset`, `TF_MODEL_PRESETS`
 - **импорт моделей и prefab** (5): `createGLTFCache`, `createAnimationBudget`, `createModelPrefab`, `createModelPrefabBatch`, `validateModelPrefab`
 - **часть 1.6: источники света, LightManager, emissive** (14): `DirectionalLight`, `SpotLight`, `LightManager`, `LIGHT_FLICKER`, `tfFlickerValue`, `createLightRig`, `installEmissivePatch`, `applyEmissiveOptions`, `EmissiveManager`, `TF_EMISSIVE_GLSL`, `TF_EMISSIVE_TIME`, `createEmissiveTexture`, `createEmissiveMaterial`, `EMISSIVE_TEXTURE_KINDS`
 - **часть 1.75: туман** (5): `FogManager`, `installFogPatch`, `TF_FOG_GLSL`, `FOG_PRESETS`, `FOG_PRESET_ORDER`
 - **часть 1.9: частицы и погода** (41): `ParticleManager`, `ParticleField`, `ParticleSystem`, `WeatherManager`, `createParticleAtlas`, `createParticleMaterial`, `TFInstancedBufferGeometry`, `TF_TILE_PAD`, `TF_TILE_SCALE`, `TF_TILE_PAD_UV`, `TF_PARTICLES_GLSL_COMMON_VERT`, `TF_PARTICLES_SPRITE_VERT`, `TF_PARTICLES_STREAK_VERT`, `TF_PARTICLES_CPU_VERT`, `TF_PARTICLES_FRAG`, `TF_PSTRIDE`, `TF_P_POS`, `TF_P_VEL`, `TF_P_AGE`, `TF_P_INVLIFE`, `TF_P_SIZE0`, `TF_P_SIZE1`, `TF_P_ROT0`, `TF_P_ROTV`, `TF_P_C0`, `TF_P_C1`, `TF_P_ALPHA`, `TF_P_FADEIN`, `TF_P_DRAG`, `TF_P_GSCALE`, `TF_P_TILE`, `TF_P_STRETCH`, `TF_P_WINDF`, `TF_P_TURBA`, `TF_P_TURBF`, `TF_QUALITY_MUL`, `TF_QUALITY_ORDER`, `TF_QUALITY_TIERS`, `WEATHER_MODES`, `WEATHER_ORDER`, `defaultFogUniforms`
-- **часть 2: шум, террейн, физика, ввод, звук, сохранения** (19): `createPRNG`, `SimplexNoise`, `fbm`, `SIMPLEX_GRAD3`, `SIMPLEX_F2`, `SIMPLEX_G2`, `Terrain`, `TerrainHeightfield`, `TERRAIN_SAND`, `TERRAIN_SNOW`, `TERRAIN_ROCK`, `TERRAIN_GRASS_A`, `TERRAIN_GRASS_B`, `RigidBody`, `SpatialHashGrid`, `PhysicsWorld`, `InputManager`, `AudioManager`, `SaveStore`
+- **часть 2: шум, террейн, физика, ввод, звук, сохранения** (20): `createPRNG`, `SimplexNoise`, `fbm`, `SIMPLEX_GRAD3`, `SIMPLEX_F2`, `SIMPLEX_G2`, `Terrain`, `TerrainHeightfield`, `TERRAIN_SAND`, `TERRAIN_SNOW`, `TERRAIN_ROCK`, `TERRAIN_GRASS_A`, `TERRAIN_GRASS_B`, `RigidBody`, `SpatialHashGrid`, `PhysicsWorld`, `InputManager`, `AudioManager`, `AudioBus`, `SaveStore`
 - **часть 3: продвинутый рендеринг** (33): `TF_FS_VERT`, `TF_AO_FRAG`, `TF_AO_BLUR_FRAG`, `TF_COMPOSITE_FRAG`, `TF_DEBUG_FRAG`, `TF_FXAA_FRAG`, `TF_NORMAL_VERT`, `TF_NORMAL_FRAG`, `PostPipeline`, `TF_VELOCITY_VERT`, `TF_VELOCITY_FRAG`, `TF_TAA_RESOLVE_FRAG`, `TF_TAA_BLIT_FRAG`, `TF_VELOCITY_LAYER`, `tfHalton`, `TF_RAYS_BRIGHT_FRAG`, `TF_RAYS_BLUR_FRAG`, `TF_FINAL_FRAG`, `TF_BLOOM_BRIGHT_FRAG`, `TF_BLOOM_BLUR_FRAG`, `TF_DITHER_PARS_GLSL`, `TF_DITHER_MAIN_GLSL`, `installDitherLODPatch`, `LODGroup`, `computeWorldSphere`, `CullBVH`, `SceneCuller`, `OcclusionCuller`, `MeshBVH`, `raycastMesh`, `StaticBatcher`, `buildTerrainWorkerSource`, `TerrainStreamer`
 - **часть 4: игровой террейн** (37): `TERRAIN_TEXTURE_KINDS`, `TF_TERRAIN_TEX_STYLE`, `createTerrainTexture`, `createTerrainNormalMap`, `createTerrainTextureSet`, `createTerrainSplatmap`, `tfNormalMapFromHeight`, `TF_TERRAIN_DETAIL_GLSL`, `TF_TERRAIN_DETAIL_VERT`, `TF_TERRAIN_SPLAT_GLSL`, `TF_TERRAIN_DETAIL_COLOR`, `TF_TERRAIN_DETAIL_ROUGH`, `TF_TERRAIN_DETAIL_NORMAL`, `createTerrainDetailUniforms`, `installTerrainDetailPatch`, `createTerrainMaterial`, `TF_SWAY_TIME`, `TF_SWAY_GLSL`, `TF_SWAY_VERT`, `installSwayPatch`, `createTreeGeometry`, `createRockGeometry`, `createBushGeometry`, `createGrassGeometry`, `createDetailMaterial`, `TF_DETAIL_DEFAULTS`, `TF_DETAIL_TYPES`, `TerrainDetailManager`, `TF_WATER_WAVES_GLSL`, `TF_WATER_REFLECTION_GLSL`, `TF_WATER_VERT`, `TF_WATER_FRAG`, `TF_WATER_DEFAULT_WAVES`, `createShoreHeightTexture`, `WaterSurface`, `PlanarReflection`, `createTerrainSystem`
 - **часть 5: небо** (11): `TF_SKY_VERT`, `TF_SKY_FRAG`, `TF_ATMOSPHERE_GLSL`, `SkyDome`, `TF_CLOUD_WRAP`, `TF_CLOUD_VERT`, `TF_CLOUD_FRAG`, `TF_CLOUD_DENSITY_GLSL`, `CloudLayer`, `createSkySystem`, `SKY_LOOK_PRESETS`
@@ -144,7 +144,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 
 | Сигнатура | Описание |
 |---|---|
-| `addSystem(system, priority = 0)` | Регистрирует объект с fixedUpdate(h, engine) и/или update(dt, alpha, engine); priority — число, меньшие выполняются раньше. Возвращает engine (this). Не регистрируйте фасады повторно. |
+| `addSystem(system, priority = 0)` | Регистрирует объект с fixedUpdate(h, engine) и/или update(dt, alpha, engine); priority — число, меньшие выполняются раньше. Повторная регистрация того же объекта игнорируется. Возвращает engine (this). |
 | `removeSystem(system)` | Удаляет регистрацию переданного system по идентичности; dispose у системы не вызывает. |
 | `start()` | Запускает цикл renderer.setAnimationLoop/rAF; повторный запуск безопасен. |
 | `stop()` | Останавливает автоматические кадры, сохраняя системы и ресурсы. |
@@ -786,6 +786,205 @@ hud.setCrosshair(true); hud.dispose();
 | `setPrompt(text)` | text: строка; пустая строка/null/undefined скрывает центральную подсказку. |
 | `setCrosshair(on)` | on: boolean; true показывает прицел. |
 | `dispose()` | Удаляет созданный DOM; не очищает контейнер пользователя. |
+
+### InteractionSystem
+
+Выбирает интерактивный объект перед камерой и отправляет событие взаимодействия.
+Режим `proximity` берёт ближайший объект в радиусе (учитывает `priority`), режим
+`raycast` — ближайшее пересечение луча из центра экрана; дочерний меш относится
+к зарегистрированному корню. `input` необязателен: без него вызывайте `interact()` вручную.
+
+**`new InteractionSystem({ camera, input, range = 3, mode = 'proximity', action = 'interact', enabled = true })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `add(object, { label?, range?, priority = 0, enabled = true, onInteract? })` | Регистрирует Object3D; возвращает handle с `object`, `label`, `range`, `priority`, `enabled`, `onInteract`, `remove()`. |
+| `remove(handleOrObject)` | Удаляет регистрацию; при потере фокуса отправляет `focuschange`. |
+| `clear()` | Удаляет все регистрации. |
+| `update()` | Обновляет `current`; отправляет `focuschange` при смене. Если `input.isPressed(action)`, вызывает `interact()`. |
+| `interact()` | Вызывает `onInteract(current, system)`, отправляет `interact` и возвращает true; иначе false. |
+| `getPrompt()` | Текст `label` текущего объекта (функция label получает `(item, system)`) или пустую строку. |
+| `setEnabled(on)` | При `false` сбрасывает фокус. |
+| `attach(engine, priority = 20)` / `detach(engine)` | Регистрирует `update()` в Engine или снимает регистрацию. |
+| `dispose()` | Снимает регистрацию, очищает объекты и слушателей. |
+
+События: `focuschange` (`{focus, previous}`), `interact` (`{focus, object}`).
+В режиме `raycast` корни зарегистрированных объектов обновляют мировые матрицы перед проверкой.
+
+### TriggerVolume
+
+Объёмная зона-триггер: AABB или сфера, события входа/выхода для списка целей.
+Может следовать за `object`, тогда берётся его мировая матрица (позиция, поворот и масштаб).
+
+**`new TriggerVolume({ shape = 'box', position, size, radius, rotation, quaternion, object, targets, once = false, enabled = true })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `add(target)` / `remove(target)` / `clearTargets()` | Цель — Object3D или `{x,y,z}`; хранится в Set. |
+| `contains(target)` | Проверяет точку цели в локальных координатах зоны. |
+| `update()` | Отправляет `enter`/`exit` для изменившихся целей; `once` отключает триггер после первого входа. |
+| `setEnabled(on)` | При `false` отправляет `exit` всем находящимся внутри. |
+| `reset()` | Снова включает триггер и очищает состояние. |
+| `configure(options)` | Меняет позицию, размер, радиус, поворот или кватернион. |
+| `attach(engine, priority = 30)` / `detach(engine)` | Регистрирует `update()` в Engine или снимает регистрацию. |
+| `dispose()` | Снимает регистрацию и очищает цели. |
+
+События: `enter`/`exit` с полями `{ object, trigger }` (не `target`: его заполняет EventDispatcher).
+Позиция и `size` — массивы `[x,y,z]`; `rotation` — Euler XYZ в радианах, либо `quaternion` `[x,y,z,w]`.
+
+### Inventory
+
+Стековый инвентарь без DOM: `capacity` ограничивает число разных предметов,
+`maxStack` — количество одного предмета. Данные сериализуются в JSON.
+
+**`new Inventory({ capacity = Infinity, maxStack = 99 })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `add(item, count = 1)` | Возвращает фактически добавленное количество; `0` при заполненном стеке или слоте. |
+| `remove(item, count = 1)` | Возвращает фактически удалённое количество; удаляет запись при нуле. |
+| `count(item)` / `has(item, count = 1)` | Количество и проверка наличия. |
+| `list()` | Массив `{ item, count }`. |
+| `clear()` | Очищает инвентарь и отправляет `change` + `clear`. |
+| `toJSON()` / `load(data)` / `Inventory.fromJSON(data, options)` | Формат `{ items: [{ item, count }] }`; повторы и превышение лимитов отклоняются. |
+| `dispose()` | Очищает данные и слушателей. |
+
+События: `add`, `remove`, `change`, `full`, `clear`, `load`.
+Имя предмета — непустая строка, количество — положительное целое.
+
+### ObjectiveManager
+
+Цели с прогрессом и завершением; необязательные цели не блокируют `allcomplete`.
+
+**`new ObjectiveManager({ objectives })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `add(id, { title, description, target = 1, count = 0, optional = false, active = true })` | Добавляет цель; повторный id — ошибка. |
+| `progress(id, amount = 1)` | Увеличивает прогресс до `target`; отправляет `progress`, затем `complete` и `allcomplete`. |
+| `complete(id)` | Доводит цель до конца теми же событиями. |
+| `setActive(id, on)` | Включает/выключает участие цели в прогрессе. |
+| `get(id)` / `list()` | Внутренний объект цели или снимок без служебного поля `manager`. |
+| `isComplete(id)` / `allComplete()` | Проверки завершения. |
+| `reset()` | Обнуляет прогресс всех целей и снова включает их. |
+| `toJSON()` / `load(data)` / `ObjectiveManager.fromJSON(data, options)` | Формат `{ objectives: [...] }`. |
+| `dispose()` | Очищает цели и слушателей. |
+
+События: `add`, `progress`, `complete`, `allcomplete`, `reset`, `load`.
+`target` и `count` — целые; `count` не превышает `target`.
+
+### ObjectPool
+
+Пул повторно используемых объектов (пули, эффекты, временные меши). `maxSize`
+ограничивает число одновременно живых объектов; `initialSize` прогревает кэш.
+`reset` вызывается при выдаче, `dispose` — при переполнении и очистке.
+
+**`new ObjectPool({ create, reset?, dispose?, maxSize = Infinity, initialSize = 0 })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `acquire()` | Возвращает объект из кэша или новый; `null`, если `active` достигло `maxSize`. |
+| `release(item)` | Возвращает объект в кэш; `false` для чужого или уже освобождённого объекта. |
+| `releaseAll()` | Освобождает все активные объекты; излишки выше `maxSize` отправляются в `dispose`. |
+| `stats()` | `{ available, active, created, reused }`. |
+| `clear()` / `dispose()` | Вызывает `dispose` для кэша и активных объектов; `dispose` также сбрасывает фабрику. |
+
+### TweenManager
+
+Простой менеджер твинов: числа и свойства объектов, задержка, easing,
+повтор/yoyo, пауза и подключение к Engine. `easing` — функция или строка из
+`TF_EASING`; `from` по умолчанию берётся из `object[property]` при старте.
+
+**`new TweenManager()`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `add({ from?, to?, object?, property?, duration = 1, delay = 0, easing = 'linear', repeat = 0, yoyo = false, onUpdate?, onComplete?, onRepeat? })` | Создаёт и возвращает Tween. Нужно `to` либо пара `object` + `property`. |
+| `update(dt)` | Продвигает все твины; завершённые удаляются. |
+| `kill(tween)` / `clear()` | Останавливает один твин или все. |
+| `length` | Число активных твинов. |
+| `attach(engine, priority = 500)` / `detach(engine)` | Регистрирует `update(dt)` в Engine или снимает регистрацию. |
+| `dispose()` | Отключается от Engine и очищает список. |
+
+Методы Tween: `pause()`, `resume()`, `kill()`, поля `value`, `progress`, `finished`.
+События: `onUpdate(value, tween)`, `onComplete(tween)`, `onRepeat(tween)`.
+
+### TF_EASING
+
+Набор функций сглаживания для `TweenManager.add({ easing })` и собственных
+анимаций. Каждая функция принимает `t ∈ [0,1]` и возвращает число.
+
+| Имя | Форма |
+|---|---|
+| `linear` | без сглаживания |
+| `inQuad`, `outQuad`, `inOutQuad` | квадратичное ускорение/торможение |
+| `inCubic`, `outCubic`, `inOutCubic` | кубическое |
+| `inSine`, `outSine`, `inOutSine` | синусоидальное |
+| `outBack` | с лёгким перелётом за конечную точку |
+| `outElastic` | упругое затухание |
+
+### CameraShake
+
+Тряска камеры по «травме»: `addTrauma()`/`setTrauma()`, затухание в `update(dt)`,
+смещение и поворот добавляются через `apply(camera)`. `apply` вызывается после
+базовой установки позы контроллером — иначе смещение накапливается.
+
+**`new CameraShake({ maxTrauma = 1, decay = 1.5, frequency = 25, positionAmplitude = 0.15, rotationAmplitude = 0.02 })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `addTrauma(amount)` / `setTrauma(value)` | Добавляет/устанавливает травму в диапазоне `0..maxTrauma`; отрицательные значения и NaN отклоняются. |
+| `update(dt)` | Затухает травму (`decay` в секунду) и обновляет смещение/поворот. |
+| `apply(camera)` | Прибавляет смещение к `camera.position` и углам `camera.rotation`. |
+| `reset()` / `dispose()` | Обнуляет травму и смещения. |
+
+Смещение квадратично зависит от травмы (`trauma²`), что даёт мягкое затухание.
+Для повторяющегося эффекта вызывайте `addTrauma` в момент события (удар, выстрел).
+
+### WaypointPath
+
+Движение `Object3D` по ломаной: платформы, NPC, камеры-облёты. Точки задаются
+массивом `[x,y,z]`, `Vector3` или `Object3D` (на момент добавления берётся мировая
+позиция). Запись идёт в `object.position`, поэтому точки считаются в системе
+координат родителя объекта.
+
+**`new WaypointPath({ object, waypoints = [], speed = 2, mode = 'loop', onArrive?, onComplete? })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `add(point)` | Добавляет точку; пересчитывает длину и текущую позицию. |
+| `update(dt)` | Продвигает объект по пути со скоростью `speed`. |
+| `reset()` | Возвращает в начало и снимает `finished`. |
+| `length` / `progress` / `finished` | Длина пути, доля пройденного (0..1, запись тоже) и завершённость режима `once`. |
+| `attach(engine, priority = 10)` / `detach(engine)` | Регистрирует `update(dt)` в Engine или снимает регистрацию. |
+| `dispose()` | Отключается от Engine и очищает точки. |
+
+Режимы: `loop` (по кругу), `pingpong` (туда-обратно), `once` (остановка в конце).
+`onArrive` и `onComplete` вызываются при достижении конца в режиме `once`.
+
+### NpcController
+
+Патруль по `WaypointPath`, обнаружение цели по дистанции, углу обзора и
+необязательному `lineOfSight`, преследование и возврат к текущей точке маршрута.
+Движение прямое, без обхода препятствий; объект и цель должны быть в одной
+системе координат.
+
+**`new NpcController({ object, path, target, detectionRange = 8, detectionAngle = 360, loseRange = detectionRange * 1.5, chaseSpeed = 3, returnSpeed = 2, arriveDistance = 0.2, lineOfSight?, onStateChange? })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `update(dt)` | Патрулирует `path`; при обнаружении переходит в `chase`, при потере цели — в `return`. |
+| `setTarget(target)` | Меняет цель; `null` отключает обнаружение. |
+| `reset()` | Возвращает в `patrol` и сбрасывает маршрут. |
+| `state` | `patrol`, `chase` или `return`. |
+| `attach(engine, priority = 15)` / `detach(engine)` | Регистрирует `update(dt)` в Engine или снимает регистрацию. |
+| `dispose()` | Отключается от Engine и очищает ссылки и слушателей. |
+
+`detectionAngle` — полный угол конуса в градусах; вперёд для `Object3D` считается
+его локальная ось `+Z`. `lineOfSight(from, to)` возвращает `false`, чтобы запретить
+обнаружение. Событие `statechange` содержит `{ state, previous }`.
+Обход препятствий и navmesh не встроены — используйте собственный контроллер
+движения или расширьте `_moveToward`.
 
 ### PostPipeline grade (GK9)
 
@@ -1735,15 +1934,43 @@ AudioManager — WebAudio: процедурные тоны (playTone) и сэм�
 | `unlock()` | Вызывать из пользовательского жеста (клик) — иначе браузер не даст звук. |
 | `setVolume(v)` | v: master gain, обычно 0..1; применяет и к уже созданному AudioContext. |
 | `setListener(object3d)` | object3d: камера/Object3D; позиция и направление для пространственного звука. |
-| `playTone(options = {})` | options: {type: тип осциллятора, freq: Гц, freqEnd?: Гц, duration: секунды, gain: громкость, position?: Vector3}. После unlock() проигрывает затухающий тон; возвращает this. |
+| `playTone(options = {})` | options: {type: тип осциллятора, freq: Гц, freqEnd?: Гц, duration: секунды, gain: громкость, position?: Vector3\|Object3D, bus?: string}. После unlock() проигрывает затухающий тон; возвращает this. |
 | `registerBuffer(name, buffer)` | name: строковый ключ, buffer: AudioBuffer; регистрирует для play(name). |
 | `loadBuffer(name, url)` | Загружает и регистрирует сэмпл. Возвращает Promise с AudioBuffer либо null при ошибке или закрытии сеанса через `dispose()`. Запоздалые результаты и завершения старых источников не влияют на новый сеанс после `unlock()`. |
-| `play(name, options = {})` | name: ключ registerBuffer/loadBuffer; options: {loop?, rate?, gain?, position?: Vector3}. Возвращает {stop(), source, gain} или null при недоступном аудио/лимите голосов; loop остановить через stop(). |
+| `play(name, options = {})` | name: ключ registerBuffer/loadBuffer; options: {loop?, rate?, gain?, position?: Vector3\|Object3D, bus?: string}. Возвращает {stop(), source, gain, panner} или null при недоступном аудио/лимите голосов; loop остановить через stop(). |
 | `makeNoiseBuffer(options = {})` | «естественный» спектр дождя и низкочастотный рокот грома. |
-| `playAmbient(name, options = {})` | gain-узел живёт отдельно от source, поэтому узел не пересоздаётся. |
+| `playAmbient(name, options = {})` | Зацикленный сэмпл с отдельным gain; options: {loop = true, rate?, gain = 0, position?: Vector3\|Object3D, bus?: string}. Возвращает {source, gain, panner, setGain(v), stop()} или null; учитывает `maxVoices`. |
+| `update()` | Обновляет слушателя и позиционные панеры привязанных объектов; вызывайте каждый кадр. |
+| `stopObject(object3d)` | Останавливает все позиционные звуки, привязанные к `object3d`; возвращает число остановленных голосов. |
+| `createBus(name, { volume = 1, muted = false })` | Создаёт или обновляет шину громкости, подключённую к master. Повторный вызов с тем же именем обновляет громкость/mute. |
+| `bus(name)` | Возвращает `AudioBus` или null. |
+| `removeBus(name)` | Отключает и удаляет шину. |
 | `dispose()` | Освобождает принадлежащие объекту ресурсы. Перед вызовом снимите объект с Engine и удалите ссылки на него; внешние общие ресурсы освобождает их владелец. |
 
-*Приватные (`_…`, не часть публичного контракта): 1 — `_updateListener`*
+`position` может быть `Vector3` (фиксированная точка) или `Object3D` (звук следует за объектом;
+для этого вызывайте `update()` каждый кадр). При удалении объекта вызывайте `stopObject(object)`,
+чтобы остановить его позиционные звуки.
+
+*Приватные (`_…`, не часть публичного контракта): 3 — `_updateListener`, `_pannerPosition`, `_updateSpatial`*
+
+### AudioBus
+
+Группа громкости для музыки, эффектов и интерфейса. Создаётся через
+`AudioManager.createBus(name, {volume, muted})` и подключается к master;
+`play`, `playTone` и `playAmbient` принимают имя шины в `options.bus`.
+Без указания `bus` звук идёт в master.
+
+**`new AudioBus(context, destination, { volume = 1, muted = false })`**
+
+| Сигнатура | Входы, результат и поведение |
+|---|---|
+| `connect(destination)` / `disconnect()` | Подключает gain к master/другой шине или отключает. |
+| `setVolume(value)` | Конечное число >= 0; применяется к gain. |
+| `setMuted(on)` | Временно поднимает громкость до 0 без потери значения. |
+| `dispose()` | Отключает шину и освобождает ссылки. |
+
+`volume` может быть больше 1 для усиления; `muted` сохраняет прежнюю громкость.
+Шина не создаётся до `unlock()` без AudioContext; `createBus()` в этом случае вернёт null.
 
 ### createPRNG(seed)
 

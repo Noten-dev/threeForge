@@ -37,7 +37,9 @@
     "docs:build": "node src/tools/dev/build-api-catalog.mjs",
     "docs:check": "node src/tools/dev/build-api-catalog.mjs --check",
     "test:showcase:startup": "node src/tools/dev/showcase-startup-webgl.mjs",
-    "test:showcase:webgl": "node src/tools/dev/showcase-webgl.mjs"
+    "test:showcase:webgl": "node src/tools/dev/showcase-webgl.mjs",
+    "test:gameplay": "node --test src/tools/dev/gameplay-systems.test.mjs src/tools/dev/gameplay-utils.test.mjs src/tools/dev/audio.test.mjs",
+    "test:gameplay:webgl": "node src/tools/dev/gameplay-webgl.mjs"
   },
   "dependencies": {
     "three": "0.186.0"

@@ -5,7 +5,8 @@
 Составные модели поддерживают библиотеку компонентов; см. [MODELS.md](MODELS.md).
 Процедурный мир «под ключ»: игровой цикл с фиксированным шагом, дневной цикл и CSM-тени,
 туман, погода, частицы (GPU/CPU), потоковый террейн с растительностью и водой, небо и облака,
-физика тел, ввод, звук, постобработка (SSAO/TAA/bloom/god-rays/FXAA), куллинг, LOD, инстансинг.
+физика тел, ввод, звук с шинами, игровые системы (взаимодействие, триггеры, инвентарь, цели),
+постобработка (SSAO/TAA/bloom/god-rays/FXAA), куллинг, LOD, инстансинг.
 
 > **v2.7 Shadow Overhaul** — глубокая переработка теней: каскады CSM 1–4 с настраиваемыми
 > сплитами/весами тайлов, генерируемый PCF (тиры тапов 4–64, soft-режим с contact-hardening-
@@ -51,6 +52,8 @@ GitHub Actions запускает проверки на PR, при push в `main
 | Проверка | Та же команда локально |
 |---|---|
 | `Node minimum`, `Node regressions` | `npm test` на Node.js 20.6.0 и 24 соответственно |
+| `Gameplay systems` | `npm run test:gameplay` — InteractionSystem, TriggerVolume, Inventory, ObjectiveManager, ObjectPool, TweenManager, CameraShake, WaypointPath, NpcController, AudioBus |
+| `Gameplay WebGL` | `npm run test:gameplay:webgl` — браузерный прогон демо до победы |
 | `GLSL validation` | `npm run shaders` |
 | `Showcase WebGL` | `npm run test:showcase:webgl` |
 | `Lighting WebGL` | `npm run test:lighting` |
@@ -387,14 +390,14 @@ node src/tools/dev/physics-perf.mjs "$prefix"
 зависимость или готовый адаптер. Замеры не включают загрузку WASM, синхронизацию
 с графикой и стоимость сочленений.
 
-## Гарантии очистки
+## Примечания по версиям
 
 > **v2.8 Gameplay Kit** — игровой набор: FP-контроллер, вьюмодель (кулак+меч), scatter-пропсы,
 > процедурные меч/кулак/цветок (+тип детали `flower`), парящие острова, stylized-материалы
 > (toon+rim), кино-грейд постобработки, DOM-HUD. Демо: `examples/sword-field.html`
 > (прямой путь; рут `/` теперь отдаёт витрину `forge-showcase.html`); тесты:
-> `npm run smoke` (база), `npm run game` (111 проверок),
-> `npm run shadow` (74), `npm run shaders` (70 GLSL).
+> `npm run smoke` (база), `npm run game` (Gameplay Kit smoke),
+> `npm run shadow`, `npm run shaders` (GLSL).
 > Single-file вариант демо (открывается двойным кликом, без сервера) собирается
 > командой `npm run standalone` в `examples/sword-field-standalone.html`
 > (артефакт в git не кладётся).
@@ -409,19 +412,13 @@ node src/tools/dev/physics-perf.mjs "$prefix"
 > GL INVALID_OPERATION на всех draw освещаемых материалов.
 
 > **Примечание v2.7:** в файл движка внесён Shadow Overhaul (метки SH1..SH9 в
-> CHANGELOG) — токен-поток больше не совпадает с оригиналом v2.6.0; проверка
-> `tools/validate.mjs` применима только к исходной очищенной сборке. Качество
+> CHANGELOG) — токен-поток больше не совпадает с оригиналом v2.6.0. Качество
 > текущего движка проверяется dev-стендом: `npm run shaders`, `npm run smoke`,
 > `npm run shadow` (в том числе эквивалентность дефолтных CSM эталону three).
 
-Исходная очищенная v2.6.0 была получена удалением комментариев через AST (acorn).
-Следующие гарантии относятся к тому этапу, до функциональных доработок:
-
-- токен-поток совпадал с оригиналом **токен-в-токен** (97 982 токена), список экспортов сохранялся;
-- строковые литералы и GLSL-шейдеры не затрагивались;
-- сохранены все 106 JSDoc-комментариев (`/** … */`) у классов, методов и функций;
-- удалены: changelog-шапка (спасён в CHANGELOG.md), баннеры разделов, inline-заметки и метки фиксов;
-- модуль импортируется и проходит smoke-тест в Node 20 + three@0.186.0.
+Исходная очищенная v2.6.0 была получена удалением комментариев через AST (acorn);
+эти гарантии относились к тому этапу, до функциональных доработок. Служебные
+`clean.mjs` и `validate.mjs` удалены вместе с исторической сборкой.
 
 
 ## Игры и студия атмосферы
@@ -436,6 +433,10 @@ node src/tools/dev/physics-perf.mjs "$prefix"
   импульс с деформацией рельефа, карта, checkpoint и победа.
 - [Студия атмосферы](../examples/atmosphere-studio.html): семь исходных настроений,
   непрерывное смешивание, редактирование цветов/облаков/света и погоды.
+- [Мегаструктура](../examples/megastructure.html): процедурная фрактальная мегаструктура,
+  слияние тысяч боксов в чанки `StaticBatcher`, туман, небо и bloom.
+- [Игровые системы](../examples/gameplay-systems.html): `InteractionSystem`, `TriggerVolume`,
+  `Inventory`, `ObjectiveManager`, твины, тряска камеры и шина звука в одной маленькой сцене.
 - [План и покрытие систем](../examples/echo-forge/README.md).
 
 `npm run test:echo` — правила игры; `npm run test:echo:webgl` — реальный

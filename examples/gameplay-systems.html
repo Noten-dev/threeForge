@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThreeForge — игровые системы</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #101820; }
+  canvas { display: block; }
+  #hint { position: fixed; left: 16px; top: 14px; color: #d7e6f2; font: 13px/1.6 system-ui, sans-serif; pointer-events: none; }
+  #hint b { color: #ffd479; }
+</style>
+<div id="hint">Клик — захват мыши · <b>WASD</b> — движение · <b>E</b> — взаимодействие · <b>Esc</b> — отпустить мышь</div>
+<script type="importmap">
+{ "imports": {
+  "three": "/node_modules/three/build/three.module.js",
+  "threeforge": "/src/threeForge.js"
+} }
+</script>
+<script type="module" src="./gameplay-systems.js"></script>
+</html>

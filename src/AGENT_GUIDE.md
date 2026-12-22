@@ -72,6 +72,7 @@
 | Модели / примитивы / пресеты | `createModel`, `createModelSchema`, `validateModelRecipe`, `getModelPresets` | [props](../examples/forge-showcase/zones/props.js) + селектор всех пресетов в lab |
 | Рассеивание / парение / toon | `scatterProps`, `FloatingProps`, `createStylizedMaterial`, геометрии растений/оружия | props |
 | Первое лицо / HUD / вьюмодель | `InputManager`, `FirstPersonController`, `ViewModel`, `Hud` | entry + кнопка взмаха в lab |
+| Взаимодействие / триггеры / инвентарь / цели / утилиты | `InteractionSystem`, `TriggerVolume`, `Inventory`, `ObjectiveManager`, `ObjectPool`, `TweenManager`, `CameraShake`, `WaypointPath`, `NpcController` | поддерживающий API; пример в QUICKSTART, проверка — `npm run test:gameplay` |
 | Сохранения и перенос JSON | `SaveStore({game,version,validate})` через `new`. Проверить снимок до изменения сцены | [слоты](../examples/last-signal/saves.js) и [сюжет](../examples/last-signal/state.js) |
 | Звук | `AudioManager.unlock/playTone/registerBuffer/loadBuffer/play` | кнопка пространственного тона в lab; загрузка файлов — API.md |
 | Постобработка | `PostPipeline.attach(engine)`: SSAO/TAA/FXAA/bloom/rays/grade | переключатели общего UI |

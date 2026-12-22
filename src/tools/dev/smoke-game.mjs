@@ -412,7 +412,7 @@ section('InputManager: кнопки геймпада и выбор контро�
 	try {
 		input.bind('jump', 'Space', 'Gamepad0').bind('fire', 'Mouse0', 'Gamepad1');
 		input.bindAxis('move', 'KeyA', 'KeyD', 0);
-		ok(input.gamepad() === first && near(input.axis('move'), 0.75), 'input: первый подключённый и его оси');
+		ok(input.gamepad() === first && near(input.axis('move'), (0.75 - input.gamepadDeadzone) / (1 - input.gamepadDeadzone)), 'input: первый подключённый и его оси');
 		ok(!input.isDown('jump') && !input.isPressed('jump'), 'input: кнопка изначально отпущена');
 		input.endFrame();
 		first.buttons[0].pressed = true;
@@ -437,7 +437,7 @@ section('InputManager: кнопки геймпада и выбор контро�
 		input.endFrame();
 		input.gamepadIndex = 2;
 		second.buttons[0].pressed = true;
-		ok(input.isPressed('jump') && near(input.axis('move'), -0.5), 'input: выбор второго контроллера');
+		ok(input.isPressed('jump') && near(input.axis('move'), -(0.5 - input.gamepadDeadzone) / (1 - input.gamepadDeadzone)), 'input: выбор второго контроллера');
 		input.setEnabled(false);
 		ok(input.gamepad() === null && !input.isDown('jump') && !input.isPressed('jump') && input.axis('move') === 0,
 			'input: выключение очищает кнопки и оси');
@@ -475,9 +475,26 @@ section('Экспорты v2.8');
 		'createSwordGeometry', 'createFistGeometry', 'createFlowerGeometry', 'createModel',
 		'createModelSchema', 'validateModelRecipe', 'getModelPresets', 'getModelPreset', 'TF_MODEL_PRESETS',
 		'createGLTFCache',
-		'installStylizedPatch', 'createStylizedMaterial', 'createGradientMap'];
+		'installStylizedPatch', 'createStylizedMaterial', 'createGradientMap',
+		'InteractionSystem', 'TriggerVolume', 'Inventory', 'ObjectiveManager',
+		'ObjectPool', 'TweenManager', 'TF_EASING', 'CameraShake', 'WaypointPath', 'NpcController', 'AudioBus'];
 	for (const n of need) ok(typeof TF[n] !== 'undefined', 'экспорт ' + n);
 	ok(typeof TF.createGLTFCache().load === 'function', 'кэш glTF создаётся без DOM');
+}
+
+section('Примеры Gameplay Kit');
+{
+	const fs = await import('node:fs');
+	const { parse } = await import('acorn');
+	let parsed = true;
+	try {
+		parse(fs.readFileSync(new URL('../../../examples/gameplay-systems.js', import.meta.url), 'utf8'),
+			{ ecmaVersion: 'latest', sourceType: 'module' });
+	} catch (error) {
+		parsed = false;
+		console.error(error.message);
+	}
+	ok(parsed, 'examples/gameplay-systems.js — синтаксис модуля');
 }
 
 console.log(`\nGameplay Kit smoke: ${checks - failures}/${checks} проверок пройдено`);

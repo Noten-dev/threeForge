@@ -270,6 +270,104 @@ addEventListener('pointerdown', () => {
 
 ---
 
+### Игровые системы: взаимодействие, триггеры, инвентарь, цели
+
+```js
+import { InteractionSystem, TriggerVolume, Inventory, ObjectiveManager } from 'threeforge';
+
+input.bind('interact', 'KeyE');                 // действие для InteractionSystem
+const inventory = new Inventory({ capacity: 12 });
+const objectives = new ObjectiveManager({ objectives: [
+  { id: 'reach-gate', title: 'Дойти до ворот', target: 1 },
+  { id: 'bonus', title: 'Найти сундук', target: 1, optional: true }
+]});
+
+const interactions = new InteractionSystem({ camera, input, range: 3 });
+const chestItem = interactions.add(chestMesh, {
+  label: 'Открыть сундук',
+  onInteract: () => {
+    inventory.add('key', 1);
+    objectives.progress('bonus', 1);
+  }
+});
+interactions.attach(engine, 20);                // update() каждый кадр
+// В интерфейсе: hud.setPrompt(interactions.getPrompt());
+
+const gate = new TriggerVolume({
+  shape: 'box', position: [0, 1, -6], size: [3, 3, 1],
+  targets: [camera], once: true
+});
+gate.addEventListener('enter', () => objectives.progress('reach-gate', 1));
+gate.attach(engine, 30);
+
+objectives.addEventListener('allcomplete', () => hud.setPrompt('Уровень пройден'));
+// Инвентарь и цели можно сохранить: SaveStore.encode({ inventory: inventory.toJSON(), objectives: objectives.toJSON() }).
+```
+
+`InteractionSystem` без `input` можно опрашивать вручную: `update()` → `interact()`.
+`TriggerVolume` принимает `shape: 'sphere'` + `radius`, может следовать за `object`
+и отправляет `enter`/`exit` с полем `object` (не `target`). Для звука создайте шину:
+`audio.createBus('sfx', { volume: 0.8 })` и передавайте `bus: 'sfx'` в `playTone/play/playAmbient`.
+
+### Пул объектов, твины и тряска камеры
+
+```js
+import { ObjectPool, TweenManager, CameraShake } from 'threeforge';
+
+const bullets = new ObjectPool({
+  create: () => new THREE.Mesh(bulletGeometry, bulletMaterial),
+  reset: mesh => { mesh.visible = true; mesh.scale.setScalar(1); },
+  maxSize: 64, initialSize: 16
+});
+const bullet = bullets.acquire();       // null при исчерпании лимита
+// ... полёт ...
+bullets.release(bullet);
+bullets.dispose();                      // вызывает dispose для кэша и активных объектов
+
+const tweens = new TweenManager().attach(engine, 500);
+tweens.add({ object: door.position, property: 'x', to: 4, duration: 1.2, easing: 'outCubic' });
+tweens.add({
+  from: 0, to: 1, duration: 0.3, repeat: 3, yoyo: true,
+  onUpdate: v => lamp.material.emissiveIntensity = v,
+  onComplete: () => console.log('пульс завершён')
+});
+tweens.dispose();
+
+const shake = new CameraShake({ positionAmplitude: 0.2, rotationAmplitude: 0.03 });
+engine.addSystem({ update: dt => {
+  shake.update(dt);
+  shake.apply(camera);                  // после контроллера камеры
+}}, 900);
+shake.addTrauma(0.6);                   // при ударе/выстреле
+```
+
+`apply(camera)` прибавляет смещение к уже заданной позе; вызывайте его после
+контроллера или другого источника базовой позы, иначе смещение будет накапливаться.
+
+### Маршруты и NPC
+
+```js
+import { WaypointPath, NpcController } from 'threeforge';
+
+const guard = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.8, 0.6), guardMaterial);
+scene.add(guard);
+const patrol = new WaypointPath({
+  object: guard, speed: 1.5, mode: 'pingpong',
+  waypoints: [[0, 0.9, -4], [5, 0.9, -4], [5, 0.9, 2]]
+}).attach(engine, 10);
+
+const guardAi = new NpcController({
+  object: guard, path: patrol, target: camera,
+  detectionRange: 9, detectionAngle: 120,
+  loseRange: 13, chaseSpeed: 3.2, returnSpeed: 1.8,
+  lineOfSight: (from, to) => true,   // замените на свой raycast
+  onStateChange: state => hud.setPrompt(state === 'chase' ? 'Страж заметил вас' : '')
+}).attach(engine, 15);
+```
+
+`NpcController` двигает `guard.position` напрямую и не обходит препятствия;
+для сложной навигации используйте собственный контроллер движения или navmesh.
+
 ### Переназначение и меню
 
 ```js

@@ -171,3 +171,16 @@ test('drag to look starts only on input element and stops on release', async () 
 	assert.equal(input._lookDrag, false);
 	input.dispose();
 });
+
+test('Engine.addSystem ignores duplicate registrations', async () => {
+	const { Engine } = await import('../../threeForge.js');
+	const engine = new Engine();
+	const system = { update() {} };
+	engine.addSystem(system, 1);
+	engine.addSystem(system, 5);
+	assert.equal(engine.systems.length, 1);
+	assert.equal(engine.systems[0].priority, 1, 'первая регистрация сохраняет приоритет');
+	engine.removeSystem(system);
+	assert.equal(engine.systems.length, 0);
+	engine.dispose();
+});
