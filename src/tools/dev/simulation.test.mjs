@@ -163,6 +163,43 @@ test('different periods and offsets update independent groups with accumulated d
 	assert.equal(sim.state.total, 2.5);
 });
 
+test('Динамический период 1 → 12 → 1 не удваивает и не теряет время, включая восстановление', () => {
+	const add = (state, dt) => state.total += dt;
+	const make = () => new Simulation({ state: { total: 0 }, fixedTimeStep: 1 });
+	const sim = make().addSystem(add);
+	sim.step(11);
+	sim.removeSystem(add).addSystem(add, { every: 12 });
+	const saved = sim.snapshot();
+	const restored = make().addSystem(add, { every: 12 }).restore(saved);
+	for (const run of [sim, restored]) {
+		run.step();
+		assert.equal(run.state.total, 12);
+		run.step(5);
+		run.removeSystem(add).addSystem(add);
+		run.step();
+		assert.equal(run.state.total, 18);
+		run.removeSystem(add);
+		run.step(3);
+		run.addSystem(add, { every: 12, offset: 10 });
+		run.step();
+		assert.equal(run.state.total, 19);
+	}
+	assert.throws(() => make().addSystem(add).restore(saved));
+	assert.throws(() => restored.restore({ ...saved, systemTimes: [[0, 12, 0, 15]] }));
+	assert.equal(restored.tick, 22);
+});
+
+test('Старые снимки восстанавливают период и смещение без дополнительной метаинформации', () => {
+	const add = (state, dt) => state.push(dt);
+	const sim = new Simulation({ state: [], fixedTimeStep: 1 }).addSystem(add, { every: 5, offset: 2 });
+	sim.step(4);
+	const saved = sim.snapshot();
+	assert.equal(saved.systemTimes, undefined);
+	sim.step(20);
+	sim.restore(saved).step(3);
+	assert.deepEqual(sim.state, [2, 5]);
+});
+
 test('SaveStore JSON round trip in mid-turn preserves debt, queued work, phase and RNG', () => {
 	const store = new SaveStore({ game: 'sim', version: 3 });
 	const sim = createRun();

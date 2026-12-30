@@ -17,7 +17,8 @@
   `?api=ИмяЭкспорта` и `window.__showcase` — навигация агента. `examples/sword-field.html` и `examples/gameplay-systems.html` — Gameplay Kit.
   `examples/models-gallery.html` — витрина моделей и пресетов (`?shot=1` — кадр).
 - [Space Benchmark](examples/space-benchmark/README.md) — самостоятельный стенд на публичном API.
-  Данные и ходы в `battle.js`, алгоритм Worker в `background-model.js`, представление
+  Данные, проверка слота и ходы в `battle.js`, модели Worker в `background-model.js`
+  и `linked-model.js`, представление
   в `scene.js`, `fleet.js` и `environment.js`, управление и диагностика в `main.js`.
   Держите прикладные правила в примерах. В ядре остаются общие механизмы.
   Руководства — [SIMULATION](src/SIMULATION.md), [LARGE_WORLDS](src/LARGE_WORLDS.md)
@@ -53,6 +54,8 @@
 | `npm run test:showcase:webgl` | Сборка всех зон, действия и навигация API в Chromium; свой HTTP-сервер |
 | `npm run test:space` | Время, Worker, PRNG, камера, стриминг, эффекты, производительность и ходы без браузера |
 | `npm run test:space:webgl` | Chromium, четыре профиля, управление, визуальные проверки и повторные загрузки |
+| `npm run test:space:webgl -- --gpu` | Аппаратный WebGL, включая холодный старт, контекст, маркеры и перенос начала |
+| `npm run --silent perf:space:background` | Два хода сети, перезапуск Worker и поэлементная сверка |
 | `npm run test:examples:webgl` | Проверка пяти дополнительных WebGL-примеров |
 | `npm run --silent perf:space -- --gpu --1080p` | JSON полей и полной сцены. Без `--gpu` работает SwiftShader |
 | `npm run --silent perf:space:soak -- --gpu --seconds=60` | Непрерывная серия с навигацией, памятью и проверкой выгрузки |
@@ -70,6 +73,9 @@
 Headless-тесты не заменяют визуальную проверку WebGL.
 После изменений в больших мирах и эффектах запускайте оба test:space, проверяйте
 обе проекции и одинаковые seed, разрешение и рендерер в сравниваемых сериях.
+Сценарии `--intense` и `--regions` включаются явно в perf:space. Во втором случае
+распределение объектов меняется. Не приписывайте разницу времени одному стримингу.
+Для стендов Space и Gameplay Kit можно задать `TF_CHROME` с путём к Chrome.
 Время GPU без доступного таймера оставляйте null. Не смешивайте аппаратные
 и программные результаты. Новые экспорты добавляйте и в features.js, и в API.md.
 Если glslang не найден, `shaders` скачивает Linux x64-бинарь; можно задать `GLSLANG_PATH`.

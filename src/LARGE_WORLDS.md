@@ -50,6 +50,15 @@ function destination(event) {
 
 ## Области и инстансы
 
+Живой пример — [Space Benchmark с регионами](../examples/space-benchmark.html?regions).
+[Сцена](../examples/space-benchmark/scene.js) использует два подхода. У флота,
+станций, планет и эффектов общая родительская группа в координатах системы.
+При переносе сдвигаются группа, цель и текущая позиция камеры. Маркеры получают
+тот же сдвиг, а точка приказа после unproject переводится обратно. У астероидов
+отдельная группа без переноса. [Поле](../examples/space-benchmark/fleet.js)
+хранит глобальные матрицы и передаёт origin.offset в InstancedLOD.update.
+Применение обеих поправок к одному объекту приведёт к двойному сдвигу.
+
 ```js
 const material = new T.MeshStandardMaterial();
 const fine = new T.IcosahedronGeometry(1, 2);

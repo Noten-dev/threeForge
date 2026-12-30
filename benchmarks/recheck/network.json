@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "chromium": "156.0.8078.47",
+  "cpu": "Intel(R) Core(TM) i5-14500",
+  "turnTicks": 180,
+  "seed": 42,
+  "runs": [
+    {
+      "count": 10000,
+      "turns": [
+        {
+          "target": 180,
+          "checksum": 470228702,
+          "events": 112320,
+          "pendingAtEnd": 1,
+          "beforeSubmit": {
+            "p95": 0,
+            "max": 0
+          },
+          "submitMs": 3044.9000000059605,
+          "waitMs": 16.799999982118607
+        },
+        {
+          "target": 360,
+          "checksum": 553982362,
+          "events": 224818,
+          "pendingAtEnd": 1,
+          "beforeSubmit": {
+            "p95": 0,
+            "max": 0
+          },
+          "submitMs": 2999.5,
+          "waitMs": 16.69999998807907
+        }
+      ],
+      "nodeBytes": 40000,
+      "copies": 64,
+      "copyMs": 0.029687500093132257,
+      "restoreMs": 0.01406249962747097
+    },
+    {
+      "count": 50000,
+      "turns": [
+        {
+          "target": 180,
+          "checksum": 3636976570,
+          "events": 562204,
+          "pendingAtEnd": 1,
+          "beforeSubmit": {
+            "p95": 0,
+            "max": 0
+          },
+          "submitMs": 2983.2000000178814,
+          "waitMs": 16.69999998807907
+        },
+        {
+          "target": 360,
+          "checksum": 3544087553,
+          "events": 1125075,
+          "pendingAtEnd": 1,
+          "beforeSubmit": {
+            "p95": 0,
+            "max": 0
+          },
+          "submitMs": 2998.5,
+          "waitMs": 16.599999994039536
+        }
+      ],
+      "nodeBytes": 200000,
+      "copies": 64,
+      "copyMs": 0.11249999981373549,
+      "restoreMs": 0.06406250037252903
+    }
+  ]
+}

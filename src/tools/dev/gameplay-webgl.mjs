@@ -8,7 +8,8 @@ const server = createDevServer(fileURLToPath(new URL('../../..', import.meta.url
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
-	browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+	browser = await chromium.launch({ executablePath: process.env.TF_CHROME || undefined,
+		headless: true, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] });
 	const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
 	page.setDefaultTimeout(30000);
 	const errors = [];
@@ -20,21 +21,23 @@ try {
 	await page.waitForFunction(() => window.__ready === true);
 	await page.mouse.click(480, 320);
 
-	async function interactAt(x, z, pitch) {
+	async function interactAt(x, z, pitch, label, objective) {
 		await page.evaluate(({ x, z, pitch }) => {
 			const game = window.__gameplay;
 			game.player.teleport(x, 0, z);
 			game.player.yaw = 0;
 			game.player.pitch = pitch;
 		}, { x, z, pitch });
-		await page.waitForTimeout(120);
+		await page.waitForFunction(label => window.__gameplay.interactions.current?.label === label, label);
 		await page.keyboard.down('KeyE');
-		await page.waitForTimeout(120);
-		await page.keyboard.up('KeyE');
-		await page.waitForTimeout(120);
+		try {
+			await page.waitForFunction(id => window.__gameplay.objectives.isComplete(id), objective);
+		} finally {
+			await page.keyboard.up('KeyE');
+		}
 	}
 
-	await interactAt(-2.4, -1.2, -0.53);
+	await interactAt(-2.4, -1.2, -0.53, 'Открыть сундук', 'find-key');
 	let state = await page.evaluate(() => {
 		const game = window.__gameplay;
 		return {
@@ -47,9 +50,8 @@ try {
 	assert.equal(state.findKey, true, 'цель find-key завершена');
 	assert.equal(state.focus, 'Открыть сундук');
 
-	await interactAt(2.4, -1.2, -0.53);
-	await page.waitForFunction(() => window.__gameplay.objectives.isComplete('open-gate'), null, { timeout: 5000 });
-	await page.waitForTimeout(1100);
+	await interactAt(2.4, -1.2, -0.53, 'Потянуть рычаг', 'open-gate');
+	await page.waitForFunction(() => window.__gameplay.gate.position.y === 4.2);
 	state = await page.evaluate(() => {
 		const game = window.__gameplay;
 		return {

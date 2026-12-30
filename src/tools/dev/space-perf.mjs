@@ -9,13 +9,15 @@ const samples = Number(args.find(a=>a.startsWith('--samples='))?.split('=')[1] ?
 const names = (args.find(a=>a.startsWith('--presets='))?.split('=')[1] ?? 'low,medium,high,stress').split(',');
 const off = args.find(a=>a.startsWith('--off='))?.split('=')[1].split(',') ?? [];
 if (!Number.isInteger(samples) || samples<1 || samples>10000 ||
-	args.some(a=>!/^--(gpu|quick|1080p|quads|skip-field|samples=\d+|presets=[a-z,]+|off=[a-z,]+)$/.test(a))) {
-	throw new Error('perf:space [--quick] [--1080p] [--quads] [--gpu] [--samples=1..10000] [--presets=high,stress] [--off=post,sky] [--skip-field]');
+	args.some(a=>!/^--(gpu|quick|1080p|quads|regions|intense|skip-field|samples=\d+|presets=[a-z,]+|off=[a-z,]+)$/.test(a))) {
+	throw new Error('perf:space [--quick] [--1080p] [--quads] [--gpu] [--intense] [--regions] [--samples=1..10000] [--presets=high,stress] [--off=post,sky] [--skip-field]');
 }
 const config = {viewport,gpu,names,off,quads:args.includes('--quads'),samples,warmup:quick ? 4 : 60,field:!args.includes('--skip-field'),
+	intense:args.includes('--intense'),regions:args.includes('--regions'),
 	fieldSamples:quick ? 30 : samples,fieldWarmup:quick ? 6 : 60,seed:42,step:1/60,inFlight:2};
 const report = await inBrowser(viewport,async({page,url,version})=>{
-	await openSpace(page,url,'manual&preset=low&samples='+samples+(config.quads ? '&quads' : ''));
+	const modes = ['quads','intense','regions'].filter(k=>config[k]).map(k=>'&'+k).join('');
+	await openSpace(page,url,'manual&preset=low&samples='+samples+modes);
 	const result = await page.evaluate(async config=>{
 		const app = window.__space;
 		const TF = await import('/src/threeForge.js'), T = await import('three');
@@ -97,19 +99,22 @@ const report = await inBrowser(viewport,async({page,url,version})=>{
 		for (const key of config.off) app.toggle(key,false);
 		for (const name of config.names) {
 			app.configure(name);
+			const lag = [];
 			let previous,started;
 			for (let i=-config.warmup;i<config.samples;i++) {
 				await frame();
 				if (!i) { await drain(app.profiler); app.profiler.reset(); started=previous=performance.now(); await frame(); }
 				const now = performance.now();
 				app.render(config.step,now-previous);
+				if (i>=0) lag.push(app.view.workerLag);
 				previous=now;
 				await submit();
 			}
 			await drain(app.profiler);
 			const throughputFps = 1000*config.samples/(performance.now()-started);
 			for (let n=0;n<60 && app.stats().worker.pending;n++) await frame();
-			runs.push({...app.stats(),throughputFps});
+			lag.sort((a,b)=>a-b);
+			runs.push({...app.stats(),throughputFps,lagTicks:{p95:lag[Math.ceil(.95*lag.length)-1],max:lag.at(-1)}});
 		}
 		app.dispose();
 		return {device,field,runs,released:app.renderer.info.memory};

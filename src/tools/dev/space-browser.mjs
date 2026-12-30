@@ -11,14 +11,15 @@ export async function inBrowser(viewport,run,{gpu=false}={}) {
 	try {
 		const args = gpu ? ['--enable-gpu','--disable-software-rasterizer'] :
 			['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'];
-		browser = await chromium.launch({args,channel:gpu ? 'chromium' : undefined});
+		const executablePath = process.env.TF_CHROME || undefined;
+		browser = await chromium.launch({args,executablePath,channel:gpu && !executablePath ? 'chromium' : undefined});
 		const page = await browser.newPage({viewport});
 		const errors = [];
 		page.on('pageerror',e=>errors.push(e.stack));
 		page.on('console',m=>{ if (m.type()==='error') errors.push(m.text()); });
 		const url = 'http://127.0.0.1:'+server.address().port;
 		try {
-			const result = await run({page,url,version:browser.version()});
+			const result = await run({page,url,browser,version:browser.version()});
 			if (errors.length) throw new Error('Ошибки браузера');
 			return result;
 		} finally {

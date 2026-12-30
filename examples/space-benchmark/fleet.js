@@ -99,7 +99,7 @@ function station(variant) {
 	return finish();
 }
 
-export function createFleet(scene,ships,count) {
+export function createFleet(scene,ships,count,space,star) {
 	const fleet = new T.Group(), rocks = new T.Group(), stations = new T.Group();
 	scene.add(fleet,rocks,stations);
 	const material = new T.MeshStandardMaterial({vertexColors:true,metalness:.27,roughness:.48});
@@ -128,15 +128,32 @@ export function createFleet(scene,ships,count) {
 	})});
 	const random = TF.createPRNG(42);
 	const scale = new T.Vector3();
-	for (let i=0;i<count;i++) {
-		const a = random()*Math.PI*2, r = 55+random()*235;
-		const x = r*Math.cos(a), y = random()*30-15, z = r*Math.sin(a);
+	function addRock(random,x,y,z,a) {
 		const size = .18+Math.pow(random(),3)*1.62;
 		matrix.makeRotationFromEuler(new T.Euler(random()*6,a,random()*6));
 		matrix.scale(scale.set(size,size*(.58+random()*.52),size*(.6+random()*.94))).setPosition(x,y,z);
-		belt.add(matrix);
+		return belt.add(matrix);
 	}
-	for (const [i,[x,z]] of [[-53,-29],[46,37],[16,-112]].entries()) {
+	let regions = null;
+	if (space) {
+		// В отличие от флота, координаты этих матриц глобальны до самого update.
+		space.scene.add(rocks);
+		const size = 128;
+		regions = new TF.RegionStreamer({size,radius:2,budget:5,
+			load(x,z) {
+				const rng = TF.createPRNG(42 ^ Math.imul(x,73856093) ^ Math.imul(z,19349663));
+				return Array.from({length:count/25},()=>addRock(rng,
+					(x+rng())*size,rng()*30-15,(z+rng())*size,rng()*Math.PI*2));
+			},
+			unload(handles) { for (const handle of handles) belt.remove(handle); }
+		});
+	} else for (let i=0;i<count;i++) {
+		// Два пояса по разные стороны орбиты Нереи.
+		const a = random()*Math.PI*2, r = i%4 ? 432+random()*102 : 270+random()*43;
+		const x = star.x+r*Math.cos(a), y = random()*30-15, z = star.z+r*Math.sin(a);
+		addRock(random,x,y,z,a);
+	}
+	for (const [i,[x,z]] of [[-53,-29],[46,37],[-20,-119]].entries()) {
 		const geometry = station(i);
 		owned.add(geometry);
 		const mesh = new T.Mesh(geometry,material);
@@ -145,8 +162,10 @@ export function createFleet(scene,ships,count) {
 		stations.add(mesh);
 	}
 	return {
-		fleet,rocks,stations,units,
+		fleet,rocks,stations,units,regions,
+		get rockCount() { return belt.count; },
 		update(state,time,camera,height,flags) {
+			if (regions) regions.update(space.focus);
 			fleet.visible = flags.ships;
 			rocks.visible = flags.rocks;
 			stations.visible = flags.stations;
@@ -166,7 +185,7 @@ export function createFleet(scene,ships,count) {
 			}
 			belt.culling = flags.culling;
 			belt.lod = flags.lod;
-			return {ships:shipCount,rocks:rocks.visible ? belt.update(camera,height) : 0};
+			return {ships:shipCount,rocks:rocks.visible ? belt.update(camera,height,space?.origin.offset) : 0};
 		},
 		// Только при запросе статистики с выключенным отсечением. Группы стенда без трансформаций.
 		visibleCounts(frustum) {
@@ -175,7 +194,8 @@ export function createFleet(scene,ships,count) {
 				let total = 0;
 				for (const {batch} of group.levels) {
 					batch.forEachInstance(matrix=>{
-						if (frustum.intersectsSphere(sphere.copy(group.boundingSphere).applyMatrix4(matrix))) total++;
+						sphere.copy(group.boundingSphere).applyMatrix4(matrix).applyMatrix4(group.parent.matrixWorld);
+						if (frustum.intersectsSphere(sphere)) total++;
 					});
 				}
 				return total;
@@ -193,22 +213,27 @@ export function createFleet(scene,ships,count) {
 			return null;
 		},
 		dispose() {
+			regions?.dispose();
 			belt.dispose();
 			for (const batch of batches) batch.dispose();
 			for (const resource of owned) resource.dispose();
-			scene.remove(fleet,rocks,stations);
+			rocks.removeFromParent();
+			scene.remove(fleet,stations);
 		}
 	};
 }
 
 // Сценарий огня опирается на модельное время. Пропущенные кадры не копят выстрелы.
-export function createFire(scene,units) {
+export function createFire(scene,units,intense=false) {
 	const fx = new TF.EffectBatch({parent:scene,capacity:4096,seed:9});
 	const a = new T.Vector3(), b = new T.Vector3(), blast = new T.Vector3();
 	const phase = new Int32Array(units.length).fill(-1);
-	let waveAt = -10;
+	let waveAt = -10, impacts = 0;
+	const armed = id => intense || (id<120 && (id<=3 || id%4!==0));
+	const emitters = units.filter((_,id)=>armed(id)).length;
 	return {
 		fx,
+		get stats() { return {intense,emitters,impacts}; },
 		update(sim,dt,rig,post) {
 			const time = sim.time, ships = sim.state.ships;
 			for (const s of ships) {
@@ -223,7 +248,7 @@ export function createFire(scene,units) {
 						.trail(b,a,{size:scale*.42,intensity:2,color,life:0});
 				}
 				const cycle = time*.36+s.id*.618034+.22, t = cycle%1;
-				if (s.id>=120 || (s.id>3 && s.id%4===0)) continue;
+				if (!armed(s.id)) continue;
 				const dest = (s.id+1+2*(Math.floor(cycle)+Math.floor(s.id/4)))%ships.length;
 				const end = units[dest].position;
 				if (t<.29) {
@@ -241,6 +266,7 @@ export function createFire(scene,units) {
 						fx.glow(a,{size:1.2,color,intensity:2.6});
 					}
 				} else if (phase[s.id]!==Math.floor(cycle) && t<.61) {
+					impacts++;
 					phase[s.id] = Math.floor(cycle);
 					if (s.id%6===0) {
 						fx.explosion(end,{size:5.7,count:15});
@@ -255,7 +281,7 @@ export function createFire(scene,units) {
 			fx.update(dt);
 			const age = (time-waveAt)/.7;
 			if (age>=0 && age<1 && post.enabled) {
-				rig.project(blast,a);
+				rig.project(a.copy(blast).add(scene.position),a);
 				if (a.z>-1 && a.z<1) post.setDistortion(a.x/rig.width,1-a.y/rig.height,.078*age,.003*(1-age));
 			}
 		}

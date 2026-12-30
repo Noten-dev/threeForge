@@ -3,6 +3,27 @@ import assert from 'node:assert/strict';
 import { SimulationWorker } from '../../threeForge.js';
 import { createBackground } from '../../../examples/space-benchmark/background.js';
 import { createBackgroundModel } from '../../../examples/space-benchmark/background-model.js';
+import { createLinkedModel } from '../../../examples/space-benchmark/linked-model.js';
+
+test('Зависимые события не теряются при объединении запросов и восстановлении на полпути', () => {
+	for (const count of [10000,50000]) {
+		const init = {count,seed:42,capture:90};
+		const single = createLinkedModel(init);
+		let mid;
+		for (let i=1;i<=180;i++) {
+			const result = single(i);
+			if (i===90) mid = result.snapshot;
+		}
+		const expected = single(180);
+		assert.ok(expected.events>mid.events && mid.events>0);
+		assert.deepEqual(createLinkedModel(init)(180),expected);
+		const restored = createLinkedModel({...init,snapshot:mid});
+		mid.nodes.fill(0);
+		assert.deepEqual(restored(180),expected);
+		assert.throws(()=>restored(179));
+		assert.throws(()=>createLinkedModel({...init,snapshot:{...mid,nodes:new Uint32Array(2)}}));
+	}
+});
 
 function fakeWorker(t) {
 	const original = globalThis.Worker;

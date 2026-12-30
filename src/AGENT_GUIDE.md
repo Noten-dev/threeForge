@@ -285,6 +285,10 @@ await mountShowcase();            // повторная сборка в том �
 render с постоянной дельтой сам по себе не измеряет частоту реальных кадров.
 После изменений запустите `npm run test:space` и `npm run test:space:webgl`.
 Сверьте статус Worker, pending и аппаратную строку в [протоколе](../benchmarks/REPORT.md).
+Для смены частоты системы см. [регистрацию и сохранение часов](SIMULATION.md#смена-частоты-обновлений).
+В `?manual&preset=stress&regions&intense` проверьте `stats().regions`, `fire` и
+`effects.dropped`. Координаты модели переводятся в кадр добавлением `view.shift`.
+Отдельная сверка сети с перезапуском Worker запускается через `npm run perf:space:background`.
 
 ## 7. Владение ресурсами и проверки
 

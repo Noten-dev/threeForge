@@ -7572,7 +7572,8 @@ function _tfDustMap(seed) {
 
 /**
  * Звёзды на всей небесной сфере и слой туманностей без горизонта.
- * Возвращает Group. Поворот группы задаёт ориентацию, перенос камеры не влияет.
+ * Возвращает Group. Поворот группы задаёт ориентацию. Для параллакса и анимации
+ * передавайте в setView смещение взгляда в радианах, масштаб и время в секундах.
  * count — бюджет на всю сферу, а не только на текущий кадр.
  */
 function createStarfield({ count = 28000, seed = 420, size = 1, brightness = 1, nebula = 1,
@@ -7580,12 +7581,32 @@ function createStarfield({ count = 28000, seed = 420, size = 1, brightness = 1, 
 	if (!Number.isSafeInteger(count) || count < 0) throw new RangeError('createStarfield: count');
 	const group = new Group();
 	group.renderOrder = -10000;
-	const uniforms = { uOrthoScale: { value: Math.tan(THREE.MathUtils.degToRad(orthoFov) * .5) } };
+	const uniforms = {
+		uOrthoScale: { value: Math.tan(THREE.MathUtils.degToRad(orthoFov) * .5) },
+		uSkyPan: { value: new Vector2() }, uSkyZoom: { value: 1 }, uSkyTime: { value: -1 }
+	};
+	// Абсолютная поза позволяет вернуться к тому же небу после телепорта и загрузки.
+	group.setView = (pan, zoom = 1, time = null) => {
+		const x = pan == null ? 0 : pan.x, y = pan == null ? 0 : pan.y;
+		if (!Number.isFinite(x) || !Number.isFinite(y) || !(zoom > 0 && Number.isFinite(zoom)) ||
+			(time !== null && !(time >= 0 && Number.isFinite(time)))) throw new RangeError('createStarfield: setView');
+		uniforms.uSkyPan.value.set(x, y);
+		uniforms.uSkyZoom.value = zoom;
+		uniforms.uSkyTime.value = time ?? -1;
+		return group;
+	};
 	const projection = `
-		uniform float uOrthoScale;
+		uniform float uOrthoScale, uSkyZoom, uSkyTime;
+		uniform vec2 uSkyPan;
 		vec2 skyScale() {
 			vec2 s = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
 			return isOrthographic ? s / (s.y * uOrthoScale) : s;
+		}
+		// Вращаем всю сферу вокруг осей камеры. Звёзды проецируются вперёд,
+		// а для облаков восстанавливаем луч обратным (транспонированным) поворотом.
+		mat3 skyRotation(float layer) {
+			vec2 a = uSkyPan * layer, c = cos(a), s = sin(a);
+			return mat3(c.x, -s.x*s.y, -s.x*c.y, 0., c.y, -s.y, s.x, c.x*s.y, c.x*c.y);
 		}`;
 	const dust = nebula > 0 ? _tfDustMap(seed) : null;
 	const field = new Mesh(new THREE.PlaneGeometry(2, 2), new ShaderMaterial({
@@ -7593,15 +7614,20 @@ function createStarfield({ count = 28000, seed = 420, size = 1, brightness = 1, 
 		uniforms: { ...uniforms, uDust: { value: dust }, uNebula: { value: nebula },
 			uBase: { value: new Color(base) }, uCool: { value: new Color(cool) }, uWarm: { value: new Color(warm) } },
 		vertexShader: projection + `
-			varying vec3 vDir;
+			varying vec3 vDir, vVeil;
+			vec3 skyRay(float layer) {
+				vec2 xy = position.xy / (skyScale() * pow(uSkyZoom,layer));
+				return vec3(xy,-1.) * skyRotation(layer) * mat3(modelViewMatrix);
+			}
 			void main() {
-				vDir = vec3(position.xy / skyScale(), -1.) * mat3(modelViewMatrix);
+				vDir = skyRay(.36);
+				vVeil = skyRay(.88);
 				gl_Position = vec4(position.xy,1.,1.);
 			}`,
 		fragmentShader: `
-			varying vec3 vDir;
+			varying vec3 vDir, vVeil;
 			uniform vec3 uBase, uCool, uWarm;
-			uniform float uNebula;
+			uniform float uNebula, uSkyTime;
 			uniform sampler2D uDust;
 			void main() {
 				vec3 col = uBase;
@@ -7621,6 +7647,23 @@ function createStarfield({ count = 28000, seed = 420, size = 1, brightness = 1, 
 					vec3 tint = mix(uCool, uWarm, smoothstep(.17,.61,n.w - .27*d.x));
 					col += uNebula * (tint * (.31 * glow + .11 * filament * band)
 						+ vec3(.012,.008,.047) * (.8 + n.y) * (.75 + n.w));
+					if (uSkyTime >= 0.) {
+						// Ближняя пыль пропускает свет неоднородно. Слабо смещаем
+						// только газ, чтобы созвездия оставались на своих местах.
+						vec3 ray = normalize(vVeil);
+						vec2 drift = .031 * vec2(sin(.021*uSkyTime), cos(.016*uSkyTime));
+						vec2 uv = ray.xy * (1.5 + .55*ray.z) + drift;
+						vec4 curl = texture2D(uDust,uv * 1.24) - .5;
+						vec4 dust = texture2D(uDust,uv * 4.7 + curl.yw * .34 - drift * 2.) - .5;
+						float ridge = curl.x + .46*dust.z + .16*(texture2D(uDust,uv*19.+dust.xy*.4).y-.5);
+						float veil = smoothstep(.02,.38,curl.y + .52*dust.x);
+						float edge = ray.y - .48*ray.x + .16 + .28*curl.w;
+						float haze = exp(-55.*edge*edge);
+						float thread = exp(-17.*abs(ridge)) * veil;
+						col *= 1. - .64 * veil;
+						vec3 gas = mix(uCool,uWarm,smoothstep(.0,.32,curl.z - .13*ray.x));
+						col += uNebula * gas * (.055*veil + .25*thread) * (.04+.48*band+1.6*haze);
+					}
 				}
 				gl_FragColor = vec4(max(col,vec3(0.)),1.);
 				#include <tonemapping_fragment>
@@ -7649,16 +7692,24 @@ function createStarfield({ count = 28000, seed = 420, size = 1, brightness = 1, 
 		vertexShader: projection + `
 			attribute vec2 aStar;
 			uniform float uSize;
-			varying vec2 vStar;
+			varying vec3 vStar;
 			void main() {
-				vec3 dir = mat3(modelViewMatrix) * position;
-				gl_Position = vec4(dir.xy * skyScale(), -dir.z, -dir.z);
-				gl_PointSize = uSize * (1.45 + 1.65*aStar.x + 14.*pow(aStar.x,35.));
-				vStar = aStar;
+				float depth = fract(dot(aStar,vec2(17.,37.)));
+				float layer = .07 + .93*depth*depth;
+				float zoom = pow(uSkyZoom,layer);
+				vec3 dir = skyRotation(layer) * (mat3(modelViewMatrix) * position);
+				gl_Position = vec4(dir.xy * skyScale() * zoom, -dir.z, -dir.z);
+				gl_PointSize = uSize * sqrt(zoom) * (1.45 + 1.65*aStar.x + 14.*pow(aStar.x,35.));
+				float light = 1.;
+				if (uSkyTime >= 0.) {
+					float phase = aStar.y*151. + uSkyTime*(.63 + 1.26*depth);
+					light += (.09 + .14*depth) * sin(phase) + .05*sin(phase*2.41);
+				}
+				vStar = vec3(aStar,light);
 			}`,
 		fragmentShader: `
 			uniform float uBrightness;
-			varying vec2 vStar;
+			varying vec3 vStar;
 			void main() {
 				vec2 p = 2.*gl_PointCoord - 1.;
 				float d2 = dot(p,p);
@@ -7666,7 +7717,7 @@ function createStarfield({ count = 28000, seed = 420, size = 1, brightness = 1, 
 				float rays = (exp(-38.*abs(p.x)) + exp(-38.*abs(p.y))) * max(0.,1.-d2);
 				float star = exp(-d2 * (3. + 52.*big)) + big * (.13 * exp(-4.*d2) + rays * .36);
 				vec3 tint = mix(vec3(.44,.67,1.),vec3(1.,.8,.54),smoothstep(.48,1.,vStar.y));
-				gl_FragColor = vec4(tint * (1.+big*2.) * uBrightness, star * (.13 + .87*vStar.x*vStar.x));
+				gl_FragColor = vec4(tint * (1.+big*2.) * uBrightness * vStar.z, star * (.13 + .87*vStar.x*vStar.x));
 				#include <tonemapping_fragment>
 				#include <colorspace_fragment>
 			}`
@@ -22579,6 +22630,12 @@ function tfSimCopy(value) {
 	return JSON.parse(JSON.stringify(value));
 }
 
+// Последний вызов постоянной системы, зарегистрированной на тике 0.
+function tfSimLastTick(tick, { every, offset }) {
+	const delta = tick % every - offset;
+	return Math.max(0, tick - (delta < 0 ? delta + every : delta));
+}
+
 function tfSimFreeze(value) {
 	if (value && typeof value === 'object') {
 		for (const item of Object.values(value)) tfSimFreeze(item);
@@ -22624,6 +22681,7 @@ const Simulation = class extends EventDispatcher {
 		this._rng = createPRNG(seed);
 		this._queue = new Map();
 		this._systems = [];
+		this._removed = new WeakMap();
 		if (update !== null) this.addSystem(update);
 	}
 
@@ -22641,12 +22699,20 @@ const Simulation = class extends EventDispatcher {
 		if (typeof fn !== 'function' || tfSimCount(offset) >= tfSimCount(every, 1)) {
 			throw new TypeError('Simulation: неверная система или смещение');
 		}
-		if (!this._systems.some(s => s.fn === fn)) this._systems = [...this._systems, { fn, every, offset }];
+		if (!this._systems.some(s => s.fn === fn)) {
+			// При смене периода в том же тике переносим ещё не учтённое время.
+			const previous = this._removed.get(fn);
+			const clock = previous?.at === this.tick ? previous.clock : { last: this.tick };
+			this._systems = [...this._systems, { fn, every, offset, clock }];
+			this._removed.delete(fn);
+		}
 		return this;
 	}
 
 	/** Удаление действует со следующего тика. */
 	removeSystem(fn) {
+		const system = this._systems.find(s => s.fn === fn);
+		if (system) this._removed.set(fn, { at: this.tick, clock: system.clock });
 		this._systems = this._systems.filter(s => s.fn !== fn);
 		return this;
 	}
@@ -22710,8 +22776,11 @@ const Simulation = class extends EventDispatcher {
 			this.tick = tick;
 			this._commit(this.state, results, this);
 		} else this.tick = tick;
-		for (const { fn, every, offset } of systems) {
-			if (tick % every === offset) fn(this.state, Math.min(tick, every) * this.fixedTimeStep, this);
+		for (const { fn, every, offset, clock } of systems) {
+			if (tick % every !== offset) continue;
+			const elapsed = tick - clock.last;
+			clock.last = tick;
+			fn(this.state, elapsed * this.fixedTimeStep, this);
 		}
 		if (this.phase === 'executing' && --this.remaining === 0) this._phase('planning');
 		this.dispatchEvent({ type: 'tick', tick });
@@ -22759,7 +22828,15 @@ const Simulation = class extends EventDispatcher {
 	/** Независимый JSON-снимок между шагами. Функции и подписки остаются у приложения. */
 	snapshot() {
 		this._guard();
+		// Только исключения из обычного расписания. Старые снимки v1 не меняются.
+		const systemTimes = [];
+		this._systems.forEach((system, i) => {
+			if (system.clock.last !== tfSimLastTick(this.tick, system)) {
+				systemTimes.push([i, system.every, system.offset, system.clock.last]);
+			}
+		});
 		return tfSimCopy({
+			...(systemTimes.length ? { systemTimes } : {}),
 			version: 1, tick: this.tick, fixedTimeStep: this.fixedTimeStep, due: this._due,
 			phase: this.phase, remaining: this.remaining, paused: this.paused, timeScale: this.timeScale,
 			randomState: this._rng.getState(), state: this.state, queue: [...this._queue]
@@ -22789,6 +22866,22 @@ const Simulation = class extends EventDispatcher {
 			queue.set(entry[0], entry[1].map(tfSimFreeze));
 			pending += entry[1].length;
 		}
+		const last = this._systems.map(system => tfSimLastTick(saved.tick, system));
+		if (saved.systemTimes !== undefined) {
+			if (!Array.isArray(saved.systemTimes)) throw new Error('Simulation: неверное расписание');
+			let previous = -1;
+			for (const entry of saved.systemTimes) {
+				if (!Array.isArray(entry) || entry.length !== 4) throw new Error('Simulation: неверное расписание');
+				const [index, every, offset, time] = entry;
+				const system = this._systems[tfSimCount(index)];
+				if (!system || index <= previous || every !== system.every || offset !== system.offset ||
+					tfSimCount(time) > saved.tick) throw new Error('Simulation: несовместимое расписание');
+				last[index] = time;
+				previous = index;
+			}
+		}
+		this._systems.forEach((system, i) => { system.clock.last = last[i]; });
+		this._removed = new WeakMap();
 		this._queue = queue;
 		this.pending = pending;
 		this._due = saved.due;

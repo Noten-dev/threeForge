@@ -12,19 +12,30 @@ export const systems = {
 
 export function createView(renderer,rig,sim,counts,flags) {
 	const scene = new T.Scene();
-	const env = createEnvironment(scene);
-	const light = new T.DirectionalLight(0xffdfbd,3.8);
-	light.position.set(-90,64,-80);
-	const fill = new T.DirectionalLight(0x92beff,1.3);
+	const query = new URLSearchParams(location.search);
+	const space = query.has('regions') ? {
+		scene,origin:new TF.FloatingOrigin({cellSize:128}),base:new T.Vector3(1e12,0,-1e12),
+		focus:new T.Vector3(),shifts:0
+	} : null;
+	// Координаты боя и следов остаются относительно центра системы. Переносится вся группа.
+	const system = space ? new T.Group() : scene;
+	if (space) {
+		scene.add(system);
+		space.origin.update(space.base);
+	}
+	const env = createEnvironment(system);
+	const light = new T.DirectionalLight(0xffe1c4,3.6);
+	light.position.copy(env.star.position).setY(165);
+	const fill = new T.DirectionalLight(0x92beff,.95);
 	fill.position.set(10,30,50);
-	scene.add(new T.HemisphereLight(0xbdd9ff,0x645174,1.45),light,fill);
-	const group = createFleet(scene,sim.state.ships,counts.rocks);
-	const fire = createFire(scene,group.units);
+	scene.add(new T.HemisphereLight(0xbdd9ff,0x645174,.92),light,fill);
+	const group = createFleet(system,sim.state.ships,counts.rocks,space,env.star.position);
+	const fire = createFire(system,group.units,query.has('intense'));
 	const pm = new TF.ParticleManager({scene,camera:rig.camera,quality:'high',atlasSize:64});
-	const field = pm.createField({mode:new URLSearchParams(location.search).has('quads') ? 'sprite' : 'points',capacity:counts.particles,seed:42,box:[270,240,340],fall:.26,
-		size:[.042,.125],sway:[.38,.26],opacity:.51,color:0x9bdbff,additive:true}).setIntensity(1);
+	const field = pm.createField({mode:query.has('quads') ? 'sprite' : 'points',capacity:counts.particles,seed:42,box:[270,240,340],fall:.26,
+		size:[.042,.125],sway:[.38,.26],opacity:.28,color:0x9bdbff,additive:true}).setIntensity(1);
 	const post = new TF.PostPipeline({renderer,scene,camera:rig.camera,ao:{enabled:false},fxaa:true,
-		bloom:{enabled:true,intensity:.45,threshold:.84},grade:{vignette:.25}});
+		bloom:{enabled:true,intensity:.33,threshold:.94},grade:{vignette:.32}});
 	const frustum = new T.Frustum(), clip = new T.Matrix4(), bounds = new T.Sphere();
 	const bodies = [env.star,...env.planets,...env.moons,...group.stations.children];
 	let submitted = {ships:0,rocks:0}, background, bodiesInFrame = 0;
@@ -40,11 +51,22 @@ export function createView(renderer,rig,sim,counts,flags) {
 	}
 
 	function draw(dt) {
+		if (space) {
+			const {origin,base,focus} = space;
+			origin.toWorld(rig.target,focus);
+			if (origin.update(focus)) {
+				rig.target.sub(origin.delta);
+				rig.goal.sub(origin.delta);
+				origin.toLocal(base,system.position);
+				rig.resize(rig.width,rig.height);
+				space.shifts++;
+			}
+		}
 		const camera = rig.camera;
 		env.root.visible = flags.planets;
 		env.orbits.visible = flags.orbits;
 		env.sky.visible = flags.sky;
-		env.update(sim.time,camera);
+		env.update(sim.time,camera,rig.distance);
 		submitted = group.update(sim.state,sim.time,camera,renderer.domElement.height,flags);
 		post.camera = pm.camera = camera;
 		post.enabled = flags.post;
@@ -66,13 +88,16 @@ export function createView(renderer,rig,sim,counts,flags) {
 	}
 
 	return {
-		group,env,sync,draw,scene,
+		group,env,sync,draw,scene,shift:system.position,
+		get workerLag() { return background?.pending ?? 0; },
 		stats() {
 			const {calls,triangles} = renderer.info.render;
 			const inFrame = flags.culling ? submitted : group.visibleCounts(frustum);
 			const visible = inFrame.ships+inFrame.rocks+bodiesInFrame;
 			return {
-				objects:counts.ships+counts.rocks+bodies.length,visible,inFrame,submitted,
+				objects:counts.ships+group.rockCount+bodies.length,visible,inFrame,submitted,
+				fire:fire.stats,regions:space && {loaded:group.regions.count,pending:group.regions.pending,
+					rocks:group.rockCount,shifts:space.shifts,offset:space.origin.offset.toArray()},
 				calls,triangles,points:renderer.info.render.points,particleMode:field.mode,particles:pm.getStats().gpu,effects:fire.fx.getStats(),
 				...renderer.info.memory,heapBytes:performance.memory?.usedJSHeapSize ?? null,
 				worker:background?.stats ?? {status:'off',count:0}

@@ -37,6 +37,29 @@ test('Звёзды зависят от seed, фон и атмосферу мож
 	assert.equal(a.children.length,0);
 });
 
+test('Звёздное небо • задаём абсолютный ракурс, без времени сохраняется статичный режим', () => {
+	const sky = createStarfield({count:50,nebula:0});
+	const [clouds,stars] = sky.children;
+	const view = mesh => {
+		const {uSkyPan,uSkyZoom,uSkyTime} = mesh.material.uniforms;
+		return [...uSkyPan.value.toArray(),uSkyZoom.value,uSkyTime.value];
+	};
+	const initial = view(stars);
+	assert.deepEqual(initial,[0,0,1,-1]);
+	const pan = new T.Vector2(.2,-.4);
+	assert.equal(sky.setView(pan,1.3,0),sky);
+	pan.set(0,0);
+	assert.deepEqual(view(stars),[.2,-.4,1.3,0]);
+	assert.deepEqual(view(clouds),view(stars));
+	for (const args of [[pan,0],[pan,Infinity],[pan,1,NaN],[pan,1,-1],[{x:0}]]) {
+		assert.throws(()=>sky.setView(...args),RangeError);
+	}
+	assert.deepEqual(view(stars),[.2,-.4,1.3,0]);
+	sky.setView();
+	assert.deepEqual(view(stars),initial);
+	sky.dispose();
+});
+
 test('Точечное поле меняет предел без пересоздания атрибутов и сохраняет старый режим', async () => {
 	const {ParticleManager} = await import('../../threeForge.js');
 	const pm = new ParticleManager({quality:'high',atlasSize:32});

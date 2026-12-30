@@ -7,6 +7,7 @@
   },
   "description": "ThreeForge Engine \u2014 single-file three.js r186 game engine",
   "scripts": {
+    "perf:space:background": "node src/tools/dev/space-background.mjs",
     "perf:space:soak": "node src/tools/dev/space-soak.mjs",
     "perf:space": "node src/tools/dev/space-perf.mjs",
     "test:space": "node --test src/tools/dev/space-battle.test.mjs src/tools/dev/large-world.test.mjs src/tools/dev/effects.test.mjs src/tools/dev/frame-profiler.test.mjs src/tools/dev/simulation.test.mjs src/tools/dev/simulation-worker.test.mjs",

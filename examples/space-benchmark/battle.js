@@ -10,6 +10,36 @@ export const presets = {
 
 export const turnTicks = 180;
 
+export function validCounts(set) {
+	return !!set && Object.keys(presets.high).every(k=>Object.values(presets).some(p=>p[k]===set[k]));
+}
+
+// Контракт слота стенда. Проверку формата часов и PRNG выполняет Simulation.restore.
+export function validBattleSave(data) {
+	if (!validCounts(data?.counts)) return false;
+	const n = data.counts.ships, sim = data.sim, ships = sim?.state?.ships;
+	if (!Array.isArray(ships) || ships.length !== n || !Array.isArray(sim.queue) ||
+		![.25,1,2,4].includes(sim.timeScale) || sim.remaining > turnTicks) return false;
+	const coordinate = x => Number.isFinite(x) && Math.abs(x) <= Number.MAX_SAFE_INTEGER;
+	const target = order => Number.isInteger(order?.id) && order.id >= 0 && order.id < n &&
+		coordinate(order.x) && coordinate(order.z);
+	const elapsed = sim.phase === 'executing' ? turnTicks - sim.remaining : 0;
+	const queued = sim.phase === 'planning' || (sim.phase === 'executing' && elapsed === 0);
+	if (queued) {
+		const entry = sim.queue[0];
+		if (sim.queue.length !== 1 || !Array.isArray(entry) || entry[0] !== sim.tick + 1 ||
+			!Array.isArray(entry[1]) || !entry[1].every(target) ||
+			new Set(entry[1].map(order => order.id)).size !== n) return false;
+	} else if (sim.queue.length) return false;
+	return ships.every((s, id) => {
+		if (s?.id !== id || s.side !== (id % 2 ? -1 : 1) || ![0,1,2].includes(s.type) ||
+			![s.x,s.z,s.homeX,s.homeZ,s.offset,s.angle].every(coordinate)) return false;
+		const order = s.order;
+		return elapsed === 0 ? order === null : target(order) && order.id === id &&
+			order.elapsed === elapsed && coordinate(order.startX) && coordinate(order.startZ);
+	});
+}
+
 export function createBattle(count, seed = 42) {
 	const random = TF.createPRNG(seed);
 	const ships = Array.from({ length: count }, (_, id) => {

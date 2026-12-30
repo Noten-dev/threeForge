@@ -9,6 +9,7 @@ export function createBackground(count, seed = 1) {
 	});
 	return {
 		advanceTo(tick) { runner.advanceTo(tick); },
+		get pending() { return runner.stats.pending; },
 		get stats() {
 			const { status, tick, pending, value, ms, error } = runner.stats;
 			return { status, tick, pending, count, checksum: value?.checksum ?? 0, ms, error };
