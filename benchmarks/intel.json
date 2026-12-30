@@ -1,0 +1,583 @@
+{
+  "schema": 1,
+  "environment": {
+    "node": "v24.24.0",
+    "chromium": "156.0.8078.4",
+    "cpu": "Intel(R) Core(TM) i5-14500",
+    "ramBytes": 33401970688,
+    "os": "linux 6.1.0-49-amd64",
+    "renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics 770 (ADL-S GT1), OpenGL 4.6)"
+  },
+  "config": {
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "gpu": true,
+    "names": [
+      "low",
+      "medium",
+      "high",
+      "stress"
+    ],
+    "off": [],
+    "quads": false,
+    "samples": 240,
+    "warmup": 60,
+    "field": true,
+    "fieldSamples": 240,
+    "fieldWarmup": 60,
+    "seed": 42,
+    "step": 0.016666666666666666,
+    "inFlight": 2
+  },
+  "field": [
+    {
+      "mode": "legacy",
+      "throughputFps": 59.91312596716905,
+      "submitted": 2000,
+      "calls": 1,
+      "triangles": 360000,
+      "profile": {
+        "frames": 240,
+        "fps": 60.01200240021177,
+        "frameMs": {
+          "samples": 240,
+          "mean": 16.663333333407838,
+          "p50": 16.69999998807907,
+          "p95": 16.80000001192093,
+          "p99": 16.80000001192093,
+          "max": 16.900000005960464
+        },
+        "simulationMs": null,
+        "renderMs": {
+          "samples": 240,
+          "mean": 0.1137499999254942,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000001788139343,
+          "p99": 0.20000001788139343,
+          "max": 0.4000000059604645
+        },
+        "gpuMs": {
+          "samples": 240,
+          "mean": 2.001492404166666,
+          "p50": 1.97677,
+          "p95": 2.18026,
+          "p99": 2.462708,
+          "max": 2.576562
+        },
+        "gpuSupported": true,
+        "pending": 0,
+        "disjoint": 0
+      }
+    },
+    {
+      "mode": "cull",
+      "throughputFps": 59.899668055738864,
+      "submitted": 848,
+      "calls": 1,
+      "triangles": 152640,
+      "profile": {
+        "frames": 240,
+        "fps": 60.00450033725705,
+        "frameMs": {
+          "samples": 240,
+          "mean": 16.665416666741173,
+          "p50": 16.69999998807907,
+          "p95": 16.80000001192093,
+          "p99": 16.900000005960464,
+          "max": 16.900000005960464
+        },
+        "simulationMs": null,
+        "renderMs": {
+          "samples": 240,
+          "mean": 0.09208333392937978,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000001788139343,
+          "p99": 0.20000001788139343,
+          "max": 0.20000001788139343
+        },
+        "gpuMs": {
+          "samples": 240,
+          "mean": 0.9692087249999997,
+          "p50": 0.945208,
+          "p95": 1.187187,
+          "p99": 1.499322,
+          "max": 1.56927
+        },
+        "gpuSupported": true,
+        "pending": 0,
+        "disjoint": 0
+      }
+    },
+    {
+      "mode": "lod",
+      "throughputFps": 59.90265818045676,
+      "submitted": 848,
+      "calls": 2,
+      "triangles": 86240,
+      "profile": {
+        "frames": 240,
+        "fps": 60.00300014982867,
+        "frameMs": {
+          "samples": 240,
+          "mean": 16.665833333383002,
+          "p50": 16.69999998807907,
+          "p95": 16.80000001192093,
+          "p99": 16.900000005960464,
+          "max": 17.5
+        },
+        "simulationMs": null,
+        "renderMs": {
+          "samples": 240,
+          "mean": 0.08000000019868216,
+          "p50": 0.09999999403953552,
+          "p95": 0.19999998807907104,
+          "p99": 0.20000001788139343,
+          "max": 0.20000001788139343
+        },
+        "gpuMs": {
+          "samples": 240,
+          "mean": 0.6134012083333331,
+          "p50": 0.601927,
+          "p95": 0.70427,
+          "p99": 1.121041,
+          "max": 1.303177
+        },
+        "gpuSupported": true,
+        "pending": 0,
+        "disjoint": 0
+      }
+    }
+  ],
+  "runs": [
+    {
+      "preset": "low",
+      "counts": {
+        "ships": 10,
+        "rocks": 100,
+        "particles": 1000,
+        "background": 100
+      },
+      "flags": {
+        "simulation": true,
+        "background": true,
+        "ships": true,
+        "rocks": true,
+        "particles": true,
+        "effects": true,
+        "stations": true,
+        "planets": true,
+        "orbits": true,
+        "sky": true,
+        "culling": true,
+        "lod": true,
+        "post": true
+      },
+      "width": 1920,
+      "height": 1080,
+      "projection": "PerspectiveCamera",
+      "distance": 152,
+      "phase": "realtime",
+      "tick": 300,
+      "timeScale": 1,
+      "paused": false,
+      "profile": {
+        "frames": 240,
+        "fps": 60.00600060014943,
+        "frameMs": {
+          "samples": 240,
+          "mean": 16.664999999975166,
+          "p50": 16.69999998807907,
+          "p95": 16.900000005960464,
+          "p99": 17.099999994039536,
+          "max": 17.19999998807907
+        },
+        "simulationMs": {
+          "samples": 240,
+          "mean": 0.030416665598750114,
+          "p50": 0,
+          "p95": 0.09999999403953552,
+          "p99": 0.19999998807907104,
+          "max": 0.20000001788139343
+        },
+        "renderMs": {
+          "samples": 240,
+          "mean": 0.4450000001738469,
+          "p50": 0.4000000059604645,
+          "p95": 0.699999988079071,
+          "p99": 0.800000011920929,
+          "max": 0.800000011920929
+        },
+        "gpuMs": {
+          "samples": 240,
+          "mean": 4.60981723333333,
+          "p50": 4.582239,
+          "p95": 4.841979,
+          "p99": 5.061302,
+          "max": 5.187447
+        },
+        "gpuSupported": true,
+        "pending": 0,
+        "disjoint": 0
+      },
+      "objects": 124,
+      "visible": 59,
+      "inFrame": {
+        "ships": 10,
+        "rocks": 41
+      },
+      "submitted": {
+        "ships": 10,
+        "rocks": 41
+      },
+      "calls": 42,
+      "triangles": 107314,
+      "points": 36000,
+      "particleMode": "points",
+      "particles": 1000,
+      "effects": {
+        "capacity": 4096,
+        "active": 6,
+        "visible": 50,
+        "dropped": 0,
+        "created": 74
+      },
+      "geometries": 31,
+      "textures": 10,
+      "heapBytes": 30981044,
+      "worker": {
+        "status": "worker",
+        "tick": 300,
+        "pending": 0,
+        "count": 100,
+        "checksum": 2120810594,
+        "ms": 0,
+        "error": null
+      },
+      "throughputFps": 59.84142023646255
+    },
+    {
+      "preset": "medium",
+      "counts": {
+        "ships": 50,
+        "rocks": 1000,
+        "particles": 5000,
+        "background": 1000
+      },
+      "flags": {
+        "simulation": true,
+        "background": true,
+        "ships": true,
+        "rocks": true,
+        "particles": true,
+        "effects": true,
+        "stations": true,
+        "planets": true,
+        "orbits": true,
+        "sky": true,
+        "culling": true,
+        "lod": true,
+        "post": true
+      },
+      "width": 1920,
+      "height": 1080,
+      "projection": "PerspectiveCamera",
+      "distance": 152,
+      "phase": "realtime",
+      "tick": 300,
+      "timeScale": 1,
+      "paused": false,
+      "profile": {
+        "frames": 240,
+        "fps": 60.00450033770416,
+        "frameMs": {
+          "samples": 240,
+          "mean": 16.665416666616995,
+          "p50": 16.69999998807907,
+          "p95": 16.80000001192093,
+          "p99": 17,
+          "max": 17.5
+        },
+        "simulationMs": {
+          "samples": 240,
+          "mean": 0.035833333432674405,
+          "p50": 0,
+          "p95": 0.10000002384185791,
+          "p99": 0.10000002384185791,
+          "max": 0.19999998807907104
+        },
+        "renderMs": {
+          "samples": 240,
+          "mean": 0.4450000010430813,
+          "p50": 0.4000000059604645,
+          "p95": 0.5,
+          "p99": 0.6000000238418579,
+          "max": 0.7000000178813934
+        },
+        "gpuMs": {
+          "samples": 240,
+          "mean": 4.858774724999999,
+          "p50": 4.824687,
+          "p95": 5.087343,
+          "p99": 5.433541,
+          "max": 5.725416
+        },
+        "gpuSupported": true,
+        "pending": 0,
+        "disjoint": 0
+      },
+      "objects": 1064,
+      "visible": 434,
+      "inFrame": {
+        "ships": 50,
+        "rocks": 376
+      },
+      "submitted": {
+        "ships": 50,
+        "rocks": 376
+      },
+      "calls": 42,
+      "triangles": 147840,
+      "points": 40000,
+      "particleMode": "points",
+      "particles": 5000,
+      "effects": {
+        "capacity": 4096,
+        "active": 36,
+        "visible": 254,
+        "dropped": 0,
+        "created": 324
+      },
+      "geometries": 31,
+      "textures": 10,
+      "heapBytes": 27679941,
+      "worker": {
+        "status": "worker",
+        "tick": 300,
+        "pending": 0,
+        "count": 1000,
+        "checksum": 1134024672,
+        "ms": 0.09999999403953552,
+        "error": null
+      },
+      "throughputFps": 59.83992819226403
+    },
+    {
+      "preset": "high",
+      "counts": {
+        "ships": 100,
+        "rocks": 2000,
+        "particles": 20000,
+        "background": 10000
+      },
+      "flags": {
+        "simulation": true,
+        "background": true,
+        "ships": true,
+        "rocks": true,
+        "particles": true,
+        "effects": true,
+        "stations": true,
+        "planets": true,
+        "orbits": true,
+        "sky": true,
+        "culling": true,
+        "lod": true,
+        "post": true
+      },
+      "width": 1920,
+      "height": 1080,
+      "projection": "PerspectiveCamera",
+      "distance": 152,
+      "phase": "realtime",
+      "tick": 300,
+      "timeScale": 1,
+      "paused": false,
+      "profile": {
+        "frames": 240,
+        "fps": 60.00600060014943,
+        "frameMs": {
+          "samples": 240,
+          "mean": 16.664999999975166,
+          "p50": 16.69999998807907,
+          "p95": 16.900000005960464,
+          "p99": 17,
+          "max": 17.099999994039536
+        },
+        "simulationMs": {
+          "samples": 240,
+          "mean": 0.05124999980131785,
+          "p50": 0,
+          "p95": 0.10000002384185791,
+          "p99": 0.20000001788139343,
+          "max": 0.20000001788139343
+        },
+        "renderMs": {
+          "samples": 240,
+          "mean": 0.5466666676104068,
+          "p50": 0.5,
+          "p95": 0.800000011920929,
+          "p99": 0.9000000059604645,
+          "max": 1
+        },
+        "gpuMs": {
+          "samples": 240,
+          "mean": 5.207032295833333,
+          "p50": 5.153489,
+          "p95": 5.563645,
+          "p99": 5.738177,
+          "max": 6.274114
+        },
+        "gpuSupported": true,
+        "pending": 0,
+        "disjoint": 0
+      },
+      "objects": 2114,
+      "visible": 859,
+      "inFrame": {
+        "ships": 100,
+        "rocks": 751
+      },
+      "submitted": {
+        "ships": 100,
+        "rocks": 751
+      },
+      "calls": 42,
+      "triangles": 195122,
+      "points": 55000,
+      "particleMode": "points",
+      "particles": 20000,
+      "effects": {
+        "capacity": 4096,
+        "active": 75,
+        "visible": 512,
+        "dropped": 0,
+        "created": 652
+      },
+      "geometries": 31,
+      "textures": 10,
+      "heapBytes": 18583709,
+      "worker": {
+        "status": "worker",
+        "tick": 300,
+        "pending": 0,
+        "count": 10000,
+        "checksum": 187537012,
+        "ms": 0,
+        "error": null
+      },
+      "throughputFps": 59.80265125104976
+    },
+    {
+      "preset": "stress",
+      "counts": {
+        "ships": 500,
+        "rocks": 10000,
+        "particles": 100000,
+        "background": 50000
+      },
+      "flags": {
+        "simulation": true,
+        "background": true,
+        "ships": true,
+        "rocks": true,
+        "particles": true,
+        "effects": true,
+        "stations": true,
+        "planets": true,
+        "orbits": true,
+        "sky": true,
+        "culling": true,
+        "lod": true,
+        "post": true
+      },
+      "width": 1920,
+      "height": 1080,
+      "projection": "PerspectiveCamera",
+      "distance": 152,
+      "phase": "realtime",
+      "tick": 300,
+      "timeScale": 1,
+      "paused": false,
+      "profile": {
+        "frames": 240,
+        "fps": 60.01050183808994,
+        "frameMs": {
+          "samples": 240,
+          "mean": 16.663749999925493,
+          "p50": 16.69999998807907,
+          "p95": 16.80000001192093,
+          "p99": 16.900000005960464,
+          "max": 17.19999998807907
+        },
+        "simulationMs": {
+          "samples": 240,
+          "mean": 0.08999999985098839,
+          "p50": 0.09999999403953552,
+          "p95": 0.20000001788139343,
+          "p99": 0.20000001788139343,
+          "max": 0.20000001788139343
+        },
+        "renderMs": {
+          "samples": 240,
+          "mean": 1.0008333331594865,
+          "p50": 1,
+          "p95": 1.100000023841858,
+          "p99": 1.199999988079071,
+          "max": 1.2000000178813934
+        },
+        "gpuMs": {
+          "samples": 240,
+          "mean": 7.215597841666664,
+          "p50": 7.155677,
+          "p95": 7.534739,
+          "p99": 7.668177,
+          "max": 7.823854
+        },
+        "gpuSupported": true,
+        "pending": 0,
+        "disjoint": 0
+      },
+      "objects": 10514,
+      "visible": 4177,
+      "inFrame": {
+        "ships": 500,
+        "rocks": 3669
+      },
+      "submitted": {
+        "ships": 500,
+        "rocks": 3669
+      },
+      "calls": 45,
+      "triangles": 548876,
+      "points": 135000,
+      "particleMode": "points",
+      "particles": 100000,
+      "effects": {
+        "capacity": 4096,
+        "active": 100,
+        "visible": 2143,
+        "dropped": 0,
+        "created": 2301
+      },
+      "geometries": 31,
+      "textures": 10,
+      "heapBytes": 58351515,
+      "worker": {
+        "status": "worker",
+        "tick": 300,
+        "pending": 0,
+        "count": 50000,
+        "checksum": 28302936,
+        "ms": 0.19999998807907104,
+        "error": null
+      },
+      "throughputFps": 59.801161139478566
+    }
+  ],
+  "released": {
+    "geometries": 0,
+    "textures": 1
+  }
+}

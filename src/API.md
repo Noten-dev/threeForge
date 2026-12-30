@@ -28,6 +28,7 @@
 ## Оглавление
 
 - [Интеграция](#интеграция)
+- [Большие миры и симуляция](#большие-миры-и-симуляция)
 - [Обзор экспортов](#обзор-экспортов)
 - [Часть 1: ядро](#часть-1-ядро)
 - [Часть 1.5: свет и тени](#часть-15-свет-и-тени)
@@ -101,6 +102,7 @@ import { Engine, createLightRig, PhysicsWorld } from 'threeforge';
 
 ## Обзор экспортов
 
+- **Большие миры и симуляция** (10) — `Simulation`, `SimulationWorker`, `PlanarCamera`, `FloatingOrigin`, `RegionStreamer`, `InstancedLOD`, `FrameProfiler`, `EffectBatch`, `createStarfield`, `createAtmosphereMaterial`
 - **часть 1: ядро** (3): `Engine`, `InstancedBatcher`, `CullGroup`
 - **часть 1.5: свет и тени** (17): `SunLight`, `SunLightShadow`, `PointLight`, `SunCycle`, `SUN_CASCADE_COUNT`, `SUN_CASCADE_FADE`, `getSunCascadeCount`, `setSunCascadeCount`, `getShadowQuality`, `setShadowQuality`, `SHADOW_QUALITY_PRESETS`, `SHADOW_QUALITY_ORDER`, `applyShadowQuality`, `SunShadowHelper`, `installSunShadowPatch`, `TF_SUN_SHADOW_FN`, `TF_SHADOW_UNIFORMS`
 - **часть 1.55: гигиена шейдерных патчей** (4): `tfAddProgramCacheKey`, `tfRecordPatch`, `tfChainOnBeforeCompile`, `cloneMaterialPatched`
@@ -1402,7 +1404,7 @@ ParticleField — GPU-поле со статическими seed-атрибут
 | `additive` | `false` | boolean: аддитивное смешивание (свечение) вместо обычного alpha blending. |
 | `manager` | — | ParticleManager: владелец поля/системы; обычно передаётся createField/createSystem автоматически. |
 | `capacity` | — | number: положительное целое, максимальное количество частиц; задаёт размер буферов. |
-| `mode` | — |'sprite' или 'streak' для ParticleField; выбор геометрии и GPU-шейдера частиц. |
+| `mode` | — | `sprite` (по умолчанию), `streak` или `points`. Последний рисует мелкие симметричные частицы одной вершиной, без flutter и rotation. Размер ограничен WebGL. |
 | `atlas` | — | THREE.Texture: атлас спрайтов; ParticleManager передаёт общий атлас. |
 | `shared` | — | object: общие uniform-объекты времени/камеры/ветра; обычно создаёт ParticleManager. |
 | `fogUniforms` | — | object: набор FogManager.uniforms; менеджер передаёт автоматически. |
@@ -1564,7 +1566,7 @@ InstancedBufferGeometry — в бандл класс не вошёл, но WebGL
 
 *строка 3331*
 
-createParticleMaterial — фабрика материалов частиц. mode: 'gpu-sprite' | 'gpu-streak' | 'cpu'; additive — аддитивный блендинг. fogUniforms — ССЫЛКИ на uniform-объекты FogManager (live, без копий). shared — общие униформы ParticleManager (uTime/uCenter/uWind): одна запись на кадр видна всем полям сразу.
+createParticleMaterial — фабрика материалов частиц. mode: 'gpu-sprite' | 'gpu-streak' | 'gpu-points' | 'cpu'; additive — аддитивный блендинг. fogUniforms — ССЫЛКИ на uniform-объекты FogManager (live, без копий). shared — общие униформы ParticleManager (uTime/uCenter/uWind): одна запись на кадр видна всем полям сразу.
 
 #### Константы и пресеты
 
@@ -1976,6 +1978,8 @@ AudioManager — WebAudio: процедурные тоны (playTone) и сэм�
 
 *строка 4316*
 
+Результат остаётся функцией. Вызов `rng.getState()` возвращает uint32 для продолжения через `createPRNG(state)`.
+
 createPRNG — детерминированный 32-битный генератор (mulberry32-подобный). Тот же алгоритм, что был в оригинале — seed-миры воспроизводимы.
 
 ### fbm(noiseFn, x, y, options = {})
@@ -2046,6 +2050,7 @@ fbm — фрактальный шум (сумма октав с нормиров
 | `attach(engine)` | Подключает пайплайн вместо предыдущего. Статистика draw calls аккумулируется за все проходы кадра. |
 | `detach()` | Снимает пайплайн, восстанавливает настройки тумана и `renderer.info.autoReset`. Не снимает вьюмодели. |
 | `setSize(width, height)` | ------------------------------- ресурсы ------------------------------- |
+| `setDistortion(x=.5,y=.5,radius=0,strength=0)` | Кольцевое смещение в финальном проходе. Центр UV от нижнего левого угла, радиус и амплитуда в долях высоты. Без аргументов выключено. |
 | `setAO(params)` | через setAOSamples()/setSize (рекомпиляция/ресайз). |
 | `setBloomEnabled(on)` | on: boolean; включает/выключает HDR bloom, возвращает this. |
 | `setQuality(quality)` | quality: 'fast' (нормали из глубины) или 'high' (отдельный normal-prepass). Пересоздаёт необходимые ресурсы AO; возвращает this. |
@@ -2146,13 +2151,13 @@ Halton(i, base) — низко-дискрепансная последовате
 | `camera` | `null` | THREE.Camera: камера наблюдателя для расстояний, следования и отсечения. |
 | `dither` | `true` | boolean: переход LOD через dither вместо резкого переключения. |
 | `autoPatch` | `true` | { from, to, t } |
-| `metric` | — |'distance' (мировое расстояние) или 'screen' (экранный размер) для порогов addLevel. |
+| `metric` | — | `distance` в мировых единицах или `screen` по отношению диаметра к высоте кадра с учётом zoom. В орто размер не зависит от расстояния. |
 
 **Методы:**
 
 | Сигнатура | Описание |
 |---|---|
-| `addLevel(object, threshold = 0)` | и означает границу между i-1 и i (для i=0 игнорируется). |
+| `addLevel(object, threshold = 0)` | Граница между i−1 и i. Сортировка по возрастанию distance или убыванию screen. Первый порог после сортировки не участвует в переключении. |
 | `update(dt = 1 / 60)` | dt: секунды; выбирает уровень по расстоянию до camera и обновляет dither-переход. |
 | `forceLevel(i)` | i: индекс уровня от 0; принудительно выбирает этот уровень сейчас, последующие update снова выбирают по камере. |
 | `dispose()` | (уровни часто шарят ресурсы). |
@@ -3135,3 +3140,107 @@ thickness=0 сохраняется прежняя проекция.
 дефолты сохраняются. Глубокая ночь плавно наступает при уходе солнца ниже
 горизонта: розовый закат гаснет, туман/облака остывают, ambient и луна тускнеют.
 Сумеречная палитра сохраняется около заката. В студии и игре night включён.
+
+## Большие миры и симуляция
+
+Модули подключаются независимо. Полный пример находится в [Space Benchmark](../examples/space-benchmark/README.md).
+См. [масштаб и координаты](LARGE_WORLDS.md), [пошаговый режим](SIMULATION.md) и [эффекты](EFFECTS.md).
+
+### Simulation
+
+Независимые часы с фиксированным шагом и очередью отложенных команд. Конструктор принимает
+JSON-совместимый `state`, `seed`, `fixedTimeStep` в секундах (1/60), `maxSubSteps` (60)
+и функции `resolve(before, command, {tick,random})`, `commit(state, results, sim)`, `update(state, dt, sim)`.
+Обработчики resolve и commit задаются парой. Передавайте одну дельту в `advance(dt)` либо
+подключите `fixedUpdate` к Engine. Часы `tick`, `time`, `backlog` и `alpha` доступны для чтения.
+
+| Сигнатура | Назначение |
+|---|---|
+| `addSystem(fn,{every,offset})` | Вызывает fn(state,elapsed,sim) на тиках tick % every === offset. По умолчанию каждый тик. |
+| `removeSystem(fn)` | Отписывает со следующего тика. |
+| `plan()` | Фаза planning. Снимает накопленный долг и останавливает шаги. |
+| `enqueue(command,delayTicks=0)` | Копирует данные команды на тик tick + 1 + delayTicks. pending показывает размер очереди. |
+| `clear()` | Удаляет все ожидающие команды. |
+| `execute(ticks=1)` | Начинает executing на указанное число шагов. На границе remaining=0 возвращает planning. |
+| `realtime()` | Возвращает непрерывный режим. Уже поставленные команды сохраняются. |
+| `pause()`, `resume()` | Управляют автоматическими шагами независимо от фазы. timeScale ≥ 0. |
+| `advance(dt)` | Погашает не больше maxSubSteps целых шагов, оставляет долг. Возвращает число шагов. |
+| `step(count=1)` | Ручной ход на паузе, ограниченный фазой planning. Возвращает число шагов. |
+| `snapshot()` | Копия версии 1 между тиками, включая PRNG, фазы, очередь, скорость, долг. |
+| `restore(data)` | Проверяет формат и шаг, заменяет state и часы. Внешние ссылки на прежнее состояние устаревают. |
+| `dispose()` | Освобождает состояние и обработчики после отключения системы. |
+
+События `tick` и `phasechange` приходят через EventDispatcher. Состояние генератора
+`sim.random()` входит в снимок. Функции, подписки и ресурсы представления создаёт приложение.
+
+### SimulationWorker
+
+Отправляет модульному Worker возрастающий абсолютный номер тика через `advanceTo(tick)`.
+Один запрос в полёте, одна последняя цель. Первый запрос содержит `{tick,init}`, следующие
+только `{tick}`. Ответ `{tick,value,ms}`. При сбое или тайм-ауте `timeoutMs` (10000)
+вызывается синхронная фабрика `fallback(init)`, возвращающая функцию расчёта до тика.
+В `stats` доступны status, tick, pending (тики), value, ms и error. Для перемотки
+и перед выгрузкой вызовите `dispose()`. Фоновый ответ не меняет Simulation автоматически.
+
+### FloatingOrigin
+
+Хранит `offset` и последний сдвиг `delta` в глобальных единицах. `update(point)` возвращает
+true при сдвиге хотя бы на cellSize по одной из осей и округляет новое начало до сетки.
+`toLocal(point,out?)` вычитает offset до округления координат на GPU, `toWorld(point,out?)`
+прибавляет его. Привязка объектов и физики к новой системе координат лежит на приложении.
+
+### RegionStreamer
+
+Поддерживает квадрат областей XZ вокруг `floor(point / size)` с радиусом в ячейках.
+`update(point)` обрабатывает до budget вызовов синхронных `load(x,z)` и `unload(data,x,z)`,
+сначала освобождает ненужные, затем загружает от центра. Возвращает pending, число
+оставшихся операций. count показывает число загруженных областей. `dispose()` выгружает все.
+
+### InstancedLOD
+
+Распределяет экземпляры между страницами InstancedBatcher. `levels` задаются по убыванию
+`minPixels` с geometry и material. Последний уровень — запасной. `add(matrix,color?)`
+возвращает постоянную ссылку для `setMatrix`, `setColor` (при useColor), `remove`.
+`update(camera,viewportHeight,offset?)` возвращает число отобранных экземпляров visibleCount.
+Высота в физических пикселях. boundingSphere охватывает все уровни одной модели до применения матрицы экземпляра. Матрицы заданы относительно parent, offset вычитается в тех же
+координатах. culling и lod можно выключить по отдельности. `getHandle(hit)` сопоставляет
+текущее пересечение Raycaster с объектом. После `dispose()` внешние ресурсы остаются у владельца.
+
+### PlanarCamera
+
+Управляет камерой над XZ. Углы elevation и azimuth в радианах, fov в градусах.
+`moveTo(point,distance?,immediate?)`, `pan(dx,dz)`, `zoomBy(factor)`, `follow(objectOrPoint)`
+меняют цель. `follow(null)` завершает слежение. `update(dt)` плавно меняет ракурс, damping=0
+отключает сглаживание. `setCamera(camera)` меняет перспективу на орто или обратно, устанавливает
+zoom=1. Масштаб в центре управляется distance. `resize(w,h)`, `project(point,out?)`,
+`unproject(x,y,planeY=0,out?)` и `pick(x,y,objects)` используют CSS-пиксели от левого верхнего
+угла. project возвращает Vector3 с глубиной NDC. Промах при unproject или pick даёт null.
+
+### FrameProfiler
+
+Считает статистику по последним capacity кадрам, по умолчанию 240. `record(frameMs,simulationMs?,renderMs?)`
+принимает миллисекунды. Для WebGL2 передайте renderer и оберните команды в
+`beginGPU()` / `endGPU()`. `poll()` неблокирующе считывает готовые запросы и возвращает остаток.
+`snapshot()` выдаёт fps, frames, frameMs, simulationMs, renderMs, gpuMs, gpuSupported, pending,
+disjoint. Серии содержат samples, mean, p50, p95, p99, max или null при отсутствии данных.
+`reset()` начинает независимую серию. `dispose()` удаляет запросы, renderer остаётся у вызывающего.
+
+### EffectBatch
+
+Общий ограниченный пул для `beam`, `trail`, `glow`, `flash`, `shield`, `shockwave`,
+`impact`, `explosion`, `debris`. Первые два метода принимают начало и конец, остальные
+точку. Последним параметром идут опции color, size, intensity, life и count для осколков.
+`update(dt)` после эмиссии заполняет до трёх пакетов. `getStats()` содержит capacity, active,
+visible, created и dropped. `clear()` сбрасывает эффекты, `dispose()` удаляет группу и буферы.
+
+### createStarfield
+
+Создаёт THREE.Group с процедурными звёздами и туманностью без параллакса. Бюджет count
+относится ко всей сфере. Параметры seed, size, brightness, nebula, base, cool, warm и orthoFov.
+Для очистки вызовите `group.dispose()`.
+
+### createAtmosphereMaterial
+
+Возвращает аддитивный ShaderMaterial для увеличенной копии выпуклого тела. Опции color,
+lightDirection (мировое направление к источнику), intensity, power, night.
+Меняйте `uniforms.uLight.value` при перемещении источника. Освободите материал через dispose.

@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 3,
+  "mode": "quick",
+  "config": {
+    "quick": true,
+    "backend": "hardware",
+    "viewport": {
+      "width": 1920,
+      "height": 1080
+    },
+    "study": false,
+    "vegetation": false,
+    "startup": null,
+    "startupFrames": 6,
+    "warmupFrames": 1,
+    "samplesPerZone": 6,
+    "mountCycles": 2,
+    "memorySampleFrames": 1,
+    "route": [
+      {
+        "zone": "lab",
+        "api": "WaterSurface"
+      },
+      {
+        "zone": "core",
+        "api": "MeshBVH"
+      },
+      {
+        "zone": "weather",
+        "api": "WeatherManager"
+      }
+    ],
+    "coldDestination": {
+      "x": 1024,
+      "z": -1024
+    }
+  },
+  "environment": {
+    "node": "v24.24.0",
+    "browser": "156.0.8078.4",
+    "platform": "linux",
+    "arch": "x64",
+    "kernel": "6.1.0-49-amd64",
+    "cpu": "Intel(R) Core(TM) i5-14500",
+    "ramBytes": 33401970688
+  },
+  "graphics": {
+    "renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics 770 (ADL-S GT1), OpenGL 4.6)",
+    "dpr": 1,
+    "widthPx": 1920,
+    "heightPx": 1080,
+    "hdr": true,
+    "workers": 2
+  },
+  "route": [
+    {
+      "zone": "lab",
+      "samples": 6,
+      "firstCpuMs": 7,
+      "firstSubmitMs": 7.2,
+      "frameIntervalMs": {
+        "p50": 53.2,
+        "p95": 70,
+        "max": 70
+      },
+      "cpuFrameMs": {
+        "p50": 4.4,
+        "p95": 4.9,
+        "max": 4.9
+      },
+      "gpuRenderMs": {
+        "status": "ok",
+        "samples": 6,
+        "p50": 60.17,
+        "p95": 74.65,
+        "max": 74.65
+      },
+      "shadows": {
+        "updates": 4,
+        "pendingMax": 0,
+        "waitMax": 0
+      },
+      "drawCalls": {
+        "p50": 418,
+        "p95": 508,
+        "max": 508
+      },
+      "triangles": {
+        "p50": 2522428,
+        "p95": 4483884,
+        "max": 4483884
+      }
+    },
+    {
+      "zone": "core",
+      "samples": 6,
+      "firstCpuMs": 54.3,
+      "firstSubmitMs": 54.6,
+      "frameIntervalMs": {
+        "p50": 77.3,
+        "p95": 102.8,
+        "max": 102.8
+      },
+      "cpuFrameMs": {
+        "p50": 3.6,
+        "p95": 4.5,
+        "max": 4.5
+      },
+      "gpuRenderMs": {
+        "status": "ok",
+        "samples": 6,
+        "p50": 77.74,
+        "p95": 92.82,
+        "max": 92.82
+      },
+      "shadows": {
+        "updates": 6,
+        "pendingMax": 0,
+        "waitMax": 0
+      },
+      "drawCalls": {
+        "p50": 520,
+        "p95": 584,
+        "max": 584
+      },
+      "triangles": {
+        "p50": 4960978,
+        "p95": 6555824,
+        "max": 6555824
+      }
+    },
+    {
+      "zone": "weather",
+      "samples": 6,
+      "firstCpuMs": 4.2,
+      "firstSubmitMs": 4.5,
+      "frameIntervalMs": {
+        "p50": 63,
+        "p95": 69.1,
+        "max": 69.1
+      },
+      "cpuFrameMs": {
+        "p50": 2.6,
+        "p95": 3.2,
+        "max": 3.2
+      },
+      "gpuRenderMs": {
+        "status": "ok",
+        "samples": 6,
+        "p50": 59.37,
+        "p95": 73.84,
+        "max": 73.84
+      },
+      "shadows": {
+        "updates": 0,
+        "pendingMax": 0,
+        "waitMax": 0
+      },
+      "drawCalls": {
+        "p50": 351,
+        "p95": 455,
+        "max": 455
+      },
+      "triangles": {
+        "p50": 3386000,
+        "p95": 4479268,
+        "max": 4479268
+      }
+    }
+  ],
+  "teleport": {
+    "firstMeshMs": 7.4,
+    "firstFrameAfterMeshMs": 21.2
+  },
+  "memory": [
+    {
+      "cycle": 1,
+      "mounted": {
+        "geometries": 102,
+        "textures": 40
+      },
+      "disposed": {
+        "geometries": 0,
+        "textures": 2
+      }
+    },
+    {
+      "cycle": 2,
+      "mounted": {
+        "geometries": 102,
+        "textures": 40
+      },
+      "disposed": {
+        "geometries": 0,
+        "textures": 2
+      }
+    }
+  ],
+  "terrainMemory": {
+    "before": {
+      "geometries": 90,
+      "textures": 40
+    },
+    "cycles": [
+      {
+        "cycle": 1,
+        "mounted": {
+          "geometries": 91,
+          "textures": 49
+        },
+        "disposed": {
+          "geometries": 90,
+          "textures": 40
+        }
+      },
+      {
+        "cycle": 2,
+        "mounted": {
+          "geometries": 91,
+          "textures": 49
+        },
+        "disposed": {
+          "geometries": 90,
+          "textures": 40
+        }
+      }
+    ]
+  },
+  "variants": []
+}

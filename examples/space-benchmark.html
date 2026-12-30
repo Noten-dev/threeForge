@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>threeForge · Space Benchmark</title>
+	<link rel="icon" href="data:,">
+	<link rel="stylesheet" href="./space-benchmark/style.css">
+	<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+	<canvas id="space" aria-label="Звёздная система. Перетаскивайте мышью для перемещения, прокручивайте для масштаба."></canvas>
+	<main id="hud">
+		<header>
+			<svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
+				<g fill="none" stroke="currentColor" stroke-width="1.5">
+					<path d="M24 2 44 14v20L24 46 4 34V14Z M4 14l20 12 20-12 M24 26v20"/>
+					<path d="m13 19 11-7 11 7 M13 19v11l11 7 11-7V19"/>
+				</g><path fill="currentColor" d="m24 12 11 7-11 7-11-7Z"/>
+			</svg>
+			<div><small>THREEFORGE</small><h1>Space Benchmark</h1></div>
+		</header>
+		<div id="marker" hidden></div>
+		<div id="intent" hidden></div>
+		<aside class="panel">
+			<div class="row"><small>ТЕЛЕМЕТРИЯ</small><div><button id="export" title="Выгрузить JSON">↓ JSON</button>
+				<button id="collapse" aria-label="Свернуть телеметрию">−</button></div></div>
+			<div class="headline"><b id="fps">—</b> FPS <output id="ms">—</output></div>
+			<div id="detail">
+				<dl id="metrics"></dl>
+				<label class="row divider">Нагрузка
+					<select id="preset">
+						<option value="low">Минимальная</option><option value="medium">Средняя</option>
+						<option value="high" selected>Высокая</option><option value="stress">Стресс</option>
+						<option value="custom" disabled>Своя</option>
+					</select>
+				</label>
+				<details><summary>Объекты и подсистемы</summary>
+					<div id="counts"></div><div id="flags"></div>
+				</details>
+			</div>
+		</aside>
+		<section class="panel" id="nav">
+			<button id="home">Бой</button><button id="map">Система</button>
+			<button id="focus">Флагман</button><button id="projection">Перспектива</button>
+		</section>
+		<footer>
+			<div id="hint"></div>
+			<div id="controls" class="panel">
+				<div class="clock"><small id="phase">В РЕАЛЬНОМ ВРЕМЕНИ</small><strong id="clock">00:00</strong></div>
+				<button id="pause">Пауза</button>
+				<select id="speed" aria-label="Скорость симуляции"><option value=".25">¼×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+				<button id="plan">Планирование</button><button id="execute" class="accent" disabled>Исполнить ход</button>
+				<button id="save">Сохранить</button><button id="load">Загрузить</button>
+			</div>
+		</footer>
+		<div id="notice" role="status"></div>
+	</main>
+	<button id="hide" title="Показать или скрыть интерфейс">H</button>
+	<script type="module" src="./space-benchmark/main.js"></script>
+</body>
+</html>

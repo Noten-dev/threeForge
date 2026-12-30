@@ -17,6 +17,23 @@
 
 ---
 
+## Самостоятельный пример с ходами и камерой 2.5D
+
+После `npm ci` и `npm run serve` откройте [Space Benchmark](http://localhost:8123/examples/space-benchmark.html).
+Для запуска только модели выполните из корня проекта следующую команду.
+
+```sh
+node --input-type=module -e "import {createBattle, planFormation, turnTicks} from './examples/space-benchmark/battle.js'
+const sim = createBattle(100)
+planFormation(sim)
+sim.execute(turnTicks).step(turnTicks)
+console.log(sim.tick, sim.time, sim.phase)"
+```
+
+Ожидается `180 3 planning`. Модель и снимки разобраны в [SIMULATION](SIMULATION.md),
+выбор объектов и масштаб в [LARGE_WORLDS](LARGE_WORLDS.md), графика в [EFFECTS](EFFECTS.md).
+[Инструкция к стенду](../examples/space-benchmark/README.md) описывает панель и нагрузочные сценарии.
+
 ## 1. Подключение
 
 ### Браузер (import map)

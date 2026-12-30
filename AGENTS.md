@@ -16,6 +16,12 @@
   `examples/forge-showcase/features.js` связывает группы API с зонами;
   `?api=ИмяЭкспорта` и `window.__showcase` — навигация агента. `examples/sword-field.html` и `examples/gameplay-systems.html` — Gameplay Kit.
   `examples/models-gallery.html` — витрина моделей и пресетов (`?shot=1` — кадр).
+- [Space Benchmark](examples/space-benchmark/README.md) — самостоятельный стенд на публичном API.
+  Данные и ходы в `battle.js`, алгоритм Worker в `background-model.js`, представление
+  в `scene.js`, `fleet.js` и `environment.js`, управление и диагностика в `main.js`.
+  Держите прикладные правила в примерах. В ядре остаются общие механизмы.
+  Руководства — [SIMULATION](src/SIMULATION.md), [LARGE_WORLDS](src/LARGE_WORLDS.md)
+  и [EFFECTS](src/EFFECTS.md). Протоколы и измерения — в [benchmarks](benchmarks/REPORT.md).
 - `src/tools/dev/` — сервер, проверки, скриншоты.
 - `PLAN.md` — единый список открытых задач; история изменений — в `src/CHANGELOG.md`.
 - Системы: `engine.addSystem({ fixedUpdate?, update? }, priority)`;
@@ -45,6 +51,11 @@
 | `npm run smoke` | Импорт движка и Gameplay Kit без DOM/WebGL |
 | `npm run docs:check` | Синхронизация API.json с кодом, справочником и примерами |
 | `npm run test:showcase:webgl` | Сборка всех зон, действия и навигация API в Chromium; свой HTTP-сервер |
+| `npm run test:space` | Время, Worker, PRNG, камера, стриминг, эффекты, производительность и ходы без браузера |
+| `npm run test:space:webgl` | Chromium, четыре профиля, управление, визуальные проверки и повторные загрузки |
+| `npm run test:examples:webgl` | Проверка пяти дополнительных WebGL-примеров |
+| `npm run --silent perf:space -- --gpu --1080p` | JSON полей и полной сцены. Без `--gpu` работает SwiftShader |
+| `npm run --silent perf:space:soak -- --gpu --seconds=60` | Непрерывная серия с навигацией, памятью и проверкой выгрузки |
 | `npm run shadow` | Логика теней |
 | `npm run showcase` | Синтаксис и импорт шести зон; не исполняет `build()` |
 | `npm run shaders` | Компиляция GLSL через glslang |
@@ -57,6 +68,10 @@
 Для Showcase добавьте к `shot` флаг `--page=forge-showcase`.
 Для движка запускайте smoke + shadow + shaders; для примеров дополнительно showcase.
 Headless-тесты не заменяют визуальную проверку WebGL.
+После изменений в больших мирах и эффектах запускайте оба test:space, проверяйте
+обе проекции и одинаковые seed, разрешение и рендерер в сравниваемых сериях.
+Время GPU без доступного таймера оставляйте null. Не смешивайте аппаратные
+и программные результаты. Новые экспорты добавляйте и в features.js, и в API.md.
 Если glslang не найден, `shaders` скачивает Linux x64-бинарь; можно задать `GLSLANG_PATH`.
 EPERM при запуске валидатора — ограничение среды, а не ошибка GLSL.
 

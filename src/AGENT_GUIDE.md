@@ -53,6 +53,11 @@
 
 | Задача | API / обязательная связь | Где смотреть в общей сцене |
 |---|---|---|
+| Одновременная обработка команд | `Simulation({state,resolve,commit,update})`, `SaveStore` и `SimulationWorker` | [Модель стенда](../examples/space-benchmark/battle.js) и [порядок тика](SIMULATION.md) |
+| Перемещение в XZ, орто, HUD | `PlanarCamera` в CSS-пикселях, `FloatingOrigin` до Float32 | [Большие миры](LARGE_WORLDS.md) |
+| Выгрузка и инстансы | `RegionStreamer` и `InstancedLOD.update(camera,height,offset)` | [Модели сцены](../examples/space-benchmark/fleet.js) |
+| Лучи, волны, частицы и фон | `EffectBatch`, `ParticleField`, `createStarfield`, `createAtmosphereMaterial` | [Рецепты эффектов](EFFECTS.md) |
+| Профиль GPU и p99 | `FrameProfiler` с асинхронными запросами | [Space Benchmark](../examples/space-benchmark/README.md) |
 | Цикл и профилирование | `Engine({renderer,scene,camera,profile:true})`; системы по priority | [entry](../examples/forge-showcase.js), `engine` |
 | Инстансы, статическое слияние | `InstancedBatcher({geometry,material,parent})`, `StaticBatcher` | [core](../examples/forge-showcase/zones/core.js) |
 | LOD и отсечение | `LODGroup`, `SceneCuller`, `OcclusionCuller`, `CullGroup`, `CullBVH`; нужна camera | core |
@@ -270,6 +275,16 @@ await mountShowcase();            // повторная сборка в том �
 `?zone=lab&shot=1&cam=wide` выбирает повторяемую обзорную камеру;
 `?api=WaterSurface` выбирает запись справочника. В shot-режиме физика камеры
 отключается, а мир продолжает симуляцию; это не замороженный снимок всех систем.
+
+### Space Benchmark
+
+Откройте `/examples/space-benchmark.html?manual&preset=high`. Дождитесь `window.__space`.
+Выполните `__space.render(1/60)`, прочитайте `__space.stats()`. Для проверки хода
+используйте `__space.sim`. Меняйте профиль через `configure`, и перечитывайте ссылки
+на view и sim после каждой смены. Для замеров используйте `perf:space`, ручной
+render с постоянной дельтой сам по себе не измеряет частоту реальных кадров.
+После изменений запустите `npm run test:space` и `npm run test:space:webgl`.
+Сверьте статус Worker, pending и аппаратную строку в [протоколе](../benchmarks/REPORT.md).
 
 ## 7. Владение ресурсами и проверки
 

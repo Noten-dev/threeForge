@@ -270,9 +270,22 @@ async function main() {
 			assembleFragment(TF.TF_COMPOSITE_FRAG, {},
 				[`TF_TONE_MODE ${mode}`, ...(ao ? ['TF_COMP_AO'] : [])]));
 	}
+	{
+		const sky = TF.createStarfield({count: 32, nebula: 0});
+		const effects = new TF.EffectBatch({capacity: 16});
+		const atmosphere = TF.createAtmosphereMaterial();
+		const shaders = [atmosphere, ...[...sky.children, ...effects.root.children].map(mesh => mesh.material)];
+		for (const [i, material] of shaders.entries()) {
+			validateFragment('space-effect-' + i, assembleFragment(material.fragmentShader, {},
+				Object.entries(material.defines).map(([key, value]) => `${key} ${value}`)));
+		}
+		sky.dispose();
+		effects.dispose();
+		atmosphere.dispose();
+	}
 	validateFragment('post-final-grade', assembleFragment(TF.TF_FINAL_FRAG));
 	validateFragment('post-fxaa', assembleFragment(TF.TF_FXAA_FRAG));
-	for (const mode of ['gpu-sprite', 'gpu-streak', 'cpu']) for (const additive of [false, true]) for (const ground of [false, true]) {
+	for (const mode of ['gpu-sprite', 'gpu-streak', 'gpu-points', 'cpu']) for (const additive of [false, true]) for (const ground of [false, true]) {
 		const material = TF.createParticleMaterial({ mode, additive, ground });
 		validateFragment(`particles-${mode}-add${additive}-ground${ground}`, assembleFragment(material.fragmentShader, {},
 			Object.entries(material.defines).map(([key, value]) => `${key} ${value}`)));

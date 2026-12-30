@@ -15,6 +15,28 @@
 > `SunShadowHelper`. Дефолты совпадают с v2.6 — детали в [CHANGELOG.md](CHANGELOG.md),
 > рецепты в [QUICKSTART.md](QUICKSTART.md#85-тени-v27-shadow-overhaul).
 
+## Большие сцены и Space Benchmark
+
+[Руководство по запуску](../examples/space-benchmark/README.md) · [Аудит](../benchmarks/AUDIT.md) · [Измерения и ограничения](../benchmarks/REPORT.md)
+
+После `npm run serve` откройте [Space Benchmark](http://localhost:8123/examples/space-benchmark.html).
+В верхней панели доступны бой, общий план системы, слежение и смена проекции.
+Снизу переключаются реальное время и одновременные ходы. Справа находятся
+четыре нагрузки, переключатели и экспорт JSON.
+
+Архитектура строится на трёх независимых уровнях.
+
+1. [Модель](SIMULATION.md) хранит JSON-данные. Simulation принимает фиксированные шаги
+   и команды. SimulationWorker обрабатывает абсолютные тики, SaveStore сохраняет
+   снимки. Для запуска модели достаточно Node.js и зависимости three.
+2. [Мир](LARGE_WORLDS.md) загружает области через RegionStreamer. FloatingOrigin
+   переводит глобальные координаты до загрузки GPU. PlanarCamera и InstancedLOD
+   обслуживают видимую часть мира. Проект сам выбирает нужные механизмы.
+3. [Представление](EFFECTS.md) объединяет обычные меши three, поля частиц,
+   EffectBatch и PostPipeline. FrameProfiler измеряет интервал, CPU и GPU.
+   Частота и порядок вывода остаются у приложения. Для обычных проектов
+   сохраняется автоматический цикл Engine.
+
 ## Файлы
 
 | Файл | Назначение |
@@ -55,6 +77,8 @@ GitHub Actions запускает проверки на PR, при push в `main
 | `Gameplay systems` | `npm run test:gameplay` — InteractionSystem, TriggerVolume, Inventory, ObjectiveManager, ObjectPool, TweenManager, CameraShake, WaypointPath, NpcController, AudioBus |
 | `Gameplay WebGL` | `npm run test:gameplay:webgl` — браузерный прогон демо до победы |
 | `GLSL validation` | `npm run shaders` |
+| `Space Benchmark WebGL` | `npm run test:space:webgl` |
+| `Other examples WebGL` | `npm run test:examples:webgl` |
 | `Showcase WebGL` | `npm run test:showcase:webgl` |
 | `Lighting WebGL` | `npm run test:lighting` |
 | `glTF WebGL` | `npm run test:gltf:webgl` |

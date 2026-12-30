@@ -39,6 +39,12 @@ jobs:
             script: test:showcase:startup
             chromium: true
             xvfb: true
+          - name: Space Benchmark WebGL
+            script: test:space:webgl
+            chromium: true
+          - name: Other examples WebGL
+            script: test:examples:webgl
+            chromium: true
           - name: Lighting WebGL
             script: test:lighting
             chromium: true

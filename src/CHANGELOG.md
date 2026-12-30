@@ -10,6 +10,23 @@
 
 ## Не выпущено
 
+- Добавлены независимые часы `Simulation`, совместный расчёт команд, очередь и снимки,
+  `SimulationWorker` с ограниченной очередью и `createPRNG(seed).getState()`.
+- Добавлены `PlanarCamera`, `FloatingOrigin`, `RegionStreamer` и `InstancedLOD`.
+  Исправлены экранный LOD в ортографической камере и при zoom, округление
+  границ CullBVH и обход небезопасных индексов SpatialHashGrid.
+- Новый режим `ParticleField({mode:'points'})` предназначен для мелких частиц.
+  Переполненный burst учитывает пропуски без лишних попыток. Добавлены
+  `EffectBatch`, `createStarfield`, `createAtmosphereMaterial` и `PostPipeline.setDistortion`.
+- `FrameProfiler` собирает статистику кадров, CPU и доступные времена GPU.
+  Добавлены [Space Benchmark](../examples/space-benchmark/README.md), автоматические
+  серии, восстановление представления после потери контекста WebGL, визуальные
+  проверки и проверка запуска пяти дополнительных примеров.
+  [Этапы и результаты](../benchmarks/REPORT.md#этапы).
+- Миграция опциональна. Для screen-LOD уберите ручную компенсацию zoom.
+  Режимы sprite и distance, цикл Engine и слоты SaveStore сохраняют свои контракты.
+  См. [переход на новые компоненты](LARGE_WORLDS.md#переход-с-прежнего-api).
+
 - `InteractionSystem` выбирает интерактивный объект в радиусе или по лучу из центра камеры, ведёт `current`/подсказку и отправляет `focuschange`/`interact`; поддерживает приоритет, `input.isPressed` и `attach(engine)`.
 - `TriggerVolume` — AABB- или сферическая зона со списком целей, событиями `enter`/`exit` (`object`, не `target`), режимом `once`, следованием за `Object3D` и подключением к Engine.
 - `Inventory` — стековый инвентарь с `capacity`/`maxStack`, событиями и JSON-сериализацией; `ObjectiveManager` — цели с прогрессом, необязательными задачами, `complete`/`allcomplete` и JSON.

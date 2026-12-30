@@ -52,6 +52,101 @@ const DYNAMIC_DRAW = THREE.DynamicDrawUsage;
 const _tfNow = () => (typeof performance !== 'undefined' && performance.now !== undefined
 	? performance.now() : Date.now());
 
+/**
+ * Скользящий профиль кадра. Интервал кадров, симуляция и подача команд CPU — мс.
+ * Замер GPU опционален и асинхронен. Вызывающий владеет renderer и renderer.info.
+ */
+const FrameProfiler = class {
+	constructor({ renderer = null, capacity = 240, gpu = true } = {}) {
+		if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1e6) throw new RangeError('capacity');
+		this.capacity = capacity;
+		this._gl = gpu ? renderer?.getContext() : null;
+		this._timer = this._gl?.getExtension('EXT_disjoint_timer_query_webgl2');
+		this._pending = [];
+		this._active = null;
+		this.reset();
+	}
+
+	/** Начало блока команд. Неблокирующий пропуск, если драйвер отстаёт. */
+	beginGPU() {
+		if (!this._timer || this._active) return false;
+		this.poll();
+		if (this._pending.length >= 16) return false;
+		const query = this._gl.createQuery();
+		if (!query) return false;
+		this._gl.beginQuery(this._timer.TIME_ELAPSED_EXT, query);
+		this._active = query;
+		return true;
+	}
+
+	/** Завершить замер из finally, даже если отрисовка не удалась. */
+	endGPU() {
+		if (!this._active) return;
+		this._gl.endQuery(this._timer.TIME_ELAPSED_EXT);
+		this._pending.push(this._active);
+		this._active = null;
+	}
+
+	/** Собрать готовые результаты, не ожидая GPU. */
+	poll() {
+		const gl = this._gl;
+		if (!this._timer || this._pending.length === 0) return 0;
+		const invalid = gl.getParameter(this._timer.GPU_DISJOINT_EXT);
+		if (invalid) this.disjoint++;
+		while (this._pending.length) {
+			const q = this._pending[0];
+			if (!invalid && !gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+			if (!invalid) {
+				const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+				if (Number.isFinite(ms) && ms >= 0) this._gpu[this._gpuIndex++ % this.capacity] = ms;
+			}
+			gl.deleteQuery(this._pending.shift());
+		}
+		return this._pending.length;
+	}
+
+	/** Добавить один измеренный кадр. Пропущенные измерения остаются null. */
+	record(frameMs, simulationMs = null, renderMs = null) {
+		if (!Number.isFinite(frameMs) || frameMs <= 0) return;
+		const i = this.frames++ % this.capacity;
+		this._interval[i] = frameMs;
+		this._simulation[i] = simulationMs;
+		this._render[i] = renderMs;
+	}
+
+	/** Среднее и процентили по ближайшему рангу. Сортировка только по запросу. */
+	snapshot() {
+		const summary = buffer => {
+			const a = buffer.filter(x => Number.isFinite(x) && x >= 0).sort((a, b) => a - b);
+			if (!a.length) return null;
+			const rank = p => a[Math.ceil(a.length * p) - 1];
+			return { samples: a.length, mean: a.reduce((sum, x) => sum + x, 0) / a.length,
+				p50: rank(.5), p95: rank(.95), p99: rank(.99), max: a[a.length - 1] };
+		};
+		const frameMs = summary(this._interval);
+		return { frames: this.frames, fps: frameMs && 1000 / frameMs.mean, frameMs,
+			simulationMs: summary(this._simulation), renderMs: summary(this._render), gpuMs: summary(this._gpu),
+			gpuSupported: !!this._timer, pending: this._pending.length, disjoint: this.disjoint };
+	}
+
+	/** Начать независимую серию, удаляя в том числе запросы предыдущей. */
+	reset() {
+		this.endGPU();
+		for (const query of this._pending) this._gl.deleteQuery(query);
+		this._pending.length = 0;
+		this._interval = [];
+		this._render = [];
+		this._simulation = [];
+		this._gpu = [];
+		this.frames = this._gpuIndex = this.disjoint = 0;
+	}
+
+	dispose() {
+		this.reset();
+		this._gl = this._timer = null;
+	}
+};
+
 const Engine = class extends EventDispatcher {
 	constructor(options = {}) {
 		super();
@@ -6456,6 +6551,24 @@ void main() {
 }
 `;
 
+// Мелкие радиально-симметричные частицы. Одна вершина на частицу.
+// gl_PointSize ограничен реализацией WebGL. Для крупных и вытянутых форм оставляем квады.
+const _tfPointsVert = TF_PARTICLES_GLSL_COMMON_VERT + `
+uniform float uViewportHeight;
+void main() {
+	vec3 world = tfParticleWrap(tfParticleVirtualPos(tfParticleVelocity()));
+	vec4 mv = viewMatrix * vec4(world, 1.);
+	gl_Position = projectionMatrix * mv;
+	float diameter = mix(uSize.x, uSize.y, aSeed.w);
+	float pixels = diameter * .5 * uViewportHeight * projectionMatrix[1][1] / max(.0001, gl_Position.w);
+	gl_PointSize = max(pixels, 1.);
+	vAlpha = uIntensity * uOpacity * tfParticleEdgeFade(world) * (.55 + .75 * aRand.z) * min(1., pixels * pixels);
+	vViewDepth = -mv.z;
+	vWorld = world;
+	vAtlasUv = uTile;
+}
+`;
+
 const TF_PARTICLES_STREAK_VERT = TF_PARTICLES_GLSL_COMMON_VERT + `
 void main() {
 	vec3 vel = tfParticleVelocity();
@@ -6517,6 +6630,9 @@ void main() {
 
 const TF_PARTICLES_FRAG = `
 uniform sampler2D uAtlas;
+#ifdef TF_P_POINTS
+uniform vec2 uTileScale;
+#endif
 #ifndef TF_P_CPU
 uniform vec3 uColor;
 #endif
@@ -6538,7 +6654,11 @@ uniform float uGroundEnabled;
 ${TF_FOG_GLSL}
 
 void main() {
+	#ifdef TF_P_POINTS
+	vec4 tex = texture2D(uAtlas, vAtlasUv + vec2(gl_PointCoord.x, 1.-gl_PointCoord.y) * uTileScale);
+	#else
 	vec4 tex = texture2D( uAtlas, vAtlasUv );
+	#endif
 	float a = tex.a * vAlpha;
 	#ifdef TF_P_GROUND
 	if ( uGroundEnabled > 0.5 ) {
@@ -6574,6 +6694,7 @@ function createParticleMaterial(options) {
 	const mode = options.mode;
 	const additive = options.additive === true;
 	const defines = {};
+	if (mode === 'gpu-points') defines.TF_P_POINTS = '';
 	if (mode === 'cpu') defines.TF_P_CPU = '';
 	if (additive) defines.TF_P_ADDITIVE = '';
 	if (options.ground === true) defines.TF_P_GROUND = '';
@@ -6616,6 +6737,10 @@ function createParticleMaterial(options) {
 
 	let vertexShader;
 	if (mode === 'cpu') vertexShader = TF_PARTICLES_CPU_VERT;
+	else if (mode === 'gpu-points') {
+		uniforms.uViewportHeight = { value: 1 };
+		vertexShader = _tfPointsVert;
+	}
 	else if (mode === 'gpu-streak') vertexShader = TF_PARTICLES_STREAK_VERT;
 	else vertexShader = TF_PARTICLES_SPRITE_VERT;
 
@@ -6650,26 +6775,29 @@ const ParticleField = class {
 	constructor(options) {
 		this.manager = options.manager;
 		this.capacity = options.capacity | 0;
-		this.mode = options.mode === 'streak' ? 'streak' : 'sprite';
+		const points = options.mode === 'points';
+		this.mode = points ? 'points' : options.mode === 'streak' ? 'streak' : 'sprite';
 		this.baseBudget = options.budget !== undefined ? options.budget : this.capacity;
 		this.budget = this.baseBudget;
 		this.intensity = 0;
 		this._warm = 0;
 
 		const rand = createPRNG(options.seed !== undefined ? options.seed : 9176);
-		const geo = new TFInstancedBufferGeometry();
+		const geo = points ? new BufferGeometry() : new TFInstancedBufferGeometry();
 		geo.instanceCount = 0;
-		_tfFillQuad(geo);
+		if (!points) _tfFillQuad(geo);
 		const n4 = this.capacity * 4;
 		const seeds = new Float32Array(n4);
 		const rands = new Float32Array(n4);
 		for (let i = 0; i < n4; i++) { seeds[i] = rand(); rands[i] = rand(); }
-		geo.setAttribute('aSeed', new TFInstAttr(seeds, 4));
-		geo.setAttribute('aRand', new TFInstAttr(rands, 4));
+		const Attribute = points ? BufferAttribute : TFInstAttr;
+		geo.setAttribute('aSeed', new Attribute(seeds, 4));
+		geo.setAttribute('aRand', new Attribute(rands, 4));
+		if (points) geo.setAttribute('position', geo.getAttribute('aSeed'));
 		this.geometry = geo;
 
 		this.material = createParticleMaterial({
-			mode: this.mode === 'streak' ? 'gpu-streak' : 'gpu-sprite',
+			mode: 'gpu-' + this.mode,
 			ground: options.ground === true,
 			additive: options.additive === true,
 			atlas: options.atlas,
@@ -6684,7 +6812,13 @@ const ParticleField = class {
 		if (options.box !== undefined) this.uniforms.uBox.value.set(options.box[0], options.box[1], options.box[2]);
 		this.uniforms.uIntensity.value = 0;
 
-		this.mesh = new TFMesh(geo, this.material);
+		this.mesh = points ? new THREE.Points(geo, this.material) : new TFMesh(geo, this.material);
+		if (points) {
+			const viewport = new Vector4();
+			this.mesh.onBeforeRender = renderer => {
+				this.uniforms.uViewportHeight.value = renderer.getCurrentViewport(viewport).w;
+			};
+		}
 		this.mesh.frustumCulled = false;
 		this.mesh.renderOrder = options.renderOrder !== undefined ? options.renderOrder : 5;
 		if (options.parent) options.parent.add(this.mesh);
@@ -6762,6 +6896,11 @@ const ParticleField = class {
 		this.geometry.instanceCount = (active || warmup)
 			? Math.max(0, Math.min(this.capacity, Math.round(this.budget * qm)))
 			: 0;
+		if (this.mode === 'points') {
+			this.geometry.setDrawRange(0, this.geometry.instanceCount);
+			// THREE.Points отправляет drawArrays даже для нулевого drawRange.
+			if (!this.geometry.instanceCount) this.mesh.visible = false;
+		}
 	}
 
 	dispose() {
@@ -6864,7 +7003,12 @@ const ParticleSystem = class extends EventDispatcher {
 		if (typeof count === 'number' && Number.isFinite(count) && count > 0) n = Math.floor(count);
 		if (n === 0) return this;
 		const cfg = config !== undefined && config !== null ? config : _psEmptyCfg;
-		for (let i = 0; i < n; i++) this._spawnOne(cfg);
+		// При переполнении не проходим остаток большого залпа. groundSnap
+		// может отвергнуть частицу, поэтому проверяем именно число живых.
+		for (let i = 0; i < n; i++) {
+			if (this.live >= this.capacity) { this.droppedTotal += n - i; break; }
+			this._spawnOne(cfg);
+		}
 		return this;
 	}
 
@@ -7076,6 +7220,473 @@ function _tfDefaultSharedUniforms() {
 		uCenter: { value: new Vector3() },
 		uWind: { value: new Vector3() }
 	};
+}
+
+const _tfEffectVert = `
+attribute vec4 aStart;    // xyz и радиус
+attribute vec4 aEnd;      // xyz или разлёт и тип
+attribute vec4 aTint;     // линейный RGB и яркость
+attribute vec2 aPhase;    // доля жизни и случайный угол
+varying vec4 vTint;
+varying vec4 vFx;
+void main() {
+	float t = aPhase.x;
+	float kind = aEnd.w;
+	vTint = aTint;
+	vFx = vec4(uv, kind, t);
+	vec4 mv = modelViewMatrix * vec4(aStart.xyz, 1.);
+	float size = aStart.w * length(modelViewMatrix[0].xyz);
+#ifdef TF_FX_SHELL
+	mv.xyz += mat3(modelViewMatrix) * position * aStart.w;
+	vec3 eye = isOrthographic ? vec3(0.,0.,1.) : normalize(-mv.xyz);
+	vFx.z = abs(dot(normalize(normalMatrix * normal), eye));
+#elif defined(TF_FX_SHARD)
+	float angle = aPhase.y + t * 9.;
+	float c = cos(angle), s = sin(angle);
+	mat3 spin = mat3(c,s,0., -s,c,0., 0.,0.,1.) * mat3(1.,0.,0., 0.,c,s, 0.,-s,c);
+	vec3 shard = spin * (position * vec3(1., .42, .65)) * aStart.w * (1.-t*t);
+	mv.xyz += mat3(modelViewMatrix) * (aEnd.xyz * t * (2.-t) + shard);
+	vFx.z = .3 + .7 * abs(dot(normalize(normalMatrix * spin * normal), vec3(.48,.8,.36)));
+#else
+	if (kind == 1. || kind == 2.) {
+		vec4 end = modelViewMatrix * vec4(aEnd.xyz, 1.);
+		vec2 d = isOrthographic ? end.xy - mv.xy : mv.xy * end.z - end.xy * mv.z;
+		vec2 side = dot(d,d) > 1e-12 ? normalize(vec2(-d.y,d.x)) : vec2(0.,1.);
+		mv = mix(mv, end, uv.x);
+		float taper = kind == 2. ? mix(.12, 1., uv.x) : 1.;
+		mv.xy += side * position.y * 2. * size * taper;
+	} else {
+		if (kind == 3.) size *= .1 + .9 * t * (2.-t);
+		mv.xy += position.xy * 2. * size;
+	}
+#endif
+	gl_Position = projectionMatrix * mv;
+}`;
+
+const _tfEffectFrag = `
+varying vec4 vTint;
+varying vec4 vFx;
+void main() {
+	float t = vFx.w;
+	vec3 color = vTint.rgb;
+	float alpha;
+#ifdef TF_FX_SHELL
+	vec2 p = vFx.xy * vec2(16.,8.);
+	vec2 cell = vec2(1.,1.73205);
+	vec2 a = mod(p,cell) - .5 * cell, b = mod(p + .5 * cell,cell) - .5 * cell;
+	vec2 h = abs(dot(a,a) < dot(b,b) ? a : b);
+	float edge = max(h.x, dot(h, vec2(.5,.866025)));
+	float grid = smoothstep(.417,.495,edge) * (1. - smoothstep(.3,1.,length(fwidth(p))));
+	float rim = pow(max(0.,1.-vFx.z), 2.1);
+	float wave = exp(-90. * pow(abs(vFx.z - 1. + t), 2.));
+	alpha = .025 + grid * .16 + .8 * rim + .22 * wave;
+	color *= 1. + rim * 2.;
+#elif defined(TF_FX_SHARD)
+	color = mix(color * 3., vec3(.19,.16,.15), smoothstep(.0,.8,t)) * vFx.z;
+	alpha = 1.;
+#else
+	vec2 p = vFx.xy * 2. - 1.;
+	float d = length(p);
+	float kind = vFx.z;
+	float hot = 0.;
+	if (kind == 1. || kind == 2.) {
+		hot = exp(-65. * p.y*p.y);
+		alpha = .62 * (1.-abs(p.y)) * (1.-abs(p.y)) + .66 * hot;
+		if (kind == 2.) alpha *= vFx.x;
+	} else if (kind == 3.) {
+		float r = abs(d - .89);
+		alpha = .8 * exp(-680. * r*r) + .17 * exp(-46. * r*r);
+	} else {
+		hot = exp(-53. * d*d);
+		alpha = exp(-6. * d*d) * .66 + hot;
+		if (kind == 4.) {
+			float rays = exp(-34.*abs(p.x)) + exp(-64.*abs(p.y));
+			alpha = (alpha + rays * max(0., 1.-d)) * (1.-t);
+		}
+	}
+	color += vec3(.62) * hot * hot;
+#endif
+	float energy = vTint.a * (1.-t);
+	gl_FragColor = vec4(color * max(1.,energy), clamp(alpha * min(1.,energy), 0., 1.));
+	#include <tonemapping_fragment>
+	#include <colorspace_fragment>
+}`;
+
+// Одна загрузка активного префикса на каждый из трёх видов геометрии.
+function _tfEffectLayer(parent, capacity, source, defines) {
+	const geometry = new TFInstancedBufferGeometry();
+	if (source) geometry.copy(source);
+	else _tfFillQuad(geometry);
+	const data = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 14), 14);
+	data.setUsage(DYNAMIC_DRAW);
+	for (const [name, offset, size] of [['aStart', 0, 4], ['aEnd', 4, 4], ['aTint', 8, 4], ['aPhase', 12, 2]]) {
+		geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(data, size, offset));
+	}
+	const material = new ShaderMaterial({
+		defines, vertexShader: _tfEffectVert, fragmentShader: _tfEffectFrag,
+		transparent: true, depthWrite: false, blending: defines.TF_FX_SHARD ? NormalBlending : AdditiveBlending
+	});
+	const mesh = new Mesh(geometry, material);
+	mesh.frustumCulled = mesh.visible = false;
+	geometry.instanceCount = 0;
+	mesh.renderOrder = defines.TF_FX_SHARD ? 5 : 6;
+	parent.add(mesh);
+	return { mesh, data };
+}
+
+/**
+ * Короткоживущие визуальные эффекты с общим пулом и максимум тремя draw calls.
+ * Координаты копируются в пространстве root. size — радиус, life — секунды,
+ * life:0 — один кадр. Вызывайте update(dt) после эмиссии и перед рендером.
+ */
+const EffectBatch = class {
+	constructor({ parent = null, capacity = 2048, seed = 1 } = {}) {
+		if (!Number.isSafeInteger(capacity) || capacity < 1) throw new RangeError('EffectBatch: capacity');
+		this.capacity = capacity;
+		this.root = new Group();
+		this._random = createPRNG(seed);
+		this._pool = new ObjectPool({ maxSize: capacity, create: () => ({
+			start: new Vector3(), end: new Vector3(), color: new Color()
+		}) });
+		this._layers = [
+			_tfEffectLayer(this.root, capacity, null, {}),
+			_tfEffectLayer(this.root, capacity, new THREE.SphereGeometry(1, 24, 14), { TF_FX_SHELL: 1 }),
+			_tfEffectLayer(this.root, capacity, new THREE.TetrahedronGeometry(), { TF_FX_SHARD: 1 })
+		];
+		this._dropped = 0;
+		this._visible = 0;
+		this._disposed = false;
+		if (parent) parent.add(this.root);
+	}
+
+	_emit(kind, at, end, options, size, life, color) {
+		if (this._disposed) return null;
+		const e = this._pool.acquire();
+		if (!e) { this._dropped++; return null; }
+		e.kind = kind;
+		e.start.copy(at);
+		e.end.copy(end || at);
+		e.size = Math.max(0, _tfFin(options.size, size));
+		e.life = Math.max(0, _tfFin(options.life, life));
+		e.intensity = Math.max(0, _tfFin(options.intensity, 1));
+		e.color.set(options.color ?? color);
+		e.age = -1;
+		e.angle = 0;
+		return e;
+	}
+
+	/** Луч с горячей сердцевиной. size задаёт полуширину вместе с ореолом. */
+	beam(from, to, options = {}) {
+		this._emit(1, from, to, options, .2, .12, 0x37bbff);
+		return this;
+	}
+
+	/** Убывающий по ширине и яркости отрезок следа между последовательными позициями. */
+	trail(previous, current, options = {}) {
+		this._emit(2, previous, current, options, .25, .3, 0x62eeff);
+		return this;
+	}
+
+	/** Мягкий ореол. По умолчанию испускается заново каждый кадр. */
+	glow(at, options = {}) {
+		this._emit(0, at, null, options, 1.5, 0, 0x76daff);
+		return this;
+	}
+
+	/** Быстро затухающая вспышка с лучами. */
+	flash(at, options = {}) {
+		this._emit(4, at, null, options, 2, .25, 0xffc674);
+		return this;
+	}
+
+	/** Расширяющееся до size кольцо. */
+	shockwave(at, options = {}) {
+		this._emit(3, at, null, options, 4, .65, 0xffac5c);
+		return this;
+	}
+
+	/** Сферическая оболочка с ячейками, волной и краевым свечением. */
+	shield(at, options = {}) {
+		this._emit(5, at, null, options, 2, .7, 0x41beff);
+		return this;
+	}
+
+	/** Разлёт count вращающихся осколков, size — радиус разлёта. */
+	debris(at, options = {}) {
+		const n = Math.max(0, Math.floor(_tfFin(options.count, 12)));
+		const rnd = this._random;
+		for (let i = 0; i < n; i++) {
+			const e = this._emit(6, at, null, options, 4, .9, 0xff8939);
+			if (!e) { if (!this._disposed) this._dropped += n - i - 1; break; }
+			const y = rnd() * 2 - 1, r = Math.sqrt(1 - y * y);
+			e.angle = rnd() * Math.PI * 2;
+			e.end.set(r * Math.cos(e.angle), y, r * Math.sin(e.angle)).multiplyScalar(e.size * (.45 + rnd()));
+			e.size *= .045 + rnd() * .075;
+			e.life *= .55 + rnd() * .65;
+		}
+		return this;
+	}
+
+	/** Композиция вспышки и короткого выброса осколков. */
+	impact(at, options = {}) {
+		this.flash(at, options);
+		return this.debris(at, { count: 4, life: .42, size: 2, ...options });
+	}
+
+	/** Композиция вспышки, ударной волны и объёмных осколков. */
+	explosion(at, options = {}) {
+		this.flash(at, { size: 4, ...options });
+		return this.shockwave(at, options).debris(at, options);
+	}
+
+	/** Записать активный префикс. Новый эффект виден хотя бы один кадр даже при dt > life. */
+	update(dt) {
+		if (this._disposed) return this;
+		dt = Math.max(0, _tfFin(dt, 0));
+		for (const layer of this._layers) layer.mesh.geometry.instanceCount = 0;
+		this._visible = 0;
+		for (const e of this._pool.active) {
+			e.age = e.age < 0 ? 0 : e.age + dt;
+			if (e.life && e.age >= e.life) { this._pool.release(e); continue; }
+			const { mesh, data } = this._layers[e.kind === 5 ? 1 : e.kind === 6 ? 2 : 0];
+			const p = data.array, i = mesh.geometry.instanceCount++ * data.stride;
+			e.start.toArray(p, i);
+			p[i + 3] = e.size;
+			e.end.toArray(p, i + 4);
+			p[i + 7] = e.kind;
+			e.color.toArray(p, i + 8);
+			p[i + 11] = e.intensity;
+			p[i + 12] = e.life ? e.age / e.life : 0;
+			p[i + 13] = e.angle;
+			this._visible++;
+			if (!e.life) this._pool.release(e);
+		}
+		for (const { mesh, data } of this._layers) {
+			const n = mesh.geometry.instanceCount;
+			mesh.visible = n > 0;
+			if (!n) continue;
+			data.clearUpdateRanges();
+			data.addUpdateRange(0, n * data.stride);
+			data.needsUpdate = true;
+		}
+		return this;
+	}
+
+	/** active — занятые слоты, visible — переданные рендереру экземпляры до проверки глубины. */
+	getStats() {
+		return { capacity: this.capacity, active: this._pool.active.size,
+			visible: this.root.visible ? this._visible : 0, dropped: this._dropped, created: this._pool.created };
+	}
+
+	/** Убрать все эффекты немедленно, сохранив пул и накопленные счётчики. */
+	clear() {
+		this._pool.releaseAll();
+		this._visible = 0;
+		for (const { mesh } of this._layers) {
+			mesh.visible = false;
+			mesh.geometry.instanceCount = 0;
+		}
+		return this;
+	}
+
+	/** Удалить группу и освободить все её GPU-буферы и материалы. */
+	dispose() {
+		if (this._disposed) return;
+		this._disposed = true;
+		this.clear();
+		this._pool.dispose();
+		this.root.removeFromParent();
+		for (const { mesh } of this._layers) {
+			mesh.removeFromParent();
+			mesh.geometry.dispose();
+			mesh.material.dispose();
+		}
+		this._layers.length = 0;
+	}
+};
+
+/**
+ * Аддитивная атмосферная оболочка для выпуклой поверхности.
+ * lightDirection — мировое направление к источнику. Для планеты поместите
+ * материал на сферу чуть большего радиуса и меняйте uniforms.uLight.value.
+ */
+function createAtmosphereMaterial({ color = 0x4ab6ff, lightDirection = new Vector3(1, 0, 0),
+	intensity = 1, power = 3, night = .16 } = {}) {
+	return new ShaderMaterial({
+		transparent: true, depthWrite: false, blending: AdditiveBlending,
+		uniforms: {
+			uColor: { value: new Color(color) }, uLight: { value: new Vector3().copy(lightDirection) },
+			uIntensity: { value: intensity }, uPower: { value: power }, uNight: { value: night }
+		},
+		vertexShader: `
+			varying vec3 vNormalView, vToEye;
+			void main() {
+				vec4 mv = modelViewMatrix * vec4(position,1.);
+				vToEye = isOrthographic ? vec3(0.,0.,1.) : -mv.xyz;
+				vNormalView = normalMatrix * normal;
+				gl_Position = projectionMatrix * mv;
+			}`,
+		fragmentShader: `
+			uniform vec3 uColor, uLight;
+			uniform float uIntensity, uPower, uNight;
+			varying vec3 vNormalView, vToEye;
+			void main() {
+				vec3 n = normalize(vNormalView);
+				float mu = clamp(dot(n,normalize(vToEye)), 0., 1.);
+				vec3 l = mat3(viewMatrix) * uLight;
+				float day = smoothstep(-.45, .55, dot(n,l / max(.0001,length(l))));
+				float rim = pow(1.-mu, max(.01,uPower)) * smoothstep(.0,.23,mu);
+				float alpha = rim * mix(uNight, 1., day) * uIntensity;
+				gl_FragColor = vec4(uColor * max(1.,alpha), clamp(alpha,0.,1.));
+				#include <tonemapping_fragment>
+				#include <colorspace_fragment>
+			}`
+	});
+}
+
+// Периодическое поле шума для пылевых облаков. Частоты смешиваются один раз при загрузке.
+function _tfDustMap(seed) {
+	const size = 256, data = new Uint8Array(size * size * 4);
+	const noise = new SimplexNoise(seed);
+	const sample = (x, y) => noise.noise2D(x * 7, y * 7) * .63 +
+		noise.noise2D(x * 14, y * 14) * .25 + noise.noise2D(x * 28, y * 28) * .12;
+	for (let y = 0; y < size; y++) {
+		const v = y / size, ty = THREE.MathUtils.smoothstep(v, .73, 1);
+		const row = x => ty ? sample(x, v) * (1 - ty) + sample(x, v - 1) * ty : sample(x, v);
+		for (let x = 0; x < size; x++) {
+			const u = x / size, tx = THREE.MathUtils.smoothstep(u, .73, 1);
+			for (let c = 0; c < 4; c++) {
+				const s = u + c * 3.13;
+				const n = tx ? row(s) * (1 - tx) + row(s - 1) * tx : row(s);
+				data[(y * size + x) * 4 + c] = Math.round(127.5 + n * 127.5);
+			}
+		}
+	}
+	const texture = new DataTexture(data, size, size);
+	texture.magFilter = LinearFilter;
+	texture.minFilter = LinearMipmapLinearFilter;
+	texture.wrapS = texture.wrapT = RepeatWrapping;
+	texture.generateMipmaps = texture.needsUpdate = true;
+	return texture;
+}
+
+/**
+ * Звёзды на всей небесной сфере и слой туманностей без горизонта.
+ * Возвращает Group. Поворот группы задаёт ориентацию, перенос камеры не влияет.
+ * count — бюджет на всю сферу, а не только на текущий кадр.
+ */
+function createStarfield({ count = 28000, seed = 420, size = 1, brightness = 1, nebula = 1,
+	base = 0x07132b, cool = 0x2384ba, warm = 0xdb7e50, orthoFov = 43 } = {}) {
+	if (!Number.isSafeInteger(count) || count < 0) throw new RangeError('createStarfield: count');
+	const group = new Group();
+	group.renderOrder = -10000;
+	const uniforms = { uOrthoScale: { value: Math.tan(THREE.MathUtils.degToRad(orthoFov) * .5) } };
+	const projection = `
+		uniform float uOrthoScale;
+		vec2 skyScale() {
+			vec2 s = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+			return isOrthographic ? s / (s.y * uOrthoScale) : s;
+		}`;
+	const dust = nebula > 0 ? _tfDustMap(seed) : null;
+	const field = new Mesh(new THREE.PlaneGeometry(2, 2), new ShaderMaterial({
+		transparent: true, depthWrite: false, blending: THREE.NoBlending,
+		uniforms: { ...uniforms, uDust: { value: dust }, uNebula: { value: nebula },
+			uBase: { value: new Color(base) }, uCool: { value: new Color(cool) }, uWarm: { value: new Color(warm) } },
+		vertexShader: projection + `
+			varying vec3 vDir;
+			void main() {
+				vDir = vec3(position.xy / skyScale(), -1.) * mat3(modelViewMatrix);
+				gl_Position = vec4(position.xy,1.,1.);
+			}`,
+		fragmentShader: `
+			varying vec3 vDir;
+			uniform vec3 uBase, uCool, uWarm;
+			uniform float uNebula;
+			uniform sampler2D uDust;
+			void main() {
+				vec3 col = uBase;
+				if (uNebula > 0.) {
+					vec3 d = normalize(vDir);
+					vec2 p = d.xy + d.z * vec2(.15,.33);
+					vec4 a = texture2D(uDust,p * .63) - .5;
+					vec4 b = texture2D(uDust,p * 2.6 + a.xy * .24) - .5;
+					vec4 c = texture2D(uDust,p * 11. + b.xz * .38) - .5;
+					float fleck = texture2D(uDust,p * 45.).x - .5;
+					vec4 n = a + b * .54 + c * .27 + fleck * .12;
+					float path = d.y - .48 * d.x + n.x * .39;
+					float band = exp(-24. * path * path);
+					float wisps = max(.0, n.y + .44 - .76 * abs(n.z));
+					float glow = band * wisps * wisps + .035 * (n.z + .8);
+					float filament = exp(-135. * n.z * n.z) * max(.0, n.y + .3);
+					vec3 tint = mix(uCool, uWarm, smoothstep(.17,.61,n.w - .27*d.x));
+					col += uNebula * (tint * (.31 * glow + .11 * filament * band)
+						+ vec3(.012,.008,.047) * (.8 + n.y) * (.75 + n.w));
+				}
+				gl_FragColor = vec4(max(col,vec3(0.)),1.);
+				#include <tonemapping_fragment>
+				#include <colorspace_fragment>
+			}`
+	}));
+	field.frustumCulled = false;
+	field.renderOrder = -10000;
+	group.add(field);
+	const random = createPRNG(seed);
+	const xyz = new Float32Array(count * 3), params = new Float32Array(count * 2);
+	for (let i = 0; i < count; i++) {
+		const y = random() * 2 - 1, r = Math.sqrt(1 - y * y), phi = random() * Math.PI * 2;
+		xyz[3 * i] = r * Math.cos(phi);
+		xyz[3 * i + 1] = y;
+		xyz[3 * i + 2] = r * Math.sin(phi);
+		params[2 * i] = random();
+		params[2 * i + 1] = random();
+	}
+	const geometry = new BufferGeometry();
+	geometry.setAttribute('position', new BufferAttribute(xyz, 3));
+	geometry.setAttribute('aStar', new BufferAttribute(params, 2));
+	const points = new THREE.Points(geometry, new ShaderMaterial({
+		transparent: true, depthWrite: false, blending: AdditiveBlending,
+		uniforms: { ...uniforms, uSize: { value: size }, uBrightness: { value: brightness } },
+		vertexShader: projection + `
+			attribute vec2 aStar;
+			uniform float uSize;
+			varying vec2 vStar;
+			void main() {
+				vec3 dir = mat3(modelViewMatrix) * position;
+				gl_Position = vec4(dir.xy * skyScale(), -dir.z, -dir.z);
+				gl_PointSize = uSize * (1.45 + 1.65*aStar.x + 14.*pow(aStar.x,35.));
+				vStar = aStar;
+			}`,
+		fragmentShader: `
+			uniform float uBrightness;
+			varying vec2 vStar;
+			void main() {
+				vec2 p = 2.*gl_PointCoord - 1.;
+				float d2 = dot(p,p);
+				float big = pow(vStar.x, 25.);
+				float rays = (exp(-38.*abs(p.x)) + exp(-38.*abs(p.y))) * max(0.,1.-d2);
+				float star = exp(-d2 * (3. + 52.*big)) + big * (.13 * exp(-4.*d2) + rays * .36);
+				vec3 tint = mix(vec3(.44,.67,1.),vec3(1.,.8,.54),smoothstep(.48,1.,vStar.y));
+				gl_FragColor = vec4(tint * (1.+big*2.) * uBrightness, star * (.13 + .87*vStar.x*vStar.x));
+				#include <tonemapping_fragment>
+				#include <colorspace_fragment>
+			}`
+	}));
+	points.frustumCulled = false;
+	points.renderOrder = -9999;
+	group.add(points);
+	let disposed = false;
+	group.dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		group.removeFromParent();
+		dust?.dispose();
+		for (const mesh of [field, points]) {
+			mesh.geometry.dispose();
+			mesh.material.dispose();
+			mesh.removeFromParent();
+		}
+	};
+	return group;
 }
 
 const ParticleManager = class extends EventDispatcher {
@@ -7661,13 +8272,15 @@ const WeatherManager = class extends EventDispatcher {
 
 function createPRNG(seed) {
 	let s = seed >>> 0;
-	return function () {
+	const random = function () {
 		s |= 0;
 		s = (s + 1831565813) | 0;
 		let t = Math.imul(s ^ (s >>> 15), 1 | s);
 		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
 		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 	};
+	random.getState = () => s >>> 0;
+	return random;
 }
 
 const SIMPLEX_GRAD3 = new Float32Array([
@@ -8286,6 +8899,14 @@ const RigidBody = class {
 	}
 };
 
+// При |i| >= 2**53 выражение i++ может вернуть то же число.
+// Такие диапазоны проверяем консервативно, как и очень большие тела.
+function tfSafeCellRange(x0, x1, y0, y1, z0, z1) {
+	return Number.isSafeInteger(x0) && Number.isSafeInteger(x1) &&
+		Number.isSafeInteger(y0) && Number.isSafeInteger(y1) &&
+		Number.isSafeInteger(z0) && Number.isSafeInteger(z1);
+}
+
 const SpatialHashGrid = class {
 	constructor(cellSize = 8) {
 		this.cellSize = cellSize;
@@ -8330,7 +8951,10 @@ const SpatialHashGrid = class {
 		const z0 = Math.floor(mn.z * this.inv), z1 = Math.floor(mx.z * this.inv);
 		const span = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
 		if (span !== span) return;
-		if (!(span <= this.maxCellsPerBody)) { this._large.push(body); return; }
+		if (!(span <= this.maxCellsPerBody) || !tfSafeCellRange(x0, x1, y0, y1, z0, z1)) {
+			this._large.push(body);
+			return;
+		}
 		for (let ix = x0; ix <= x1; ix++)
 			for (let iy = y0; iy <= y1; iy++)
 				for (let iz = z0; iz <= z1; iz++) {
@@ -8356,7 +8980,7 @@ const SpatialHashGrid = class {
 		}
 		const span = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
 		if (span !== span) return out;
-		if (span > this.map.size) {
+		if (span > this.map.size || !tfSafeCellRange(x0, x1, y0, y1, z0, z1)) {
 			for (const bucket of this.map.values()) {
 				for (let i = 0; i < bucket.length; i++) {
 					const body = bucket[i];
@@ -10818,18 +11442,26 @@ uniform vec2 uTexel;
 uniform float uVignette;
 uniform float uSaturation;
 uniform vec3 uTint;
+uniform vec4 uDistortion; // центр UV, радиус и сдвиг в долях высоты кадра
 varying vec2 vTfUv;
 void main() {
-	vec3 c = texture2D( tColor, vTfUv ).rgb;
+	vec2 sampleUv = vTfUv;
+	if (uDistortion.w != 0. && uDistortion.z > 0.) {
+		vec2 diff = sampleUv - uDistortion.xy;
+		float dist = length(diff * vec2(uTexel.y / uTexel.x, 1.));
+		float ring = (dist / uDistortion.z - .8) * 7.;
+		sampleUv += diff * (uDistortion.w * exp(-ring * ring) / max(dist, .00001));
+	}
+	vec3 c = texture2D( tColor, sampleUv ).rgb;
 	if ( uSharpen > 0.0 ) {
 		vec3 n = (
-			texture2D( tColor, vTfUv + vec2( uTexel.x, 0.0 ) ).rgb +
-			texture2D( tColor, vTfUv - vec2( uTexel.x, 0.0 ) ).rgb +
-			texture2D( tColor, vTfUv + vec2( 0.0, uTexel.y ) ).rgb +
-			texture2D( tColor, vTfUv - vec2( 0.0, uTexel.y ) ).rgb ) * 0.25;
+			texture2D( tColor, sampleUv + vec2( uTexel.x, 0.0 ) ).rgb +
+			texture2D( tColor, sampleUv - vec2( uTexel.x, 0.0 ) ).rgb +
+			texture2D( tColor, sampleUv + vec2( 0.0, uTexel.y ) ).rgb +
+			texture2D( tColor, sampleUv - vec2( 0.0, uTexel.y ) ).rgb ) * 0.25;
 		c += ( c - n ) * uSharpen;
 	}
-	c += texture2D( tRays, vTfUv ).rgb * uRaysTint * uRaysStrength;
+	c += texture2D( tRays, sampleUv ).rgb * uRaysTint * uRaysStrength;
 	if ( uVignette > 0.0 ) {
 		vec2 tfVg = vTfUv - 0.5;
 		c *= 1.0 - uVignette * clamp( dot( tfVg, tfVg ) * 2.2, 0.0, 1.0 );
@@ -11206,7 +11838,8 @@ const PostPipeline = class extends THREE.EventDispatcher {
 				uTexel: { value: new THREE.Vector2() },
 				uVignette: { value: this.gradeOptions.vignette },
 				uSaturation: { value: this.gradeOptions.saturation },
-				uTint: { value: this.gradeOptions.tint.clone() }
+				uTint: { value: this.gradeOptions.tint.clone() },
+				uDistortion: { value: new Vector4(0, 0, 0, 0) }
 			},
 			vertexShader: TF_FS_VERT,
 			fragmentShader: TF_FINAL_FRAG,
@@ -11256,6 +11889,15 @@ const PostPipeline = class extends THREE.EventDispatcher {
 		if (options.width !== undefined && options.height !== undefined) {
 			this.setSize(options.width, options.height);
 		}
+	}
+
+	/** Локальное кольцевое преломление. Центр UV от левого нижнего угла,
+	 * радиус и сила в долях высоты кадра. Вызов без аргументов выключает эффект. */
+	setDistortion(x = .5, y = .5, radius = 0, strength = 0) {
+		const d = this.finalMat.uniforms.uDistortion.value;
+		if (radius > 0 && [x, y, radius, strength].every(Number.isFinite)) d.set(x, y, radius, strength);
+		else d.set(0, 0, 0, 0);
+		return this;
 	}
 
 	/** GK9: кино-цветокоррекция финального пасса: {vignette 0..1, saturation, tint}. */
@@ -11887,7 +12529,7 @@ const PostPipeline = class extends THREE.EventDispatcher {
 				this._finalBlit(this.rtPost.texture, raysOn);
 				renderer.setRenderTarget(null);
 				renderer.render(this._fsScene, this._fsCamera);
-			} else if (raysOn || this.gradeOptions.vignette !== 0 || this.gradeOptions.saturation !== 1 ||
+			} else if (raysOn || this.finalMat.uniforms.uDistortion.value.w !== 0 || this.gradeOptions.vignette !== 0 || this.gradeOptions.saturation !== 1 ||
 				!this.gradeOptions.tint.equals(_ppWhite)) {
 				// Grade требует финального прохода и без AA/god-rays.
 				// Нейтральный grade сохраняет прежний короткий маршрут в canvas.
@@ -12194,10 +12836,11 @@ const LODGroup = class extends THREE.Group {
 		const lv = this.levels[i];
 		if (this.metric === 'distance') return lv.threshold;
 		const cam = this.camera;
+		const ratio = Math.max(1e-6, lv.threshold);
+		if (cam?.isOrthographicCamera) return this.radius * cam.zoom / ratio;
 		if (cam === null || cam.isPerspectiveCamera !== true) return lv.threshold;
 		const tanHalf = Math.tan(cam.fov * 0.5 * Math.PI / 180);
-		const ratio = Math.max(1e-6, lv.threshold);
-		return this.radius / (ratio * tanHalf);
+		return this.radius * cam.zoom / (ratio * tanHalf);
 	}
 
 	update(dt = 1 / 60) {
@@ -12209,7 +12852,9 @@ const LODGroup = class extends THREE.Group {
 		cam.updateMatrixWorld();
 		_lodV1.setFromMatrixPosition(this.matrixWorld);
 		cam.getWorldPosition(_lodV2);
-		const dist = _lodV1.distanceTo(_lodV2);
+		// В ортопроекции экранный размер зависит от высоты окна, не от расстояния.
+		const dist = this.metric === 'screen' && cam.isOrthographicCamera
+			? Math.abs(cam.top - cam.bottom) * 0.5 : _lodV1.distanceTo(_lodV2);
 
 		let idx = this._current;
 		const hUp = 1 + this.hysteresis;
@@ -12420,10 +13065,15 @@ const CullBVH = class {
 			if (c.y + r > maxY) maxY = c.y + r;
 			if (c.z + r > maxZ) maxZ = c.z + r;
 		}
-		this.cx[node] = (minX + maxX) * 0.5;
-		this.cy[node] = (minY + maxY) * 0.5;
-		this.cz[node] = (minZ + maxZ) * 0.5;
-		this.cr[node] = 0.5 * Math.sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY) + (maxZ - minZ) * (maxZ - minZ));
+		const x = (minX + maxX) * 0.5, y = (minY + maxY) * 0.5, z = (minZ + maxZ) * 0.5;
+		this.cx[node] = x;
+		this.cy[node] = y;
+		this.cz[node] = z;
+		// Float32-центр узла может сдвинуться дальше радиуса маленького объекта.
+		// Покрываем и сдвиг, и округление радиуса. В листьях сферы остаются double.
+		const drift = Math.abs(x - this.cx[node]) + Math.abs(y - this.cy[node]) + Math.abs(z - this.cz[node]);
+		const radius = 0.5 * Math.sqrt((maxX - minX) ** 2 + (maxY - minY) ** 2 + (maxZ - minZ) ** 2);
+		this.cr[node] = (radius + drift) * (1 + 2 ** -23);
 		const n = to - from;
 		if (n <= 2) {
 			this.left[node] = -1; this.right[node] = -1;
@@ -21917,6 +22567,355 @@ function createEnvironmentLighting(options = {}) {
 	return system;
 }
 
+/* --- Фиксированные шаги и одновременные команды ---------------------- */
+
+function tfSimCount(value, min = 0) {
+	if (!Number.isSafeInteger(value) || value < min) throw new RangeError('Simulation: неверное число шагов');
+	return value;
+}
+
+function tfSimCopy(value) {
+	tfCheckSaveData(value);
+	return JSON.parse(JSON.stringify(value));
+}
+
+function tfSimFreeze(value) {
+	if (value && typeof value === 'object') {
+		for (const item of Object.values(value)) tfSimFreeze(item);
+		Object.freeze(value);
+	}
+	return value;
+}
+
+/**
+ * Независимая от рендера симуляция. Источник времени один — advance(dt), step(n)
+ * либо fixedUpdate(h) от Engine. Время в секундах, команды привязаны к тикам.
+ * @param {object} [options]
+ * @param {object} [options.state] Живые данные JSON, без ресурсов сцены.
+ * @param {number} [options.seed=1] Начальное состояние createPRNG.
+ * @param {number} [options.fixedTimeStep=1/60] Длительность тика.
+ * @param {number} [options.maxSubSteps=60] Бюджет advance, остаток сохраняется.
+ * @param {Function} [options.resolve] (снимок, команда, {tick,random}) → результат.
+ * @param {Function} [options.commit] (state, результаты, sim) применяет всю группу.
+ * @param {Function} [options.update] (state, h, sim) после команд на каждом тике.
+ */
+const Simulation = class extends EventDispatcher {
+	constructor({ state = {}, seed = 1, fixedTimeStep = 1 / 60, maxSubSteps = 60,
+		resolve = null, commit = null, update = null } = {}) {
+		super();
+		if (!(fixedTimeStep > 0) || !Number.isFinite(fixedTimeStep)) throw new RangeError('Simulation: неверный шаг');
+		if ((resolve !== null || commit !== null) && (typeof resolve !== 'function' || typeof commit !== 'function')) {
+			throw new TypeError('Simulation: нужны обе функции resolve и commit');
+		}
+		tfCheckSaveData(state);
+		this.state = state;
+		this.fixedTimeStep = fixedTimeStep;
+		this.maxSubSteps = tfSimCount(maxSubSteps, 1);
+		this.tick = 0;
+		this.paused = false;
+		this.timeScale = 1;
+		this.phase = 'realtime';
+		this.remaining = 0;
+		this.pending = 0;
+		this._due = 0;
+		this._active = false;
+		this._resolve = resolve;
+		this._commit = commit;
+		this._rng = createPRNG(seed);
+		this._queue = new Map();
+		this._systems = [];
+		if (update !== null) this.addSystem(update);
+	}
+
+	/** Время завершённых шагов в секундах. */
+	get time() { return this.tick * this.fixedTimeStep; }
+	/** Остаток времени advance в секундах, включая долг при перегрузке. */
+	get backlog() { return this._due * this.fixedTimeStep; }
+	/** Доля для визуальной интерполяции, не выше 1 даже при накопленном долге. */
+	get alpha() { return Math.min(this._due, 1); }
+	/** Следующее число в [0,1). Состояние входит в snapshot. */
+	random() { return this._rng(); }
+
+	/** Добавить обработчик (state, elapsedSeconds, sim) на тики tick % every === offset. */
+	addSystem(fn, { every = 1, offset = 0 } = {}) {
+		if (typeof fn !== 'function' || tfSimCount(offset) >= tfSimCount(every, 1)) {
+			throw new TypeError('Simulation: неверная система или смещение');
+		}
+		if (!this._systems.some(s => s.fn === fn)) this._systems = [...this._systems, { fn, every, offset }];
+		return this;
+	}
+
+	/** Удаление действует со следующего тика. */
+	removeSystem(fn) {
+		this._systems = this._systems.filter(s => s.fn !== fn);
+		return this;
+	}
+
+	_guard() {
+		if (this._active) throw new Error('Simulation: операция внутри шага');
+	}
+
+	_phase(phase, remaining = 0) {
+		const previous = this.phase;
+		this.phase = phase;
+		this.remaining = remaining;
+		if (phase === 'planning') this._due = 0;
+		if (phase !== previous) this.dispatchEvent({ type: 'phasechange', previous, phase });
+		return this;
+	}
+
+	/** Остановить время и собирать команды. Неисполненная очередь сохраняется. */
+	plan() { this._guard(); return this._phase('planning'); }
+	/** Выполнить ровно ticks шагов при дальнейшей подаче времени, затем перейти к планированию. */
+	execute(ticks = 1) { this._guard(); return this._phase('executing', tfSimCount(ticks, 1)); }
+	/** Возобновить непрерывное исполнение. */
+	realtime() { this._guard(); return this._phase('realtime'); }
+	/** Остановить автоматические шаги без изменения фазы. */
+	pause() { this.paused = true; return this; }
+	/** Возобновить автоматические шаги. */
+	resume() { this.paused = false; return this; }
+
+	/** Скопировать команду в очередь на следующий тик плюс delayTicks. Для одного тика порядок FIFO. */
+	enqueue(command, delayTicks = 0) {
+		if (!this._resolve) throw new Error('Simulation: не заданы resolve/commit');
+		const at = tfSimCount(this.tick + 1 + tfSimCount(delayTicks));
+		const copy = tfSimFreeze(tfSimCopy(command));
+		if (!this._queue.has(at)) this._queue.set(at, []);
+		this._queue.get(at).push(copy);
+		this.pending++;
+		return this;
+	}
+
+	/** Снять все будущие команды. */
+	clear() {
+		this._queue.clear();
+		this.pending = 0;
+		return this;
+	}
+
+	_step() {
+		const tick = tfSimCount(this.tick + 1);
+		const commands = this._queue.get(tick);
+		const systems = this._systems;
+		if (commands) {
+			// Общий снимок делаем только на тиках с командами.
+			const before = tfSimFreeze(tfSimCopy(this.state));
+			const rng = createPRNG(this._rng.getState());
+			const context = Object.freeze({ tick, random: rng });
+			const resolve = this._resolve;
+			const results = commands.map(command => resolve(before, command, context));
+			this._rng = rng;
+			this._queue.delete(tick);
+			this.pending -= commands.length;
+			this.tick = tick;
+			this._commit(this.state, results, this);
+		} else this.tick = tick;
+		for (const { fn, every, offset } of systems) {
+			if (tick % every === offset) fn(this.state, Math.min(tick, every) * this.fixedTimeStep, this);
+		}
+		if (this.phase === 'executing' && --this.remaining === 0) this._phase('planning');
+		this.dispatchEvent({ type: 'tick', tick });
+	}
+
+	_run(count, automatic) {
+		this._guard();
+		this._active = true;
+		let done = 0;
+		try {
+			while (done < count && this.phase !== 'planning' && !(automatic && this.paused)) {
+				this._step();
+				done++;
+			}
+			return done;
+		} finally {
+			this._active = false;
+		}
+	}
+
+	/** Явные шаги даже на паузе, до начала планирования. Возвращает число выполненных шагов. */
+	step(count = 1) { return this._run(tfSimCount(count), false); }
+
+	/** Продвинуть собственные часы на dt секунд. При долге advance(0) продолжает расчёт. */
+	advance(dt) {
+		this._guard();
+		if (this.phase === 'planning' || this.paused || this.timeScale === 0) return 0;
+		const due = this._due + dt * this.timeScale / this.fixedTimeStep;
+		if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(this.timeScale) || this.timeScale < 0 ||
+			!Number.isFinite(due) || due > Number.MAX_SAFE_INTEGER) throw new RangeError('Simulation: неверное время');
+		// В дробных тиках длинный долг погашается вычитанием целых чисел.
+		this._due = due;
+		const before = this.tick;
+		try {
+			return this._run(Math.min(Math.floor(due + 1e-12), this.maxSubSteps), true);
+		} finally {
+			// Если resolve отклонит позднюю команду, уже завершённые шаги не повторятся.
+			this._due = Math.max(0, this._due - (this.tick - before));
+		}
+	}
+
+	/** Адаптер Engine.addSystem. Engine управляет входной дельтой и своим ограничением перегрузки. */
+	fixedUpdate(h) { return this.advance(h); }
+
+	/** Независимый JSON-снимок между шагами. Функции и подписки остаются у приложения. */
+	snapshot() {
+		this._guard();
+		return tfSimCopy({
+			version: 1, tick: this.tick, fixedTimeStep: this.fixedTimeStep, due: this._due,
+			phase: this.phase, remaining: this.remaining, paused: this.paused, timeScale: this.timeScale,
+			randomState: this._rng.getState(), state: this.state, queue: [...this._queue]
+		});
+	}
+
+	/** Проверить формат и восстановить снимок без замены кода систем. */
+	restore(data) {
+		this._guard();
+		const saved = tfSimCopy(data);
+		if (saved?.version !== 1 || saved.fixedTimeStep !== this.fixedTimeStep || !('state' in saved) ||
+			!['realtime', 'planning', 'executing'].includes(saved.phase) ||
+			(saved.phase === 'executing') !== (saved.remaining > 0) ||
+			typeof saved.paused !== 'boolean' || !(typeof saved.timeScale === 'number' && saved.timeScale >= 0) ||
+			!(typeof saved.due === 'number' && saved.due >= 0 && saved.due <= Number.MAX_SAFE_INTEGER) ||
+			!Array.isArray(saved.queue) || (saved.queue.length && !this._resolve) ||
+			saved.randomState !== (saved.randomState >>> 0)) throw new Error('Simulation: неверный снимок');
+		tfSimCount(saved.tick);
+		tfSimCount(saved.remaining);
+		const queue = new Map();
+		let pending = 0;
+		for (const entry of saved.queue) {
+			if (!Array.isArray(entry) || entry.length !== 2 || tfSimCount(entry[0]) <= saved.tick ||
+				queue.has(entry[0]) || !Array.isArray(entry[1]) || !entry[1].length) {
+				throw new Error('Simulation: неверная очередь');
+			}
+			queue.set(entry[0], entry[1].map(tfSimFreeze));
+			pending += entry[1].length;
+		}
+		this._queue = queue;
+		this.pending = pending;
+		this._due = saved.due;
+		this._rng = createPRNG(saved.randomState);
+		this.state = saved.state;
+		this.tick = saved.tick;
+		this.paused = saved.paused;
+		this.timeScale = saved.timeScale;
+		this.phase = saved.phase;
+		this.remaining = saved.remaining;
+		return this;
+	}
+
+	/** Снять обработчики и освободить ссылки. Предварительно снять систему с Engine. */
+	dispose() {
+		this._guard();
+		this.clear();
+		this._systems = [];
+		this._listeners = {};
+		this._resolve = this._commit = this.state = null;
+		this.paused = true;
+	}
+};
+
+/**
+ * Независимый расчёт до абсолютного тика. В полёте одно сообщение, при
+ * перегрузке запоминается только последняя цель. Ответы не изменяют Simulation.
+ * @param {object} options
+ * @param {URL|string} options.url URL модульного Worker. Запрос {tick, init?}, ответ {tick, value, ms}.
+ * @param {*} [options.init] Параметры первого запроса (structured clone).
+ * @param {Function} options.fallback Синхронная фабрика init → (tick → value), умеющая догнать с нуля.
+ * @param {number} [options.timeoutMs=10000] Тайм-аут одного запроса до перехода на основной поток.
+ */
+const SimulationWorker = class {
+	constructor({ url, init = null, fallback, timeoutMs = 10000 }) {
+		if (typeof fallback !== 'function' || !(timeoutMs > 0) || !Number.isFinite(timeoutMs)) {
+			throw new TypeError('SimulationWorker: нужны fallback и положительный timeoutMs');
+		}
+		this.stats = { status: 'worker', tick: 0, pending: 0, value: null, ms: 0, error: null };
+		this._target = this._sent = 0;
+		this._init = structuredClone(init);
+		this._fallback = fallback;
+		this._timeoutMs = timeoutMs;
+		this._worker = null;
+		this._timer = null;
+		try {
+			const worker = new Worker(url, { type: 'module' });
+			this._worker = worker;
+			worker.onmessage = event => {
+				const result = event.data;
+				if (result?.tick !== this._sent || !Number.isFinite(result.ms) || result.ms < 0) {
+					this._fail('Неверный ответ Worker');
+					return;
+				}
+				clearTimeout(this._timer);
+				this.stats.ms = result.ms;
+				this.stats.tick = result.tick;
+				this.stats.value = result.value;
+				this._pump();
+			};
+			worker.onerror = event => {
+				event.preventDefault();
+				this._fail(event.message || 'Ошибка Worker');
+			};
+			worker.onmessageerror = () => this._fail('Ошибка чтения Worker');
+		} catch (error) {
+			this._fail(error.message);
+		}
+	}
+
+	_stop() {
+		clearTimeout(this._timer);
+		if (this._worker) {
+			this._worker.onmessage = this._worker.onerror = this._worker.onmessageerror = null;
+			this._worker.terminate();
+			this._worker = null;
+		}
+	}
+
+	_fail(message) {
+		this._stop();
+		this.stats.status = 'fallback';
+		this.stats.error = message;
+		this._run = this._fallback(this._init);
+		this._pump();
+	}
+
+	_pump() {
+		const stats = this.stats;
+		stats.pending = this._target - stats.tick;
+		if (!stats.pending) return;
+		if (this._worker === null) {
+			const start = _tfNow();
+			stats.value = this._run(this._target);
+			stats.ms = _tfNow() - start;
+			stats.tick = this._target;
+			stats.pending = 0;
+		} else if (this._sent === stats.tick) {
+			this._sent = this._target;
+			this._timer = setTimeout(() => this._fail('Тайм-аут Worker'), this._timeoutMs);
+			try {
+				const message = { tick: this._target };
+				if (stats.tick === 0) message.init = this._init;
+				this._worker.postMessage(message);
+			} catch (error) {
+				this._fail(error.message);
+			}
+		}
+	}
+
+	/** Запросить целевой тик без блокировки Worker. Цель не может убывать. */
+	advanceTo(tick) {
+		if (this.stats.status === 'disposed') throw new Error('SimulationWorker: завершён');
+		this._target = tfSimCount(tick, this._target);
+		this._pump();
+		return this;
+	}
+
+	/** Прекратить вычисления, снять таймер и освободить ссылки. */
+	dispose() {
+		this._stop();
+		this._init = this._run = this._fallback = this.stats.value = null;
+		this.stats.status = 'disposed';
+		this.stats.pending = 0;
+	}
+};
+
 /* --- Gameplay Kit: версионированные сохранения ----------------------- */
 
 function tfSaveName(value, field) {
@@ -22037,8 +23036,433 @@ const SaveStore = class {
 	}
 };
 
+/**
+ * Перенос начала локальных координат по сетке без изменения данных симуляции.
+ * @param {object} [options]
+ * @param {number} [options.cellSize=1024] Максимальное смещение фокуса вдоль оси.
+ */
+const FloatingOrigin = class {
+	constructor({ cellSize = 1024 } = {}) {
+		if (!Number.isFinite(cellSize) || cellSize <= 0) throw new RangeError('FloatingOrigin: cellSize');
+		this.cellSize = cellSize;
+		this.offset = new Vector3();
+		this.delta = new Vector3();
+	}
+
+	/** Фокус в глобальных единицах. При смене начала возвращает true и записывает сдвиг в delta. */
+	update(point) {
+		const s = this.cellSize;
+		this.delta.subVectors(point, this.offset);
+		if (Math.max(Math.abs(this.delta.x), Math.abs(this.delta.y), Math.abs(this.delta.z)) < s) {
+			this.delta.setScalar(0);
+			return false;
+		}
+		this.delta.set(Math.round(point.x / s) * s, Math.round(point.y / s) * s, Math.round(point.z / s) * s);
+		this.delta.sub(this.offset);
+		this.offset.add(this.delta);
+		return true;
+	}
+
+	/** Глобальная точка → локальная позиция для отрисовки. */
+	toLocal(point, out = new Vector3()) { return out.subVectors(point, this.offset); }
+
+	/** Локальная позиция → глобальная точка симуляции. */
+	toWorld(point, out = new Vector3()) { return out.addVectors(point, this.offset); }
+};
+
+/**
+ * Плавная камера над XZ. Координаты указателя и HUD даны в CSS-пикселях от угла области вывода.
+ * @param {object} [options]
+ * @param {THREE.PerspectiveCamera|THREE.OrthographicCamera} [options.camera] Камера под управлением контроллера.
+ * @param {THREE.Vector3} [options.target] Начальный центр.
+ * @param {number} [options.elevation] Угол над плоскостью, в радианах.
+ * @param {number} [options.azimuth] Азимут, в радианах от +Z к +X.
+ * @param {number} [options.fov] Вертикальный угол в градусах, общий масштаб обеих проекций.
+ * @param {number} [options.damping=8] Скорость сглаживания, 1/с. 0 отключает сглаживание.
+ */
+const PlanarCamera = class {
+	constructor({ camera = null, target = new Vector3(), distance = 100, minDistance = 2, maxDistance = 5000,
+		elevation = Math.PI / 3, azimuth = 0, damping = 8, width = 1, height = 1,
+		fov = camera?.isPerspectiveCamera ? camera.getEffectiveFOV() : 45 } = {}) {
+		if (!(minDistance > 0 && maxDistance >= minDistance && fov > 0 && fov < 180 && damping >= 0) ||
+			![distance, minDistance, maxDistance, elevation, azimuth, damping].every(Number.isFinite)) {
+			throw new RangeError('PlanarCamera: неверные параметры камеры');
+		}
+		this.elevation = elevation;
+		this.azimuth = azimuth;
+		this.damping = damping;
+		this.fov = fov;
+		this.minDistance = minDistance;
+		this.maxDistance = maxDistance;
+		this.goal = target.clone();
+		this.target = target.clone();
+		this.distance = this.goalDistance = THREE.MathUtils.clamp(distance, minDistance, maxDistance);
+		this._follow = null;
+		this._raycaster = new THREE.Raycaster();
+		this._ndc = new Vector2();
+		this._plane = new THREE.Plane(new Vector3(0, 1, 0), 0);
+		this.width = width;
+		this.height = height;
+		this.setCamera(camera ?? new PerspectiveCamera(fov, 1, 0.1, 2 * maxDistance));
+	}
+
+	/** Переключить проекцию, сохранив экранный масштаб в центре. */
+	setCamera(camera) {
+		if (!(camera?.isPerspectiveCamera || camera?.isOrthographicCamera)) throw new TypeError('PlanarCamera: camera');
+		this.camera = camera;
+		camera.zoom = 1;
+		return this.resize(this.width, this.height);
+	}
+
+	/** Установить размеры области вывода в CSS-пикселях. */
+	resize(width, height) {
+		if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) {
+			throw new RangeError('PlanarCamera: width/height');
+		}
+		this.width = width;
+		this.height = height;
+		return this._apply();
+	}
+
+	/** Перейти к новой цели и отключить слежение. immediate меняет позу сразу. */
+	moveTo(point, distance = this.goalDistance, immediate = false) {
+		if (!Number.isFinite(distance)) throw new RangeError('PlanarCamera: distance');
+		this._follow = null;
+		this.goal.copy(point);
+		this.goalDistance = THREE.MathUtils.clamp(distance, this.minDistance, this.maxDistance);
+		if (immediate) {
+			this.distance = this.goalDistance;
+			this.target.copy(this.goal);
+			this._apply();
+		}
+		return this;
+	}
+
+	/** Сдвинуть цель в единицах мира. */
+	pan(dx, dz) {
+		this._follow = null;
+		this.goal.x += dx;
+		this.goal.z += dz;
+		return this;
+	}
+
+	/** Множитель целевой дистанции. Значение меньше 1 приближает. */
+	zoomBy(factor) {
+		if (!(Number.isFinite(factor) && factor > 0)) throw new RangeError('PlanarCamera: factor');
+		this.goalDistance = THREE.MathUtils.clamp(this.goalDistance * factor, this.minDistance, this.maxDistance);
+		return this;
+	}
+
+	/** Следить за Object3D или Vector3 по ссылке. null завершает слежение. */
+	follow(subject) {
+		this._follow = subject;
+		return this;
+	}
+
+	/** Продвинуть движение камеры на dt секунд. Можно подключить как систему Engine. */
+	update(dt) {
+		if (this._follow?.isObject3D) this._follow.getWorldPosition(this.goal);
+		else if (this._follow) this.goal.copy(this._follow);
+		const t = this.damping === 0 ? 1 : -Math.expm1(-this.damping * Math.max(0, dt));
+		this.target.lerp(this.goal, t);
+		if (this.target.distanceToSquared(this.goal) < 1e-18) this.target.copy(this.goal);
+		// В логарифмическом масштабе одинаково плавны переходы между разными порядками дистанций.
+		this.distance *= Math.pow(this.goalDistance / this.distance, t);
+		if (Math.abs(this.goalDistance - this.distance) < 1e-10 * this.distance) this.distance = this.goalDistance;
+		return this._apply();
+	}
+
+	_apply() {
+		const c = this.camera;
+		const sin = Math.sin(this.azimuth), cos = Math.cos(this.azimuth);
+		const rise = Math.sin(this.elevation), run = Math.cos(this.elevation);
+		c.position.set(run * sin, rise, run * cos).multiplyScalar(this.distance).add(this.target);
+		if (c.parent) c.parent.worldToLocal(c.position);
+		c.up.set(-rise * sin, run, -rise * cos);
+		c.lookAt(this.target);
+		const aspect = this.width / this.height;
+		if (c.isPerspectiveCamera) {
+			c.aspect = aspect;
+			c.fov = this.fov;
+		} else {
+			c.top = this.distance * Math.tan(this.fov * Math.PI / 360);
+			c.bottom = -c.top;
+			c.right = c.top * aspect;
+			c.left = -c.right;
+		}
+		c.updateProjectionMatrix();
+		c.updateMatrixWorld();
+		return this;
+	}
+
+	/** Проекция Vector3 в HUD. x,y в CSS-пикселях, z в NDC (для WebGL от -1 до +1). */
+	project(point, out = new Vector3()) {
+		out.copy(point).project(this.camera);
+		out.x = (out.x + 1) * this.width * 0.5;
+		out.y = (1 - out.y) * this.height * 0.5;
+		return out;
+	}
+
+	_pointer(x, y) {
+		this._ndc.set(x * 2 / this.width - 1, 1 - y * 2 / this.height);
+		this._raycaster.setFromCamera(this._ndc, this.camera);
+		return this._raycaster;
+	}
+
+	/** Точка пересечения луча с горизонтальной плоскостью или null. */
+	unproject(x, y, planeY = 0, out = new Vector3()) {
+		this._plane.constant = -planeY;
+		return this._pointer(x, y).ray.intersectPlane(this._plane, out);
+	}
+
+	/** Ближайшее видимое пересечение THREE.Raycaster с массивом объектов и их потомками или null. */
+	pick(x, y, objects) {
+		if (x < 0 || y < 0 || x > this.width || y > this.height) return null;
+		const raycaster = this._pointer(x, y);
+		raycaster.layers.mask = this.camera.layers.mask;
+		for (const object of objects) object.updateWorldMatrix(true, true);
+		for (const hit of raycaster.intersectObjects(objects)) {
+			let ancestor = hit.object;
+			while (ancestor?.visible) ancestor = ancestor.parent;
+			if (ancestor || hit.object.material?.visible === false) continue;
+			const z = hit.point.clone().project(this.camera).z;
+			const min = this.camera.coordinateSystem === WebGPUCoordinateSystem || this.camera.reversedDepth ? 0 : -1;
+			if (z >= min && z <= 1) return hit;
+		}
+		return null;
+	}
+};
+
+/**
+ * Бюджет загрузки и выгрузки квадратных областей XZ. Координаты глобальные.
+ * load(x,z) синхронно создаёт ресурс, unload(data,x,z) освобождает его.
+ * При смене цели очередь пересчитывается, устаревшие области уходят первыми.
+ */
+const RegionStreamer = class {
+	constructor({ size = 512, radius = 1, budget = 2, load, unload } = {}) {
+		if (!Number.isFinite(size) || size <= 0 || !Number.isSafeInteger(radius) || radius < 0 ||
+			!Number.isSafeInteger(budget) || budget <= 0 || typeof load !== 'function' || typeof unload !== 'function') {
+			throw new TypeError('RegionStreamer: неверные параметры');
+		}
+		this.size = size;
+		this.radius = radius;
+		this.budget = budget;
+		this._load = load;
+		this._unload = unload;
+		this._active = new Map();
+		this._queue = [];
+		this._disposed = false;
+	}
+
+	get count() { return this._active.size; }
+	get pending() { return this._queue.length; }
+
+	/** Один вызов выполняет до budget операций. Возвращает число оставшихся. */
+	update(point) {
+		if (this._disposed) return 0;
+		const x = Math.floor(point.x / this.size), z = Math.floor(point.z / this.size), r = this.radius;
+		if (this._x !== x || this._z !== z || this._radius !== r) {
+			if (![x - r, x + r, z - r, z + r].every(Number.isSafeInteger)) throw new RangeError('RegionStreamer: координаты');
+			this._x = x; this._z = z; this._radius = r;
+			const queue = this._queue;
+			queue.length = 0;
+			for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
+				const key = (x + i) + ',' + (z + j);
+				if (!this._active.has(key)) queue.push({ key, x: x + i, z: z + j, distance: i*i + j*j });
+			}
+			queue.sort((a, b) => b.distance - a.distance);
+			for (const entry of this._active.values()) {
+				if (Math.abs(entry.x - x) > r || Math.abs(entry.z - z) > r) queue.push(entry);
+			}
+		}
+		for (let i = 0; i < this.budget && this.pending; i++) {
+			const entry = this._queue[this.pending - 1];
+			if (this._active.has(entry.key)) {
+				this._unload(entry.data, entry.x, entry.z);
+				this._active.delete(entry.key);
+			} else {
+				entry.data = this._load(entry.x, entry.z);
+				this._active.set(entry.key, entry);
+			}
+			this._queue.pop();
+		}
+		return this.pending;
+	}
+
+	dispose() {
+		this._disposed = true;
+		this._queue.length = 0;
+		for (const entry of this._active.values()) {
+			this._unload(entry.data, entry.x, entry.z);
+			this._active.delete(entry.key);
+		}
+	}
+};
+
+/**
+ * Устойчивые ссылки на объекты над страницами InstancedBatcher. levels заданы
+ * от ближнего к дальнему, minPixels — порог диаметра, последний уровень запасной.
+ * Матрицы в координатах parent. Геометрии и материалы принадлежат вызывающему.
+ */
+const InstancedLOD = class {
+	constructor({ parent = null, levels, pageSize = 2048, useColor = false, culling = true, lod = true } = {}) {
+		if (!levels?.length || !Number.isSafeInteger(pageSize) || pageSize <= 0) throw new RangeError('InstancedLOD: levels/pageSize');
+		this.culling = culling;
+		this.lod = lod;
+		this.parent = parent;
+		this.boundingSphere = new Sphere();
+		this._objects = new Set();
+		this._clip = new Matrix4();
+		this._view = new Matrix4();
+		this._projection = new Matrix4();
+		this._parentWorld = new Matrix4();
+		this._dirty = true;
+		this._frustum = new Frustum();
+		this._sphere = new Sphere();
+		this._matrix = new Matrix4();
+		this._offset = new Vector3();
+		this._zero = new Vector3();
+		this.visibleCount = 0;
+		let previous = Infinity;
+		this.levels = levels.map(({ geometry, material, minPixels = 0 }) => {
+			if (!Number.isFinite(minPixels) || minPixels < 0 || minPixels > previous) throw new RangeError('InstancedLOD: minPixels');
+			previous = minPixels;
+			const batch = new InstancedBatcher({ parent, geometry, material, pageSize, useColor, bounds: 'none' });
+			this.boundingSphere.union(geometry.boundingSphere);
+			return { batch, minPixels };
+		});
+	}
+
+	get count() { return this._objects.size; }
+
+	add(matrix, color = null) {
+		const handle = { matrix: matrix.clone(), color: new Color(color ?? 0xffffff), slot: null, dirty: true };
+		this._objects.add(handle);
+		this._dirty = true;
+		return handle;
+	}
+
+	setMatrix(handle, matrix) {
+		if (this._objects.has(handle) && !handle.matrix.equals(matrix)) {
+			this._dirty = true;
+			handle.matrix.copy(matrix);
+			handle.dirty = true;
+		}
+		return this;
+	}
+
+	setColor(handle, color) {
+		if (this._objects.has(handle)) {
+			this._dirty = true;
+			handle.color.set(color);
+			if (handle.slot) handle.slot.pool.setColor(handle.slot, handle.color);
+		}
+		return this;
+	}
+
+	_release(handle) {
+		if (handle.slot) {
+			handle.slot.pool.remove(handle.slot);
+			handle.slot = null;
+			this.visibleCount--;
+		}
+	}
+
+	remove(handle) {
+		if (this._objects.delete(handle)) {
+			this._release(handle);
+			this._dirty = true;
+		}
+	}
+
+	/** Восстановить ссылку по пересечению THREE.Raycaster текущего кадра. */
+	getHandle(hit) {
+		for (const { batch } of this.levels) {
+			for (const page of batch.pages) {
+				if (page.mesh === hit?.object) return page.handles[hit.instanceId]?.owner ?? null;
+			}
+		}
+		return null;
+	}
+
+	/** Обновить видимость и передать изменения на GPU. offset вычитается до округления в Float32. */
+	update(camera, viewportHeight, offset = this._zero) {
+		if (!(viewportHeight > 0) || !Number.isFinite(viewportHeight)) throw new RangeError('InstancedLOD: viewportHeight');
+		camera.updateWorldMatrix(true, false);
+		this.parent?.updateWorldMatrix(true, false);
+		// При неподвижной камере статические группы не должны заново обходить все экземпляры.
+		if (!this._dirty && this._height === viewportHeight && this._lod === this.lod && this._culling === this.culling &&
+			this._offset.equals(offset) && this._view.equals(camera.matrixWorldInverse) &&
+			this._projection.equals(camera.projectionMatrix) && this._coordinate === camera.coordinateSystem &&
+			this._reversed === camera.reversedDepth && (!this.parent || this._parentWorld.equals(this.parent.matrixWorld))) {
+			return this.visibleCount;
+		}
+		this._view.copy(camera.matrixWorldInverse);
+		this._projection.copy(camera.projectionMatrix);
+		this._height = viewportHeight;
+		this._lod = this.lod;
+		this._culling = this.culling;
+		this._coordinate = camera.coordinateSystem;
+		this._reversed = camera.reversedDepth;
+		if (this.parent) this._parentWorld.copy(this.parent.matrixWorld);
+		this._clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+		this._frustum.setFromProjectionMatrix(this._clip, camera.coordinateSystem, camera.reversedDepth);
+		const changed = !this._offset.equals(offset);
+		this._offset.copy(offset);
+		const view = camera.matrixWorldInverse.elements;
+		const scale = Math.abs(camera.projectionMatrix.elements[5]) * viewportHeight;
+		for (const handle of this._objects) {
+			const matrix = this._matrix.copy(handle.matrix);
+			matrix.elements[12] -= offset.x;
+			matrix.elements[13] -= offset.y;
+			matrix.elements[14] -= offset.z;
+			const sphere = this._sphere.copy(this.boundingSphere).applyMatrix4(matrix);
+			if (this.parent) sphere.applyMatrix4(this.parent.matrixWorld);
+			if (this.culling && !this._frustum.intersectsSphere(sphere)) {
+				this._release(handle);
+				continue;
+			}
+			let index = 0;
+			if (this.lod && this.levels.length > 1) {
+				const p = sphere.center;
+				const depth = camera.isOrthographicCamera ? 1 :
+					Math.max(camera.near, -(view[2]*p.x + view[6]*p.y + view[10]*p.z + view[14]));
+				const pixels = sphere.radius * scale / depth;
+				while (index + 1 < this.levels.length && pixels < this.levels[index].minPixels) index++;
+			}
+			const batch = this.levels[index].batch;
+			if (handle.slot?.pool !== batch) {
+				this._release(handle);
+				handle.slot = batch.add(matrix, handle.color);
+				handle.slot.owner = handle;
+				this.visibleCount++;
+			} else if (handle.dirty || changed) batch.setMatrix(handle.slot, matrix);
+			handle.dirty = false;
+		}
+		for (const { batch } of this.levels) {
+			for (const page of batch.pages) {
+				page.mesh.visible = page.used > 0;
+				// Raycaster вычислит границу страницы только при выборе мышью.
+				if (page.dirtyMax >= page.dirtyMin) page.mesh.boundingSphere = null;
+			}
+			batch.flush();
+		}
+		this._dirty = false;
+		return this.visibleCount;
+	}
+
+	dispose() {
+		for (const handle of this._objects) handle.slot = null;
+		this._objects.clear();
+		this.visibleCount = 0;
+		for (const { batch } of this.levels) batch.dispose();
+	}
+};
+
 export {
+	FrameProfiler, RegionStreamer, InstancedLOD,
 	Engine, InstancedBatcher, CullGroup,
+	FloatingOrigin, PlanarCamera,
 	SunLight, SunLightShadow, PointLight, SunCycle,
 	SUN_CASCADE_COUNT, SUN_CASCADE_FADE,
 	getSunCascadeCount, setSunCascadeCount,
@@ -22057,6 +23481,7 @@ export {
 	EMISSIVE_TEXTURE_KINDS,
 	FogManager, installFogPatch, TF_FOG_GLSL, FOG_PRESETS, FOG_PRESET_ORDER,
 	ParticleManager, ParticleField, ParticleSystem, WeatherManager,
+	EffectBatch, createAtmosphereMaterial, createStarfield,
 	createParticleAtlas, createParticleMaterial, TFInstancedBufferGeometry,
 	TF_TILE_PAD, TF_TILE_SCALE, TF_TILE_PAD_UV,
 	TF_PARTICLES_GLSL_COMMON_VERT, TF_PARTICLES_SPRITE_VERT, TF_PARTICLES_STREAK_VERT,
@@ -22069,7 +23494,7 @@ export {
 	createPRNG, SimplexNoise, fbm, SIMPLEX_GRAD3, SIMPLEX_F2, SIMPLEX_G2,
 	Terrain, TerrainHeightfield, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_ROCK, TERRAIN_GRASS_A, TERRAIN_GRASS_B,
 	RigidBody, SpatialHashGrid, PhysicsWorld,
-	InputManager, AudioManager, AudioBus, SaveStore,
+	InputManager, AudioManager, AudioBus, SaveStore, Simulation, SimulationWorker,
 	TF_FS_VERT, TF_AO_FRAG, TF_AO_BLUR_FRAG, TF_COMPOSITE_FRAG, TF_DEBUG_FRAG,
 	TF_FXAA_FRAG, TF_NORMAL_VERT, TF_NORMAL_FRAG, PostPipeline,
 	TF_VELOCITY_VERT, TF_VELOCITY_FRAG, TF_TAA_RESOLVE_FRAG, TF_TAA_BLIT_FRAG,

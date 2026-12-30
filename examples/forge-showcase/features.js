@@ -50,6 +50,31 @@ export const features = [
 		inputs: 'createModel(recipe); type/geometry или parts/materials, position:[x,y,z], rotation:[rx,ry,rz] в радианах, scale:number|[x,y,z]. Сначала validateModelRecipe(recipe).',
 		result: 'createModel → THREE.Group с dispose(); getModelPreset(name) → независимая копия рецепта. scatterProps → {group,...}; геометрии → BufferGeometry.',
 		lifecycle: 'scene.add(model); вращаемые детали доступны по getObjectByName. model.dispose() освобождает своё; внешние материалы остаются у владельца. FloatingProps нужно обновлять/отцеплять.' },
+	{ id: 'scale', title: 'Большие миры и отбор экземпляров', demo: 'examples/space-benchmark.html', source: 'examples/space-benchmark/fleet.js',
+		purpose: 'Переводит глобальные координаты в локальные, дозирует смену областей и выбирает LOD каждого экземпляра.',
+		inputs: 'InstancedLOD({parent,levels:[{geometry,material,minPixels},…]}). Передайте матрицы add и setMatrix. Для смены областей нужны синхронные load и unload.',
+		result: 'update(camera,height,offset) возвращает число отобранных экземпляров. getHandle связывает пересечение с объектом.',
+		lifecycle: 'Сначала обновите камеру. Передавайте offset до округления координат. После dispose освободите внешние геометрии и материалы.' },
+	{ id: 'planar', title: 'Камера 2.5D и профилирование', demo: 'examples/space-benchmark.html', source: 'examples/space-benchmark/main.js',
+		purpose: 'Перемещает камеру над XZ и собирает скользящий профиль кадров.',
+		inputs: 'PlanarCamera({camera,width,height,distance}). Размеры в CSS-пикселях. FrameProfiler({renderer,capacity}) собирает миллисекунды.',
+		result: 'project и unproject связывают координаты сцены и указателя. snapshot возвращает среднее, p50, p95, p99 и максимум каждой серии.',
+		lifecycle: 'Обновляйте камеру до выбора LOD. beginGPU/endGPU окружают отрисовку, dispose удаляет запросы.' },
+	{ id: 'sim', title: 'Независимые часы и команды', demo: 'examples/space-benchmark.html', source: 'examples/space-benchmark/battle.js',
+		purpose: 'Исполняет команды одного тика на общем снимке, поддерживает фазы и очередь.',
+		inputs: 'Simulation({state,seed,resolve,commit,update}). Состояние и команды должны переноситься в JSON.',
+		result: 'step и advance возвращают число шагов. snapshot сохраняет данные, часы, очередь и генератор случайных чисел.',
+		lifecycle: 'Один источник времени. Код обработчиков восстанавливает приложение. dispose снимает подписки.' },
+	{ id: 'background', title: 'Фоновые расчёты', demo: 'examples/space-benchmark.html', source: 'examples/space-benchmark/background.js',
+		purpose: 'Объединяет запросы к модульному Worker и при ошибке переключает расчёт на основной поток.',
+		inputs: 'SimulationWorker({url,init,fallback}). Обе реализации принимают возрастающий абсолютный номер тика.',
+		result: 'stats содержит статус, отставание, значение и время последнего расчёта.',
+		lifecycle: 'advanceTo(tick) обновляет цель. После перемотки пересоздайте Worker. dispose завершает поток.' },
+	{ id: 'effects', title: 'Составные эффекты и окружение', demo: 'examples/space-benchmark.html', source: 'examples/space-benchmark/environment.js',
+		purpose: 'Строит фон без горизонта, атмосферную оболочку и ограниченные по количеству эффекты.',
+		inputs: 'createStarfield({count,seed}), createAtmosphereMaterial({color,lightDirection}), EffectBatch({parent,capacity}).',
+		result: 'Группа, материал и пакет эффектов. Методы пакета копируют координаты, возвращают сам пакет и допускают цепочки.',
+		lifecycle: 'Вызовите update(dt) после эмиссии и перед рендером. У каждого результата свой dispose.' },
 	{ id: 'saves', title: 'Сохранения', demo: 'examples/last-signal.html', source: 'examples/last-signal/saves.js',
 		purpose: 'Сохраняет прогресс игры в слотах браузера и проверяет переносимые файлы JSON.',
 		inputs: 'new SaveStore({game, version, validate}). Задайте постоянное имя игры, версию данных и функцию проверки.',
@@ -65,6 +90,11 @@ export const features = [
 /** Группы экспортов; вспомогательные GLSL/константы относятся к использующей их системе. */
 export function featureFor(name) {
 	if (/^(Engine)$/.test(name)) return 'engine';
+	if (/^(InstancedLOD|RegionStreamer|FloatingOrigin)$/.test(name)) return 'scale';
+	if (/^(PlanarCamera|FrameProfiler)$/.test(name)) return 'planar';
+	if (name === 'Simulation') return 'sim';
+	if (name === 'SimulationWorker') return 'background';
+	if (/^(createStarfield|EffectBatch|createAtmosphereMaterial)$/.test(name)) return 'effects';
 	if (name === 'SaveStore') return 'saves';
 	if (/^(InstancedBatcher|CullGroup|StaticBatcher|LODGroup|CullBVH|SceneCuller|OcclusionCuller|MeshBVH|raycastMesh|computeWorldSphere|installDither|TF_DITHER)/.test(name)) return 'core';
 	if (/^(FirstPersonController|ViewModel|Hud|InputManager|AudioManager|AudioBus|InteractionSystem|TriggerVolume|Inventory|ObjectiveManager|ObjectPool|TweenManager|TF_EASING|CameraShake|WaypointPath|NpcController)$/.test(name)) return 'gameplay';
